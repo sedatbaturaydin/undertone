@@ -7,7 +7,6 @@ inmesin diye (docs/TECH_STACK.md §7.2).
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 
 import httpx
@@ -17,6 +16,7 @@ from app.services.spotify.errors import (
     SpotifyReauthRequired,
     SpotifyUnavailable,
 )
+from app.services.spotify.http import build_client, send_with_retry
 
 AUTHORIZE_ENDPOINT = "https://accounts.spotify.com/authorize"
 TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
@@ -33,14 +33,6 @@ SCOPES = [
     "playlist-modify-private",
 ]
 SCOPE_VERSION = 1
-
-# 20 sn: yavaş DNS çözümlemesi olan geliştirme makinelerinde 10 sn yetmiyordu
-# (bkz. Settings.prefer_ipv4_egress ve app/services/auth/admin.py).
-_TIMEOUT = httpx.Timeout(20.0)
-
-# Rate limit'te tek yeniden deneme. Daha fazlası kullanıcıyı bekletir; token exchange
-# kullanıcı akışının ortasında duruyor.
-_MAX_RETRY_AFTER_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -68,16 +60,7 @@ class SpotifyOAuthClient:
         self._transport = transport
 
     def _client(self) -> httpx.AsyncClient:
-        if self._transport is not None:
-            return httpx.AsyncClient(timeout=_TIMEOUT, transport=self._transport)
-        if not self._prefer_ipv4:
-            return httpx.AsyncClient(timeout=_TIMEOUT)
-        # Yerel adresi IPv4'e bağlamak çözümlemeyi AF_INET'e indirger ve AAAA
-        # sorgusunun zaman aşımını beklemekten kurtarır.
-        return httpx.AsyncClient(
-            timeout=_TIMEOUT,
-            transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
-        )
+        return build_client(prefer_ipv4=self._prefer_ipv4, transport=self._transport)
 
     async def exchange_code(
         self, code: str, code_verifier: str, redirect_uri: str
@@ -99,7 +82,17 @@ class SpotifyOAuthClient:
         )
 
     async def _post_token(self, data: dict[str, str], *, on_rejected: Exception) -> SpotifyTokens:
-        response = await self._post_with_retry(data)
+        response = await send_with_retry(
+            self._client,
+            lambda client: client.post(
+                TOKEN_ENDPOINT,
+                data=data,
+                # Client credentials gövdede değil Basic auth başlığında:
+                # Spotify'ın önerdiği biçim ve secret gövdede dolaşmaz.
+                auth=(self._client_id, self._client_secret),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            ),
+        )
 
         if response.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             raise SpotifyUnavailable("Spotify şu anda yanıt vermiyor")
@@ -118,37 +111,3 @@ class SpotifyOAuthClient:
             refresh_token=payload.get("refresh_token"),
             scopes=scope.split(),
         )
-
-    async def _post_with_retry(self, data: dict[str, str]) -> httpx.Response:
-        attempt = 0
-        while True:
-            try:
-                async with self._client() as client:
-                    response = await client.post(
-                        TOKEN_ENDPOINT,
-                        data=data,
-                        # Client credentials gövdede değil Basic auth başlığında:
-                        # Spotify'ın önerdiği biçim ve secret gövdede dolaşmaz.
-                        auth=(self._client_id, self._client_secret),
-                        headers={"Content-Type": "application/x-www-form-urlencoded"},
-                    )
-            except httpx.HTTPError as exc:
-                raise SpotifyUnavailable("Spotify'a bağlanılamadı") from exc
-
-            if response.status_code != httpx.codes.TOO_MANY_REQUESTS:
-                return response
-            if attempt >= 1:
-                raise SpotifyUnavailable("Spotify istek sınırına takıldı")
-
-            attempt += 1
-            await asyncio.sleep(_retry_after_seconds(response))
-
-
-def _retry_after_seconds(response: httpx.Response) -> float:
-    """Retry-After başlığını saniyeye çevirir; makul olmayan değerleri kırpar."""
-    raw = response.headers.get("Retry-After", "1")
-    try:
-        seconds = float(raw)
-    except ValueError:
-        seconds = 1.0
-    return min(max(seconds, 0.0), _MAX_RETRY_AFTER_SECONDS)

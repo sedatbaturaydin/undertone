@@ -8,14 +8,14 @@ tek metotlu spekülatif bir arayüz olurdu (docs/TECH_STACK.md §15.3).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
 from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.http import build_client, send_with_retry
 
 API_BASE_URL = "https://api.spotify.com"
-
-_TIMEOUT = httpx.Timeout(20.0)
 
 
 @dataclass(frozen=True)
@@ -37,29 +37,30 @@ class SpotifyClient:
         self._transport = transport
 
     def _client(self) -> httpx.AsyncClient:
-        headers = {"Authorization": f"Bearer {self._access_token}"}
-        if self._transport is not None:
-            return httpx.AsyncClient(timeout=_TIMEOUT, transport=self._transport, headers=headers)
-        if not self._prefer_ipv4:
-            return httpx.AsyncClient(timeout=_TIMEOUT, headers=headers)
-        return httpx.AsyncClient(
-            timeout=_TIMEOUT,
-            headers=headers,
-            transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+        return build_client(
+            prefer_ipv4=self._prefer_ipv4,
+            transport=self._transport,
+            headers={"Authorization": f"Bearer {self._access_token}"},
         )
 
     async def get_current_user(self) -> SpotifyUser:
-        try:
-            async with self._client() as client:
-                response = await client.get(f"{API_BASE_URL}/v1/me")
-        except httpx.HTTPError as exc:
-            raise SpotifyUnavailable("Spotify'a bağlanılamadı") from exc
-
+        response = await send_with_retry(
+            self._client, lambda client: client.get(f"{API_BASE_URL}/v1/me")
+        )
         if response.status_code != httpx.codes.OK:
             raise SpotifyUnavailable("Spotify kullanıcı bilgisi alınamadı")
 
         payload = response.json()
         return SpotifyUser(id=payload["id"], display_name=payload.get("display_name"))
+
+    async def get_json(self, path: str, params: dict[str, str | int]) -> dict[str, Any]:
+        """Yetkili GET; 429'da bir kez yeniden dener. 2xx dışı her şey SpotifyUnavailable."""
+        response = await send_with_retry(
+            self._client, lambda client: client.get(f"{API_BASE_URL}{path}", params=params)
+        )
+        if response.status_code != httpx.codes.OK:
+            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+        return response.json()
 
     async def probe(self, path: str, params: dict[str, str | int]) -> int:
         """Endpoint'in durum kodunu döndürür; ağ hatasında 0.
