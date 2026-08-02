@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "description": "Kontrollü semantik tag ontolojisi. prompt_similarity ve taste_similarity yalnızca buradaki canonical tag'leri kullanır. Bilinmeyen tag'ler tag_aliases.v1.json ile eşlenir veya 'other'a düşer.",
+  "dimensions": {
+    "mood": [
+      "melancholic",
+      "hopeful",
+      "intimate",
+      "dark",
+      "uplifting",
+      "aggressive",
+      "dreamy",
+      "nostalgic",
+      "romantic",
+      "tense"
+    ],
+    "energy": [
+      "calm",
+      "mellow",
+      "driving",
+      "energetic",
+      "intense"
+    ],
+    "genre": [
+      "indie_folk",
+      "slowcore",
+      "indie_rock",
+      "alternative",
+      "pop",
+      "rock",
+      "electronic",
+      "ambient",
+      "hip_hop",
+      "jazz",
+      "classical",
+      "metal",
+      "rnb",
+      "punk"
+    ],
+    "context": [
+      "late_night",
+      "walking",
+      "focus",
+      "workout",
+      "commute",
+      "party",
+      "sleep",
+      "study"
+    ]
+  },
+  "fallback_tag": "other"
+}

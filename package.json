@@ -1,0 +1,25 @@
+{
+  "name": "theneedledrop",
+  "private": true,
+  "version": "0.0.0",
+  "description": "AI destekli kişisel müzik öneri uygulaması (monorepo)",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "mobile": "pnpm --filter mobile",
+    "api": "uv run --project apps/api",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "api:dev": "uv run --project apps/api uvicorn app.main:app --reload",
+    "api:lint": "uv run --project apps/api ruff check .",
+    "api:test": "uv run --project apps/api pytest",
+    "api:migrate": "uv run --project apps/api alembic upgrade head",
+    "api:migrate:check": "uv run --project apps/api alembic check"
+  },
+  "devDependencies": {
+    "supabase": "2.111.0"
+  }
+}

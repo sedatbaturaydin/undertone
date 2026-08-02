@@ -1,0 +1,44 @@
+# --- Node / pnpm ---
+node_modules/
+.pnpm-store/
+dist/
+build/
+.expo/
+web-build/
+*.tsbuildinfo
+
+# --- Python / uv ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.uv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# --- Supabase CLI ---
+# CLI yalnızca provisioning için kullanılıyor (şemanın sahibi Alembic); bu dizin
+# CLI'ın geçici bağlantı durumunu tutar, repo'ya girmemeli.
+supabase/.temp/
+
+# --- Local data / caches ---
+*.sqlite
+*.db
+/data/
+logs/

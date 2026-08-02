@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          # Yalnızca bu job süresince yaşayan konteyner, dışarıdan erişilemez. trust,
+          # takip edilen bir dosyaya sabit parola yazma ihtiyacını tamamen kaldırıyor.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: theneedledrop_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Migration'lar auth.users'a FK içermediği için düz PostgreSQL yeterli;
+      # CI'ın Supabase'e ihtiyacı yok.
+      DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/theneedledrop_test
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/theneedledrop_test
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Sync deps
+        run: uv sync
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Typecheck
+        run: uv run pyright
+      - name: Apply migrations
+        run: uv run alembic upgrade head
+      - name: Verify schema matches models
+        run: uv run alembic check
+      - name: Tests
+        run: uv run pytest
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Enable pnpm
+        run: corepack enable pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm -r lint
+      - name: Typecheck
+        run: pnpm -r typecheck
+      - name: Test
+        run: pnpm -r test

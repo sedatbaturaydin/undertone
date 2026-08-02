@@ -1,0 +1,79 @@
+"""Uygulama yapılandırması.
+
+Tüm ayarlar environment / .env üzerinden okunur. Hiçbir dış servis anahtarı zorunlu
+değildir; anahtarlar gelene kadar uygulama development modunda stub davranışıyla boot
+eder. Bkz. docs/TECH_STACK.md §14 (secret'lar client'a yazılmaz, yalnızca backend).
+"""
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- Genel ---
+    app_env: str = "development"
+    api_v1_prefix: str = "/api/v1"
+    cors_origins: list[str] = Field(default_factory=lambda: ["*"])
+
+    # --- Supabase / Auth (opsiyonel; yoksa dev-mode auth) ---
+    supabase_url: str | None = None
+    supabase_anon_key: str | None = None
+    supabase_service_role_key: str | None = None
+    supabase_jwt_secret: str | None = None
+
+    # --- Spotify (opsiyonel; Faz 2) ---
+    spotify_client_id: str | None = None
+    spotify_client_secret: str | None = None
+    spotify_redirect_uri: str | None = None
+
+    # --- LLM (opsiyonel; Faz 4) ---
+    llm_provider: str = "openai"
+    llm_model: str | None = None
+    openai_api_key: str | None = None
+
+    # --- Metadata sağlayıcıları (opsiyonel; Faz 3) ---
+    lastfm_api_key: str | None = None
+    musicbrainz_contact_email: str | None = None
+
+    # --- Altyapı (opsiyonel) ---
+    # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
+    # aşımına uğrayana kadar (~12 sn) bekliyor ve her dış servis çağrısı bu kadar
+    # gecikiyor. Bu açıkken giden HTTP bağlantıları IPv4'e sabitlenir. Production'da
+    # kapalı olmalı; orada çözümleme normal çalışıyor ve IPv6 gerekebilir.
+    prefer_ipv4_egress: bool = False
+    database_url: str | None = None
+    token_encryption_key: str | None = None
+    sentry_dsn: str | None = None
+
+    @property
+    def is_dev(self) -> bool:
+        return self.app_env.lower() in {"development", "dev", "local", "test"}
+
+    @property
+    def has_database(self) -> bool:
+        return bool(self.database_url)
+
+    @property
+    def supabase_jwks_url(self) -> str | None:
+        """Supabase'in asimetrik JWT imzalama anahtarlarının adresi.
+
+        Yeni Supabase projeleri varsayılan olarak ES256 ile imzalar; doğrulama için
+        paylaşılan bir secret değil, bu JWKS endpoint'i kullanılır.
+        """
+        if not self.supabase_url:
+            return None
+        return f"{self.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

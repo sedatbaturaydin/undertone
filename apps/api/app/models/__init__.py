@@ -1,0 +1,19 @@
+"""Tüm ORM modellerini tek noktadan açar.
+
+Alembic autogenerate ve `create_all`, yalnızca import edilmiş modelleri `Base.metadata`
+içinde görebilir; bu modül o import'u garanti eder.
+"""
+
+from app.models.generation import (
+    GeneratedPlaylist,
+    GeneratedPlaylistItem,
+    GenerationRequest,
+)
+from app.models.user import User
+
+__all__ = [
+    "GeneratedPlaylist",
+    "GeneratedPlaylistItem",
+    "GenerationRequest",
+    "User",
+]
