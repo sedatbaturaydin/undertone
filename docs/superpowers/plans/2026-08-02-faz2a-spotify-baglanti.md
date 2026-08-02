@@ -176,7 +176,7 @@ def test_wrong_key_raises() -> None:
 
 - [ ] **Step 2: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_crypto.py -v`
+Run: `cd apps/api && uv run pytest tests/test_crypto.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'app.core.crypto'`
 
 - [ ] **Step 3: `app/core/crypto.py` yaz**
@@ -227,7 +227,7 @@ def build_token_cipher(settings: Settings) -> TokenCipher | None:
 
 - [ ] **Step 4: Testin geçtiğini doğrula**
 
-Run: `pnpm api:test -- tests/test_crypto.py -v`
+Run: `cd apps/api && uv run pytest tests/test_crypto.py -v`
 Expected: PASS (5 test)
 
 - [ ] **Step 5: `config.py`'yi güncelle**
@@ -680,7 +680,7 @@ from app.schemas.integration import ProviderConnection
 
 - [ ] **Step 4: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_repositories.py -v`
+Run: `cd apps/api && uv run pytest tests/test_repositories.py -v`
 Expected: FAIL — `ImportError: cannot import name 'InMemoryStreamingConnectionRepository'`
 
 - [ ] **Step 5: Bellek içi implementasyonu yaz**
@@ -872,7 +872,7 @@ class SqlStreamingConnectionRepository:
 
 - [ ] **Step 7: Bellek içi testlerin geçtiğini doğrula**
 
-Run: `pnpm api:test -- tests/test_repositories.py -v`
+Run: `cd apps/api && uv run pytest tests/test_repositories.py -v`
 Expected: PASS — 8 yeni bellek içi test dahil
 
 - [ ] **Step 8: SQL testlerini ekle**
@@ -950,7 +950,7 @@ Dosya başındaki `from app.models import User` satırını `from app.models imp
 
 - [ ] **Step 9: SQL testlerini çalıştır**
 
-Run (PowerShell): `$env:TEST_DATABASE_URL="<atılabilir postgres URL>"; pnpm api:test -- tests/test_repositories.py -v`
+Run (PowerShell): `$env:TEST_DATABASE_URL="<atılabilir postgres URL>"; cd apps/api && uv run pytest tests/test_repositories.py -v`
 Expected: PASS — SQL testleri artık atlanmıyor
 
 `TEST_DATABASE_URL` yoksa testler atlanır; bu kabul edilebilir, CI çalıştıracak.
@@ -1122,7 +1122,7 @@ async def test_timeout_is_unavailable() -> None:
 
 - [ ] **Step 2: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_oauth.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_oauth.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'app.services.spotify'`
 
 - [ ] **Step 3: Hata tiplerini yaz**
@@ -1328,7 +1328,7 @@ def _retry_after_seconds(response: httpx.Response) -> float:
 
 - [ ] **Step 5: Testlerin geçtiğini doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_oauth.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_oauth.py -v`
 Expected: PASS (8 test)
 
 - [ ] **Step 6: Lint ve typecheck**
@@ -1445,7 +1445,7 @@ async def test_get_current_user_returns_identity() -> None:
 
 - [ ] **Step 2: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_capabilities.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_capabilities.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'app.services.spotify.client'`
 
 - [ ] **Step 3: `client.py`'yi yaz**
@@ -1574,7 +1574,7 @@ async def probe_capabilities(client: SpotifyClient) -> dict[str, dict[str, objec
 
 - [ ] **Step 5: Testlerin geçtiğini doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_capabilities.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_capabilities.py -v`
 Expected: PASS (5 test)
 
 - [ ] **Step 6: Lint ve typecheck**
@@ -1731,7 +1731,7 @@ async def test_revoked_refresh_token_disconnects(connections) -> None:
 
 - [ ] **Step 2: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_tokens.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_tokens.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'app.services.spotify.tokens'`
 
 - [ ] **Step 3: `tokens.py`'yi yaz**
@@ -1806,7 +1806,7 @@ class SpotifyTokenManager:
 
 - [ ] **Step 4: Testlerin geçtiğini doğrula**
 
-Run: `pnpm api:test -- tests/test_spotify_tokens.py -v`
+Run: `cd apps/api && uv run pytest tests/test_spotify_tokens.py -v`
 Expected: PASS (6 test)
 
 - [ ] **Step 5: Lint ve typecheck**
@@ -2210,7 +2210,7 @@ def test_callback_returns_503_without_encryption_key(
 
 - [ ] **Step 4: Testin başarısız olduğunu doğrula**
 
-Run: `pnpm api:test -- tests/test_integrations.py -v`
+Run: `cd apps/api && uv run pytest tests/test_integrations.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'app.api.v1.integrations'`
 
 - [ ] **Step 5: Endpoint'leri yaz**
@@ -2473,7 +2473,7 @@ Import'lara `from datetime import UTC, datetime` ve
 
 - [ ] **Step 9: Testleri çalıştır**
 
-Run: `pnpm api:test -- tests/test_integrations.py -v`
+Run: `cd apps/api && uv run pytest tests/test_integrations.py -v`
 Expected: PASS (12 test)
 
 - [ ] **Step 10: Tüm testler, lint, typecheck**

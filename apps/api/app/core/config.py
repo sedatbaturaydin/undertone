@@ -33,7 +33,10 @@ class Settings(BaseSettings):
     # --- Spotify (opsiyonel; Faz 2) ---
     spotify_client_id: str | None = None
     spotify_client_secret: str | None = None
-    spotify_redirect_uri: str | None = None
+    # Mobil, platformuna göre farklı redirect_uri kullanıyor (web'de loopback adresi,
+    # native'de custom scheme). Backend, callback'te gelen değeri bu listeye karşı
+    # doğrular — code'un başka bir istemciye yönlendirilmesine karşı ikinci savunma.
+    spotify_redirect_uris: list[str] = Field(default_factory=list)
 
     # --- LLM (opsiyonel; Faz 4) ---
     llm_provider: str = "openai"
@@ -61,6 +64,16 @@ class Settings(BaseSettings):
     @property
     def has_database(self) -> bool:
         return bool(self.database_url)
+
+    @property
+    def has_spotify(self) -> bool:
+        return bool(
+            self.spotify_client_id and self.spotify_client_secret and self.spotify_redirect_uris
+        )
+
+    @property
+    def has_token_encryption(self) -> bool:
+        return bool(self.token_encryption_key)
 
     @property
     def supabase_jwks_url(self) -> str | None:
