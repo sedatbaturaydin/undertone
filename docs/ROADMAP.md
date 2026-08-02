@@ -8,12 +8,12 @@ Son güncelleme: 2026-08-02
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 2A — Spotify bağlantısı.** 2026-08-02'de tamamlandı. Kullanıcı
-> Spotify hesabını bağlayabiliyor, refresh token şifreli saklanıyor, bağlantı
-> kaldırılabiliyor. Web üzerinde uçtan uca doğrulandı.
+> **Biten iş: Faz 2B — dinleme verisi senkronizasyonu.** 2026-08-02'de tamamlandı.
+> Kullanıcının top tracks / top artists / recently played verisi sağlayıcıdan
+> bağımsız biçimde saklanıyor ve uygulamada görünüyor. Gerçek hesapla doğrulandı.
 >
-> **Sıradaki iş: Faz 2B — dinleme verisi senkronizasyonu.** `MusicProvider`
-> Protocol'ü, top tracks / top artists / recently played, `listening_snapshots`.
+> **Sıradaki iş: Faz 2C — metadata enrichment.** MusicBrainz kimlik eşleştirmesi,
+> Last.fm tag ve similar artist grafiği, metadata cache, `enrichment_jobs`.
 
 ## Özet
 
@@ -91,8 +91,8 @@ her biri kendi spec → plan → uygulama turunu alıyor.
 | Alt sistem | Konu | Durum |
 |---|---|---|
 | 2A | Spotify OAuth (PKCE), token yönetimi, capability check, bağlantı ekranı | **Tamamlandı** (2026-08-02) |
-| 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | Sıradaki |
-| 2C | MusicBrainz, Last.fm, metadata cache, `enrichment_jobs`, confidence modeli | Başlanmadı |
+| 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | **Tamamlandı** (2026-08-02) |
+| 2C | MusicBrainz, Last.fm, metadata cache, `enrichment_jobs`, confidence modeli | Sıradaki |
 | 2D | Spotify katalog doğrulama ve playlist export | Başlanmadı |
 
 **Hazır olan kararlar:** `MVP.md §8.3-8.4`, `TECH_STACK §7`. Spotify yalnızca
@@ -141,15 +141,60 @@ Program üyeliği ($99/yıl) gerektiriyor; simülatör build'i ise macOS istiyor
 ertelendi. `apps/mobile/app.json`'da `android.package` ve `scheme` hazır; eksik olan
 yalnızca `eas.json` build profili ve `expo-dev-client`.
 
-### 2B — Dinleme verisi ← sıradaki
+### 2B — Dinleme verisi ✅ (bitti: 2026-08-02)
 
-**Kapsam:** `MusicProvider` Protocol'ü ve Spotify implementasyonu, top tracks, top
-artists, recently played, `listening_snapshots` ve `listening_snapshot_items` tabloları,
-`POST /api/v1/integrations/spotify/sync`.
+| Madde | Nerede |
+|---|---|
+| `MusicProvider` Protocol'ü ve nötr modeller | `app/services/music/` |
+| Spotify adaptörü | `app/services/spotify/provider.py` |
+| Senkron orkestrasyonu | `app/services/listening/sync.py` |
+| `listening_snapshots(_items)` | `migrations/versions/0003_faz2b_listening_snapshots.py` |
+| `POST /sync`, `GET /listening` | `app/api/v1/integrations.py`, `app/api/v1/listening.py` |
+| Dinleme özeti ekranı | `apps/mobile/src/app/settings/integrations.tsx` |
 
-**Hazır bekleyen:** `app/services/spotify/tokens.py` (geçerli access token'ın tek
-kaynağı; 2A'da yazıldı, HTTP çağıranı 2B'de geliyor) ve `SpotifyReauthRequired`
-istisnası — 2B bunu `409`'a çevirip mobili "yeniden bağlan" ekranına yönlendirecek.
+Spec ve plan: `docs/superpowers/specs/2026-08-02-faz2b-dinleme-verisi-design.md`,
+`docs/superpowers/plans/2026-08-02-faz2b-dinleme-verisi.md`.
+
+**Doğrulandı.** 139 test geçiyor, sıfır atlama (SQL entegrasyon testleri gerçek
+PostgreSQL'e karşı). Gerçek hesapla uçtan uca: bağlan → senkron otomatik tetiklendi →
+7 snapshot, 332 öğe yazıldı → en çok dinlenen sanatçılar ve şarkılar ekranda görünüyor.
+
+**Tasarım kararları ve gerekçeleri:**
+
+- Yalnızca **en güncel** snapshot tutuluyor (kullanıcı başına 7 satır). Skorlama modeli
+  snapshot geçmişine ihtiyaç duymuyor: `DESIGN_NOTES §1.4` recency'yi `short_term` ile
+  `long_term` oranından hesaplıyor.
+- `weight` rank'ten türüyor (`1 − (rank−1)/n`), zaman sönümü **içermiyor** — sönüm
+  hesaplandığı ana çakılı kalırdı; Faz 4 `played_at`'ten hesaplayacak.
+- Yedi çağrı paralel, `return_exceptions=True`: bir sağlayıcı hatası senkronu
+  düşürmüyor, hepsi başarısızsa `502`.
+- Bağlantı sonrası senkronu **mobil** tetikliyor. Sunucu tarafı `BackgroundTasks`
+  kullanılamadı: FastAPI 0.106'dan beri `yield`'li dependency'ler background
+  task'lardan önce kapatılıyor, arka plan işi istek session'ını kullanamıyor. Sunucu
+  tarafı ön ısıtma 2C'de `DESIGN_NOTES §2.3`'ün job tablosuyla gelir.
+
+**2C'yi etkileyen bulgu — recently_played'de ISRC yok.** Spotify
+`/v1/me/player/recently-played` uçunda *sadeleştirilmiş* track nesnesi döndürüyor:
+`external_ids` ve `popularity` alanları hiç gelmiyor. Gerçek veride 332 öğenin 150'si
+(3 × 50 top_tracks) ISRC taşıyor, `recently_played`'in 50 öğesi taşımıyor.
+`DESIGN_NOTES §2.2`'nin ISRC öncelikli kimlik stratejisi o 50 parça için çalışmaz.
+2C'de iki seçenek: `provider_track_id` üzerinden top_tracks snapshot'larıyla eşleştirme
+(çoğu örtüşüyor) veya kalanlar için `GET /v1/tracks?ids=…` ile toplu çekme (izinli
+endpoint, çağrı başına 50 parça).
+
+**Ayrıca gözlendi:** Spotify istenen 50 öğeden az döndürebiliyor (`short_term`
+top_artists gerçek hesapta 32 geldi); `weight` formülü gerçekte yazılan öğe sayısını
+kullanıyor.
+
+### 2C — Metadata enrichment ← sıradaki
+
+**Kapsam:** `MetadataProvider` Protocol'ü, MusicBrainz kimlik eşleştirmesi, Last.fm tag
+ve similar artist grafiği, `artist_metadata` / `track_metadata` cache tabloları,
+`enrichment_jobs`, confidence modeli.
+
+**Hazır olan kararlar:** `DESIGN_NOTES §2` latency ve throughput stratejisinin tamamı —
+ISRC önceliği, sanatçı düzeyinde enrichment, kalıcı cache, rate-limit'e saygılı arka
+plan işçileri (MusicBrainz 1 istek/sn), zarif bozulma.
 
 ---
 
