@@ -46,9 +46,21 @@ export async function connectSpotify(): Promise<SpotifyStatus> {
     throw new Error('PKCE verifier üretilemedi');
   }
 
-  return api.spotifyCallback({
+  const status = await api.spotifyCallback({
     code: result.params.code,
     code_verifier: request.codeVerifier,
     redirect_uri: redirectUri,
   });
+
+  // Bağlantı kurulur kurulmaz dinleme verisini çek: kullanıcı zaten ekranda ve sonucu
+  // görecek. Sunucu tarafı BackgroundTasks kullanılmadı çünkü FastAPI 0.106'dan beri
+  // yield'li dependency'ler background task'lardan önce kapatılıyor ve arka plan işi
+  // istek session'ını kullanamıyor.
+  try {
+    await api.syncSpotify();
+  } catch {
+    // Yutuluyor: bağlantı kuruldu, senkron sonradan "Verileri yenile" ile denenebilir.
+  }
+
+  return status;
 }

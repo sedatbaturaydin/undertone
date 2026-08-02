@@ -32,12 +32,27 @@ export default function IntegrationsScreen() {
 
   const connect = useMutation({
     mutationFn: connectSpotify,
-    onSuccess: (next) => queryClient.setQueryData(['spotify-status'], next),
+    onSuccess: (next) => {
+      queryClient.setQueryData(['spotify-status'], next);
+      queryClient.invalidateQueries({ queryKey: ['listening-overview'] });
+    },
   });
 
   const disconnect = useMutation({
     mutationFn: api.spotifyDisconnect,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['spotify-status'] }),
+  });
+
+  const overview = useQuery({
+    queryKey: ['listening-overview'],
+    queryFn: api.listeningOverview,
+    enabled: status.data?.connected ?? false,
+  });
+
+  // force: kullanıcı bilerek bastıysa tazelik korumasına takılmamalı.
+  const sync = useMutation({
+    mutationFn: () => api.syncSpotify(true),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['listening-overview'] }),
   });
 
   if (status.isLoading) {
@@ -72,6 +87,61 @@ export default function IntegrationsScreen() {
           <Pressable onPress={() => void Linking.openURL(SPOTIFY_APPS_URL)}>
             <Text style={styles.link}>Spotify hesap ayarlarını aç</Text>
           </Pressable>
+
+          <View style={styles.divider} />
+
+          <Text style={styles.subheading}>Dinleme verilerin</Text>
+          <Text style={styles.muted}>
+            {overview.data?.last_synced_at
+              ? `Son senkron: ${new Date(overview.data.last_synced_at).toLocaleString('tr-TR')}`
+              : 'Henüz senkron yapılmadı.'}
+          </Text>
+
+          <Pressable
+            style={[styles.button, styles.secondary, sync.isPending && styles.buttonDisabled]}
+            disabled={sync.isPending}
+            onPress={() => sync.mutate()}
+          >
+            {sync.isPending ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.buttonText}>Verileri yenile</Text>
+            )}
+          </Pressable>
+
+          {sync.isError && <Text style={styles.error}>Yenilenemedi: {String(sync.error)}</Text>}
+
+          {overview.data && overview.data.top_artists.length > 0 && (
+            <>
+              <Text style={styles.subheading}>En çok dinlediğin sanatçılar</Text>
+              {overview.data.top_artists.slice(0, 5).map((a) => (
+                <Text key={a.provider_artist_id} style={styles.listItem}>
+                  {a.rank}. {a.name}
+                </Text>
+              ))}
+            </>
+          )}
+
+          {overview.data && overview.data.top_tracks.length > 0 && (
+            <>
+              <Text style={styles.subheading}>En çok dinlediğin şarkılar</Text>
+              {overview.data.top_tracks.slice(0, 5).map((t) => (
+                <Text key={t.provider_track_id} style={styles.listItem}>
+                  {t.rank}. {t.name}
+                  {t.artist_name ? ` — ${t.artist_name}` : ''}
+                </Text>
+              ))}
+            </>
+          )}
+
+          {overview.data && overview.data.recently_played_count > 0 && (
+            <Text style={styles.muted}>
+              Son {overview.data.recently_played_count} dinleme kaydedildi.
+            </Text>
+          )}
+
+          <View style={styles.divider} />
+
           <Pressable
             style={[styles.button, styles.danger, disconnect.isPending && styles.buttonDisabled]}
             disabled={disconnect.isPending}
@@ -131,6 +201,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   danger: { backgroundColor: '#cf222e' },
+  secondary: { backgroundColor: '#57606a' },
+  subheading: { fontSize: 16, fontWeight: '600', marginTop: 8 },
+  listItem: { fontSize: 14, color: '#24292f' },
+  divider: { height: 1, backgroundColor: '#eaeef2', marginVertical: 8 },
   buttonDisabled: { opacity: 0.5 },
   buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   muted: { color: '#8b949e' },

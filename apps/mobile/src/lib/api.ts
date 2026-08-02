@@ -2,9 +2,11 @@ import { API_V1 } from './config';
 import { supabase } from './supabase';
 import type {
   Generation,
+  ListeningOverview,
   SpotifyCallbackInput,
   SpotifyConnectConfig,
   SpotifyStatus,
+  SyncResult,
 } from './types';
 
 class ApiError extends Error {
@@ -80,6 +82,12 @@ export const api = {
     }),
   spotifyStatus: () => request<SpotifyStatus>('/integrations/spotify/status'),
   spotifyDisconnect: () => request<void>('/integrations/spotify', { method: 'DELETE' }),
+
+  syncSpotify: (force = false) =>
+    request<SyncResult>(`/integrations/spotify/sync${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  listeningOverview: () => request<ListeningOverview>('/listening'),
 };
 
 export { ApiError };

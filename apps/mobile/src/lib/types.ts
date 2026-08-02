@@ -63,3 +63,41 @@ export interface SpotifyCallbackInput {
   code_verifier: string;
   redirect_uri: string;
 }
+
+export type SnapshotType = 'top_tracks' | 'top_artists' | 'recently_played';
+export type TimeRange = 'short_term' | 'medium_term' | 'long_term';
+
+export interface SnapshotSummary {
+  snapshot_type: SnapshotType;
+  time_range: TimeRange | null;
+  item_count: number;
+  ok: boolean;
+}
+
+export interface SyncResult {
+  synced: boolean;
+  skipped: boolean;
+  last_synced_at: string | null;
+  snapshots: SnapshotSummary[];
+}
+
+export interface OverviewArtist {
+  provider_artist_id: string;
+  name: string;
+  rank: number;
+  image_url: string | null;
+}
+
+export interface OverviewTrack {
+  provider_track_id: string;
+  name: string;
+  artist_name: string | null;
+  rank: number;
+}
+
+export interface ListeningOverview {
+  last_synced_at: string | null;
+  top_artists: OverviewArtist[];
+  top_tracks: OverviewTrack[];
+  recently_played_count: number;
+}
