@@ -6,31 +6,43 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_generation_repository, get_user_repository
+from app.api.dependencies import (
+    get_generation_repository,
+    get_streaming_repository,
+    get_user_repository,
+)
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.repositories.memory import InMemoryGenerationRepository, InMemoryUserRepository
+from app.repositories.memory import (
+    InMemoryGenerationRepository,
+    InMemoryStreamingConnectionRepository,
+    InMemoryUserRepository,
+)
 
 # Supabase her zaman UUID formatında `sub` üretir; testler de bunu taklit ediyor çünkü
 # users.id bir UUID kolonu ve get_current_user formatı doğruluyor.
 TEST_USER_ID = "3f1b9c4e-8a2d-4c7f-9e51-2b6d0a7c1e84"
 TEST_USER_EMAIL = "test@example.com"
 
+Repos = tuple[
+    InMemoryUserRepository, InMemoryGenerationRepository, InMemoryStreamingConnectionRepository
+]
+
 
 @pytest.fixture
-def repos() -> tuple[InMemoryUserRepository, InMemoryGenerationRepository]:
+def repos() -> Repos:
     """Her test için taze bellek içi depo — testler arası veri sızıntısı olmaz."""
     users = InMemoryUserRepository()
     generations = InMemoryGenerationRepository()
+    connections = InMemoryStreamingConnectionRepository()
     users.bind_generations(generations)
-    return users, generations
+    users.bind_connections(connections)
+    return users, generations, connections
 
 
 @pytest.fixture
-def client(
-    repos: tuple[InMemoryUserRepository, InMemoryGenerationRepository],
-) -> Iterator[TestClient]:
-    users, generations = repos
+def client(repos: Repos) -> Iterator[TestClient]:
+    users, generations, connections = repos
     # Endpoint testleri auth modundan bağımsız olmalı: .env'de SUPABASE_URL dolu olduğunda
     # JWKS modu devreye girer, gerçek ağ çağrısı yapar ve testlerin imzasız token'ı
     # reddedilir. Auth modlarının kendisi test_security.py'de ayrıca test ediliyor.
@@ -40,6 +52,7 @@ def client(
     app.dependency_overrides[get_settings] = lambda: test_settings
     app.dependency_overrides[get_user_repository] = lambda: users
     app.dependency_overrides[get_generation_repository] = lambda: generations
+    app.dependency_overrides[get_streaming_repository] = lambda: connections
     yield TestClient(app)
     app.dependency_overrides.clear()
 

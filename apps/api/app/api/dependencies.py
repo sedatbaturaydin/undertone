@@ -10,13 +10,27 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import Settings, get_settings
+from app.core.crypto import TokenCipher, build_token_cipher
 from app.core.security import AuthError, decode_supabase_jwt
 from app.db.session import get_sessionmaker
-from app.repositories.memory import InMemoryGenerationRepository, InMemoryUserRepository
-from app.repositories.protocols import GenerationRepository, UserRepository
-from app.repositories.sql import SqlGenerationRepository, SqlUserRepository
+from app.repositories.memory import (
+    InMemoryGenerationRepository,
+    InMemoryStreamingConnectionRepository,
+    InMemoryUserRepository,
+)
+from app.repositories.protocols import (
+    GenerationRepository,
+    StreamingConnectionRepository,
+    UserRepository,
+)
+from app.repositories.sql import (
+    SqlGenerationRepository,
+    SqlStreamingConnectionRepository,
+    SqlUserRepository,
+)
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
+from app.services.spotify.oauth import SpotifyOAuthClient
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -26,7 +40,9 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 # tutuluyor ki istekler arasında veri korunsun.
 _memory_users = InMemoryUserRepository()
 _memory_generations = InMemoryGenerationRepository()
+_memory_connections = InMemoryStreamingConnectionRepository()
 _memory_users.bind_generations(_memory_generations)
+_memory_users.bind_connections(_memory_connections)
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -52,8 +68,47 @@ async def get_generation_repository(
         yield SqlGenerationRepository(session)
 
 
+async def get_streaming_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[StreamingConnectionRepository]:
+    if not settings.has_database:
+        yield _memory_connections
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlStreamingConnectionRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 GenerationRepoDep = Annotated[GenerationRepository, Depends(get_generation_repository)]
+StreamingConnectionRepoDep = Annotated[
+    StreamingConnectionRepository, Depends(get_streaming_repository)
+]
+
+
+def get_token_cipher(settings: SettingsDep) -> TokenCipher | None:
+    """Anahtar yoksa None; çağıran endpoint 503 döner."""
+    return build_token_cipher(settings)
+
+
+TokenCipherDep = Annotated[TokenCipher | None, Depends(get_token_cipher)]
+
+
+def get_spotify_oauth(settings: SettingsDep) -> SpotifyOAuthClient | None:
+    """Spotify yapılandırılmamışsa None; çağıran endpoint 503 döner."""
+    if not settings.has_spotify:
+        return None
+    assert settings.spotify_client_id is not None
+    assert settings.spotify_client_secret is not None
+    return SpotifyOAuthClient(
+        settings.spotify_client_id,
+        settings.spotify_client_secret,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+SpotifyOAuthDep = Annotated[SpotifyOAuthClient | None, Depends(get_spotify_oauth)]
 
 
 async def get_current_user(
