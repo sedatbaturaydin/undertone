@@ -35,3 +35,31 @@ export interface User {
   id: string;
   email: string | null;
 }
+
+export interface SpotifyConnectConfig {
+  client_id: string;
+  scopes: string[];
+  scope_version: number;
+  authorize_endpoint: string;
+}
+
+export interface SpotifyCapability {
+  allowed: boolean;
+  status: number;
+}
+
+export interface SpotifyStatus {
+  configured: boolean;
+  connected: boolean;
+  provider_user_id: string | null;
+  scopes: string[];
+  scope_version: number | null;
+  connected_at: string | null;
+  capabilities: Record<string, SpotifyCapability>;
+}
+
+export interface SpotifyCallbackInput {
+  code: string;
+  code_verifier: string;
+  redirect_uri: string;
+}

@@ -1,6 +1,11 @@
 import { API_V1 } from './config';
 import { supabase } from './supabase';
-import type { Generation } from './types';
+import type {
+  Generation,
+  SpotifyCallbackInput,
+  SpotifyConnectConfig,
+  SpotifyStatus,
+} from './types';
 
 class ApiError extends Error {
   status: number;
@@ -66,6 +71,15 @@ export const api = {
     }),
   getGeneration: (id: string) => request<Generation>(`/generations/${id}`),
   listGenerations: () => request<Generation[]>('/generations'),
+
+  spotifyConnectConfig: () => request<SpotifyConnectConfig>('/integrations/spotify/connect'),
+  spotifyCallback: (input: SpotifyCallbackInput) =>
+    request<SpotifyStatus>('/integrations/spotify/callback', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  spotifyStatus: () => request<SpotifyStatus>('/integrations/spotify/status'),
+  spotifyDisconnect: () => request<void>('/integrations/spotify', { method: 'DELETE' }),
 };
 
 export { ApiError };
