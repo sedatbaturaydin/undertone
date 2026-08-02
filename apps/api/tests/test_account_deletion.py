@@ -40,7 +40,7 @@ def admin() -> Iterator[FakeAdminClient]:
 def test_delete_me_removes_app_data_and_auth_user(
     client: TestClient, auth_headers: dict[str, str], repos, admin: FakeAdminClient
 ) -> None:
-    users, _, _ = repos
+    users, _, _, _ = repos
     client.post("/api/v1/generations", headers=auth_headers, json={"prompt": "test"})
 
     resp = client.delete("/api/v1/me", headers=auth_headers)
@@ -60,7 +60,7 @@ def test_delete_me_without_admin_client_still_clears_app_data(
     """Service role key yoksa (yerel geliştirme) app verisi yine silinir."""
     app.dependency_overrides[get_admin_client] = lambda: None
     try:
-        users, _, _ = repos
+        users, _, _, _ = repos
         resp = client.delete("/api/v1/me", headers=auth_headers)
         assert resp.status_code == 204
         assert users.emails == {}
@@ -72,7 +72,7 @@ def test_delete_me_removes_spotify_connection(
     client: TestClient, auth_headers: dict[str, str], repos, admin: FakeAdminClient
 ) -> None:
     """Hesap silindiğinde streaming bağlantısı da gider (DB'de cascade, bellekte bind)."""
-    _, _, connections = repos
+    _, _, connections, _ = repos
     # Depoya doğrudan yazılıyor: bu test senkron TestClient içinde koşuyor ve async
     # `upsert`'i çağırmak ayrı bir event loop yönetimi gerektirirdi.
     connections._store[(TEST_USER_ID, "spotify")] = ProviderConnection(

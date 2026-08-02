@@ -15,22 +15,26 @@ from app.core.security import AuthError, decode_supabase_jwt
 from app.db.session import get_sessionmaker
 from app.repositories.memory import (
     InMemoryGenerationRepository,
+    InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
 from app.repositories.protocols import (
     GenerationRepository,
+    ListeningSnapshotRepository,
     StreamingConnectionRepository,
     UserRepository,
 )
 from app.repositories.sql import (
     SqlGenerationRepository,
+    SqlListeningSnapshotRepository,
     SqlStreamingConnectionRepository,
     SqlUserRepository,
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
 from app.services.spotify.oauth import SpotifyOAuthClient
+from app.services.spotify.tokens import SpotifyTokenManager
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -41,8 +45,10 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 _memory_users = InMemoryUserRepository()
 _memory_generations = InMemoryGenerationRepository()
 _memory_connections = InMemoryStreamingConnectionRepository()
+_memory_snapshots = InMemoryListeningSnapshotRepository()
 _memory_users.bind_generations(_memory_generations)
 _memory_users.bind_connections(_memory_connections)
+_memory_users.bind_snapshots(_memory_snapshots)
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -109,6 +115,37 @@ def get_spotify_oauth(settings: SettingsDep) -> SpotifyOAuthClient | None:
 
 
 SpotifyOAuthDep = Annotated[SpotifyOAuthClient | None, Depends(get_spotify_oauth)]
+
+
+async def get_listening_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[ListeningSnapshotRepository]:
+    if not settings.has_database:
+        yield _memory_snapshots
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlListeningSnapshotRepository(session)
+
+
+ListeningSnapshotRepoDep = Annotated[
+    ListeningSnapshotRepository, Depends(get_listening_repository)
+]
+
+
+def get_spotify_token_manager(
+    oauth: SpotifyOAuthDep,
+    cipher: TokenCipherDep,
+    connections: StreamingConnectionRepoDep,
+) -> SpotifyTokenManager | None:
+    """Spotify veya şifreleme yapılandırılmamışsa None; çağıran endpoint 503 döner."""
+    if oauth is None or cipher is None:
+        return None
+    return SpotifyTokenManager(connections, cipher, oauth)
+
+
+SpotifyTokenManagerDep = Annotated[SpotifyTokenManager | None, Depends(get_spotify_token_manager)]
 
 
 async def get_current_user(

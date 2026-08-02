@@ -17,8 +17,10 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
     CurrentUser,
+    ListeningSnapshotRepoDep,
     SettingsDep,
     SpotifyOAuthDep,
+    SpotifyTokenManagerDep,
     StreamingConnectionRepoDep,
     TokenCipherDep,
 )
@@ -28,10 +30,20 @@ from app.schemas.integration import (
     SpotifyConnectConfig,
     SpotifyStatus,
 )
+from app.schemas.listening import SnapshotSummary, SyncResult
+from app.services.listening.errors import ListeningSyncFailed
+from app.services.listening.sync import ListeningSync
+from app.services.music.protocols import MusicProvider
 from app.services.spotify.capabilities import probe_capabilities
 from app.services.spotify.client import SpotifyClient, SpotifyUser
-from app.services.spotify.errors import SpotifyAuthError, SpotifyUnavailable
+from app.services.spotify.errors import (
+    SpotifyAuthError,
+    SpotifyNotConnected,
+    SpotifyReauthRequired,
+    SpotifyUnavailable,
+)
 from app.services.spotify.oauth import AUTHORIZE_ENDPOINT, SCOPE_VERSION, SCOPES
+from app.services.spotify.provider import SpotifyMusicProvider
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +159,62 @@ async def disconnect(user: CurrentUser, connections: StreamingConnectionRepoDep)
     # Kayıt yoksa da 204: silme idempotent olmalı, istemci tekrar deneyebilir.
     await connections.mark_disconnected(user.id, PROVIDER)
     return None
+
+
+def _build_provider(access_token: str, prefer_ipv4: bool) -> MusicProvider:
+    """Provider access token ile kuruluyor, yani dependency olamıyor; testler bunu
+    monkeypatch ile değiştiriyor (_fetch_identity ile aynı gerekçe)."""
+    return SpotifyMusicProvider(access_token, prefer_ipv4=prefer_ipv4)
+
+
+@router.post("/sync", response_model=SyncResult)
+async def sync(
+    user: CurrentUser,
+    settings: SettingsDep,
+    tokens: SpotifyTokenManagerDep,
+    snapshots: ListeningSnapshotRepoDep,
+    force: bool = False,
+) -> SyncResult:
+    if tokens is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
+
+    try:
+        access_token = await tokens.get_access_token(user.id)
+    except SpotifyNotConnected as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="Spotify hesabı bağlı değil"
+        ) from exc
+    except SpotifyReauthRequired as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="Spotify bağlantısı yeniden kurulmalı"
+        ) from exc
+    except SpotifyUnavailable as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, detail="Spotify şu anda yanıt vermiyor"
+        ) from exc
+
+    provider = _build_provider(access_token, settings.prefer_ipv4_egress)
+    try:
+        outcome = await ListeningSync(provider, snapshots).run(user.id, force=force)
+    except ListeningSyncFailed as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, detail="Spotify'dan dinleme verisi alınamadı"
+        ) from exc
+
+    return SyncResult(
+        synced=outcome.synced,
+        skipped=outcome.skipped,
+        last_synced_at=outcome.last_synced_at,
+        snapshots=[
+            SnapshotSummary(
+                snapshot_type=r.snapshot_type,
+                time_range=r.time_range,
+                item_count=r.item_count,
+                ok=r.ok,
+            )
+            for r in outcome.results
+        ],
+    )
 
 
 def _to_status(connection: ProviderConnection, *, configured: bool) -> SpotifyStatus:

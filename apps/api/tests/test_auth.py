@@ -37,7 +37,7 @@ def test_missing_subject_rejected(client: TestClient) -> None:
 def test_authenticated_request_creates_user_row(
     client: TestClient, auth_headers: dict[str, str], repos
 ) -> None:
-    users, _, _ = repos
+    users, _, _, _ = repos
     assert users.emails == {}
 
     client.get("/api/v1/me", headers=auth_headers)
@@ -46,7 +46,7 @@ def test_authenticated_request_creates_user_row(
 
 
 def test_email_change_updates_user_row(client: TestClient, repos) -> None:
-    users, _, _ = repos
+    users, _, _, _ = repos
     client.get("/api/v1/me", headers={"Authorization": f"Bearer {make_token()}"})
     client.get(
         "/api/v1/me",
