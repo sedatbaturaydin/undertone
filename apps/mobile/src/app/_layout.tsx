@@ -29,6 +29,8 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ title: 'theneedledrop' }} />
         <Stack.Screen name="login" options={{ title: 'Giriş' }} />
         <Stack.Screen name="result/[id]" options={{ title: 'Playlist' }} />
+        <Stack.Screen name="settings/integrations" options={{ title: 'Bağlantılar' }} />
+        <Stack.Screen name="spotify-callback" options={{ headerShown: false }} />
       </Stack>
     </QueryClientProvider>
   );

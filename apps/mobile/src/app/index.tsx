@@ -13,13 +13,19 @@ import {
 
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import type { Generation } from '@/lib/types';
+import type { Generation, SpotifyStatus } from '@/lib/types';
 
 const EXAMPLE_PROMPTS = [
   'Gece yürürken dinlemelik, hüzünlü ama tamamen karanlık olmayan bir şey.',
   'Son zamanlarda dinlediklerime yakın ama çoğunu bilmediğim şarkılar.',
   'Yavaş başlayıp sonlara doğru yoğunlaşan bir playlist.',
 ];
+
+function spotifyLabel(status: SpotifyStatus | undefined): string {
+  if (!status) return 'kontrol ediliyor…';
+  if (!status.configured) return 'yapılandırılmamış';
+  return status.connected ? 'bağlı' : 'bağlı değil';
+}
 
 export default function HomeScreen() {
   const session = useAuth((s) => s.session);
@@ -30,6 +36,12 @@ export default function HomeScreen() {
   const history = useQuery({
     queryKey: ['generations'],
     queryFn: api.listGenerations,
+    enabled: !!session,
+  });
+
+  const spotify = useQuery({
+    queryKey: ['spotify-status'],
+    queryFn: api.spotifyStatus,
     enabled: !!session,
   });
 
@@ -49,6 +61,11 @@ export default function HomeScreen() {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.heading}>Nasıl bir playlist istersin?</Text>
+
+      <Pressable style={styles.spotifyRow} onPress={() => router.push('/settings/integrations')}>
+        <Text style={styles.muted}>Spotify: {spotifyLabel(spotify.data)}</Text>
+        <Text style={styles.link}>Yönet</Text>
+      </Pressable>
 
       <TextInput
         style={styles.input}
@@ -131,6 +148,12 @@ const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   error: { color: '#cf222e' },
   muted: { color: '#8b949e' },
+  spotifyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  link: { color: '#1f6feb' },
   historyItem: {
     borderWidth: 1,
     borderColor: '#eaeef2',
