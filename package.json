@@ -9,15 +9,16 @@
   },
   "scripts": {
     "mobile": "pnpm --filter mobile",
-    "api": "uv run --project apps/api",
+    "api": "cd apps/api && uv run",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "api:dev": "uv run --project apps/api uvicorn app.main:app --reload",
-    "api:lint": "uv run --project apps/api ruff check .",
-    "api:test": "uv run --project apps/api pytest",
-    "api:migrate": "uv run --project apps/api alembic upgrade head",
-    "api:migrate:check": "uv run --project apps/api alembic check"
+    "api:dev": "cd apps/api && uv run uvicorn app.main:app --reload",
+    "api:lint": "cd apps/api && uv run ruff check .",
+    "api:typecheck": "cd apps/api && uv run pyright",
+    "api:test": "cd apps/api && uv run pytest",
+    "api:migrate": "cd apps/api && uv run alembic upgrade head",
+    "api:migrate:check": "cd apps/api && uv run alembic check"
   },
   "devDependencies": {
     "supabase": "2.111.0"

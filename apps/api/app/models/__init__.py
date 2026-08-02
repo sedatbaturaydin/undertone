@@ -9,11 +9,13 @@ from app.models.generation import (
     GeneratedPlaylistItem,
     GenerationRequest,
 )
+from app.models.streaming import StreamingConnection
 from app.models.user import User
 
 __all__ = [
     "GeneratedPlaylist",
     "GeneratedPlaylistItem",
     "GenerationRequest",
+    "StreamingConnection",
     "User",
 ]
