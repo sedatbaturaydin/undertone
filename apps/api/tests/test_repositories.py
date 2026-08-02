@@ -20,19 +20,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.models import StreamingConnection, User
+from app.models import ListeningSnapshot, StreamingConnection, User
 from app.repositories.memory import (
     InMemoryGenerationRepository,
+    InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
 from app.repositories.sql import (
     SqlGenerationRepository,
+    SqlListeningSnapshotRepository,
     SqlStreamingConnectionRepository,
     SqlUserRepository,
 )
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
+from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.music.models import TimeRange
 
 USER_A = str(uuid.uuid4())
 USER_B = str(uuid.uuid4())
@@ -243,6 +247,130 @@ async def test_delete_user_removes_connection(repos, connections) -> None:
     assert await connections.get(USER_A, "spotify") is None
 
 
+# --- Snapshot deposu -------------------------------------------------------------
+
+
+def make_snapshot(
+    snapshot_type: SnapshotType = SnapshotType.top_artists,
+    time_range: TimeRange | None = TimeRange.medium_term,
+    names: tuple[str, ...] = ("Phoebe Bridgers", "Big Thief"),
+    captured_at: datetime | None = None,
+) -> Snapshot:
+    return Snapshot(
+        snapshot_type=snapshot_type,
+        time_range=time_range,
+        captured_at=captured_at or datetime(2026, 8, 2, 12, 0, tzinfo=UTC),
+        items=[
+            SnapshotItem(
+                rank=i + 1,
+                provider_artist_id=f"artist-{i + 1}",
+                weight=1.0 - i / len(names),
+                item_metadata={"name": name},
+            )
+            for i, name in enumerate(names)
+        ],
+    )
+
+
+@pytest.fixture
+def snapshots(repos) -> InMemoryListeningSnapshotRepository:
+    users, _ = repos
+    store = InMemoryListeningSnapshotRepository()
+    users.bind_snapshots(store)
+    return store
+
+
+async def test_replace_then_get(snapshots) -> None:
+    await snapshots.replace(USER_A, "spotify", [make_snapshot()])
+
+    fetched = await snapshots.get(
+        USER_A, "spotify", SnapshotType.top_artists, TimeRange.medium_term
+    )
+    assert fetched is not None
+    assert [i.item_metadata["name"] for i in fetched.items] == ["Phoebe Bridgers", "Big Thief"]
+
+
+async def test_replace_overwrites_same_key(snapshots) -> None:
+    """İkinci senkron aynı anahtarı değiştirir, yenisini eklemez."""
+    await snapshots.replace(USER_A, "spotify", [make_snapshot(names=("Eski",))])
+    await snapshots.replace(USER_A, "spotify", [make_snapshot(names=("Yeni",))])
+
+    fetched = await snapshots.get(
+        USER_A, "spotify", SnapshotType.top_artists, TimeRange.medium_term
+    )
+    assert fetched is not None
+    assert [i.item_metadata["name"] for i in fetched.items] == ["Yeni"]
+
+
+async def test_different_time_ranges_coexist(snapshots) -> None:
+    await snapshots.replace(
+        USER_A,
+        "spotify",
+        [
+            make_snapshot(time_range=TimeRange.short_term, names=("Kısa",)),
+            make_snapshot(time_range=TimeRange.long_term, names=("Uzun",)),
+        ],
+    )
+
+    short = await snapshots.get(USER_A, "spotify", SnapshotType.top_artists, TimeRange.short_term)
+    long = await snapshots.get(USER_A, "spotify", SnapshotType.top_artists, TimeRange.long_term)
+    assert short is not None and long is not None
+    assert short.items[0].item_metadata["name"] == "Kısa"
+    assert long.items[0].item_metadata["name"] == "Uzun"
+
+
+async def test_recently_played_has_null_time_range(snapshots) -> None:
+    await snapshots.replace(
+        USER_A,
+        "spotify",
+        [make_snapshot(snapshot_type=SnapshotType.recently_played, time_range=None)],
+    )
+
+    fetched = await snapshots.get(USER_A, "spotify", SnapshotType.recently_played, None)
+    assert fetched is not None
+    assert fetched.time_range is None
+
+
+async def test_snapshot_get_is_scoped_to_user(snapshots) -> None:
+    await snapshots.replace(USER_A, "spotify", [make_snapshot()])
+
+    assert (
+        await snapshots.get(USER_B, "spotify", SnapshotType.top_artists, TimeRange.medium_term)
+        is None
+    )
+
+
+async def test_last_captured_at_returns_newest(snapshots) -> None:
+    await snapshots.replace(
+        USER_A,
+        "spotify",
+        [
+            make_snapshot(
+                time_range=TimeRange.short_term, captured_at=datetime(2026, 8, 1, tzinfo=UTC)
+            ),
+            make_snapshot(
+                time_range=TimeRange.long_term, captured_at=datetime(2026, 8, 2, tzinfo=UTC)
+            ),
+        ],
+    )
+
+    assert await snapshots.last_captured_at(USER_A, "spotify") == datetime(2026, 8, 2, tzinfo=UTC)
+
+
+async def test_last_captured_at_without_data(snapshots) -> None:
+    assert await snapshots.last_captured_at(USER_A, "spotify") is None
+
+
+async def test_delete_user_removes_snapshots(repos, snapshots) -> None:
+    users, _ = repos
+    await users.ensure_user(USER_A, "a@example.com")
+    await snapshots.replace(USER_A, "spotify", [make_snapshot()])
+
+    await users.delete_user(USER_A)
+
+    assert await snapshots.last_captured_at(USER_A, "spotify") is None
+
+
 # --- SQL implementasyonu ---------------------------------------------------------
 
 
@@ -439,3 +567,84 @@ async def test_sql_delete_user_cascades_to_connection(sql_connections) -> None:
     await users.delete_user(USER_A)
 
     assert await connections.get(USER_A, "spotify") is None
+
+
+# --- SQL snapshot deposu ---------------------------------------------------------
+
+
+@pytest.fixture
+async def sql_snapshots(
+    _migrated_database: str,
+) -> AsyncIterator[tuple[SqlUserRepository, SqlListeningSnapshotRepository]]:
+    engine = create_async_engine(_migrated_database, poolclass=NullPool)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    async with maker() as session:
+        await session.execute(text("TRUNCATE TABLE users CASCADE"))
+        await session.commit()
+        yield SqlUserRepository(session), SqlListeningSnapshotRepository(session)
+    await engine.dispose()
+
+
+@requires_db
+async def test_sql_replace_then_get(sql_snapshots) -> None:
+    users, snapshots = sql_snapshots
+    await users.ensure_user(USER_A, None)
+
+    await snapshots.replace(USER_A, "spotify", [make_snapshot()])
+
+    fetched = await snapshots.get(
+        USER_A, "spotify", SnapshotType.top_artists, TimeRange.medium_term
+    )
+    assert fetched is not None
+    assert [i.item_metadata["name"] for i in fetched.items] == ["Phoebe Bridgers", "Big Thief"]
+    assert fetched.items[0].weight == 1.0
+
+
+@requires_db
+async def test_sql_replace_keeps_single_row(sql_snapshots) -> None:
+    users, snapshots = sql_snapshots
+    await users.ensure_user(USER_A, None)
+
+    await snapshots.replace(USER_A, "spotify", [make_snapshot(names=("Eski",))])
+    await snapshots.replace(USER_A, "spotify", [make_snapshot(names=("Yeni",))])
+
+    result = await snapshots.session.execute(select(ListeningSnapshot))
+    assert len(result.scalars().all()) == 1
+
+
+@requires_db
+async def test_sql_recently_played_stays_unique(sql_snapshots) -> None:
+    """Partial unique index olmadan NULL time_range satırları birikirdi."""
+    users, snapshots = sql_snapshots
+    await users.ensure_user(USER_A, None)
+    recent = make_snapshot(snapshot_type=SnapshotType.recently_played, time_range=None)
+
+    await snapshots.replace(USER_A, "spotify", [recent])
+    await snapshots.replace(USER_A, "spotify", [recent])
+
+    result = await snapshots.session.execute(select(ListeningSnapshot))
+    assert len(result.scalars().all()) == 1
+
+
+@requires_db
+async def test_sql_rejects_time_range_type_mismatch(sql_snapshots) -> None:
+    """Şemadaki CHECK: recently_played'in aralığı olmaz, top listelerin olmak zorunda."""
+    users, snapshots = sql_snapshots
+    await users.ensure_user(USER_A, None)
+    bozuk = make_snapshot(
+        snapshot_type=SnapshotType.recently_played, time_range=TimeRange.short_term
+    )
+
+    with pytest.raises(IntegrityError):
+        await snapshots.replace(USER_A, "spotify", [bozuk])
+
+
+@requires_db
+async def test_sql_delete_user_cascades_to_snapshots(sql_snapshots) -> None:
+    users, snapshots = sql_snapshots
+    await users.ensure_user(USER_A, None)
+    await snapshots.replace(USER_A, "spotify", [make_snapshot()])
+
+    await users.delete_user(USER_A)
+
+    assert await snapshots.last_captured_at(USER_A, "spotify") is None

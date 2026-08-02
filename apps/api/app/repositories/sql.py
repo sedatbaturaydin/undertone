@@ -18,11 +18,15 @@ from app.models import (
     GeneratedPlaylist,
     GeneratedPlaylistItem,
     GenerationRequest,
+    ListeningSnapshot,
+    ListeningSnapshotItem,
     StreamingConnection,
     User,
 )
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
+from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.music.models import TimeRange
 
 
 def _to_uuid(value: str) -> uuid.UUID:
@@ -261,3 +265,93 @@ class SqlStreamingConnectionRepository:
         )
         await self.session.commit()
         return result.rowcount > 0
+
+
+def _to_snapshot_schema(row: ListeningSnapshot) -> Snapshot:
+    return Snapshot(
+        snapshot_type=SnapshotType(row.snapshot_type),
+        time_range=TimeRange(row.time_range) if row.time_range else None,
+        captured_at=row.captured_at,
+        items=[
+            SnapshotItem(
+                rank=item.rank,
+                provider_track_id=item.provider_track_id,
+                provider_artist_id=item.provider_artist_id,
+                weight=item.weight,
+                played_at=item.played_at,
+                item_metadata=item.metadata_json,
+            )
+            for item in row.items
+        ],
+    )
+
+
+class SqlListeningSnapshotRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def replace(self, user_id: str, provider: str, snapshots: list[Snapshot]) -> None:
+        # Sil-sonra-ekle: on_conflict_do_update öğeleri de eşleştirmek zorunda kalırdı,
+        # oysa snapshot'ın öğe listesi bütünüyle değişiyor. Tek transaction'da.
+        for snapshot in snapshots:
+            time_range = snapshot.time_range.value if snapshot.time_range else None
+            await self.session.execute(
+                delete(ListeningSnapshot).where(
+                    ListeningSnapshot.user_id == _to_uuid(user_id),
+                    ListeningSnapshot.provider == provider,
+                    ListeningSnapshot.snapshot_type == snapshot.snapshot_type.value,
+                    ListeningSnapshot.time_range.is_(None)
+                    if time_range is None
+                    else ListeningSnapshot.time_range == time_range,
+                )
+            )
+            self.session.add(
+                ListeningSnapshot(
+                    user_id=_to_uuid(user_id),
+                    provider=provider,
+                    snapshot_type=snapshot.snapshot_type.value,
+                    time_range=time_range,
+                    captured_at=snapshot.captured_at.astimezone(UTC),
+                    items=[
+                        ListeningSnapshotItem(
+                            rank=item.rank,
+                            provider_track_id=item.provider_track_id,
+                            provider_artist_id=item.provider_artist_id,
+                            weight=item.weight,
+                            played_at=item.played_at,
+                            metadata_json=item.item_metadata,
+                        )
+                        for item in snapshot.items
+                    ],
+                )
+            )
+        await self.session.commit()
+
+    async def get(
+        self,
+        user_id: str,
+        provider: str,
+        snapshot_type: SnapshotType,
+        time_range: TimeRange | None,
+    ) -> Snapshot | None:
+        result = await self.session.execute(
+            select(ListeningSnapshot).where(
+                ListeningSnapshot.user_id == _to_uuid(user_id),
+                ListeningSnapshot.provider == provider,
+                ListeningSnapshot.snapshot_type == snapshot_type.value,
+                ListeningSnapshot.time_range.is_(None)
+                if time_range is None
+                else ListeningSnapshot.time_range == time_range.value,
+            )
+        )
+        row = result.scalar_one_or_none()
+        return None if row is None else _to_snapshot_schema(row)
+
+    async def last_captured_at(self, user_id: str, provider: str) -> datetime | None:
+        result = await self.session.execute(
+            select(func.max(ListeningSnapshot.captured_at)).where(
+                ListeningSnapshot.user_id == _to_uuid(user_id),
+                ListeningSnapshot.provider == provider,
+            )
+        )
+        return result.scalar_one_or_none()

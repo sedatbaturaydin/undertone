@@ -17,6 +17,8 @@ from typing import Protocol
 
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
+from app.schemas.listening import Snapshot, SnapshotType
+from app.services.music.models import TimeRange
 
 
 class UserRepository(Protocol):
@@ -64,4 +66,25 @@ class StreamingConnectionRepository(Protocol):
 
     async def mark_disconnected(self, user_id: str, provider: str) -> bool:
         """`disconnected_at` yazar ve iki token kolonunu da NULL'lar. Kayıt yoksa False."""
+        ...
+
+
+class ListeningSnapshotRepository(Protocol):
+    async def replace(self, user_id: str, provider: str, snapshots: list[Snapshot]) -> None:
+        """Verilen snapshot'ları yazar; aynı (tip, aralık) anahtarındaki eskileri siler.
+
+        Tek transaction: yarım yazılmış bir profil, hiç yazılmamış olmaktan kötüdür.
+        """
+        ...
+
+    async def get(
+        self,
+        user_id: str,
+        provider: str,
+        snapshot_type: SnapshotType,
+        time_range: TimeRange | None,
+    ) -> Snapshot | None: ...
+
+    async def last_captured_at(self, user_id: str, provider: str) -> datetime | None:
+        """Kullanıcının tüm snapshot'larındaki en büyük captured_at. Kayıt yoksa None."""
         ...

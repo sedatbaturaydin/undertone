@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
+from app.schemas.listening import Snapshot, SnapshotType
+from app.services.music.models import TimeRange
 
 # `email` meşru olarak None olabildiği için "kayıt yok" durumunu ayırt etmek üzere
 # ayrı bir sentinel kullanılıyor.
@@ -24,6 +26,7 @@ class InMemoryUserRepository:
         self.emails: dict[str, str | None] = {}
         self._generations: InMemoryGenerationRepository | None = None
         self._connections: InMemoryStreamingConnectionRepository | None = None
+        self._snapshots: InMemoryListeningSnapshotRepository | None = None
 
     def bind_generations(self, generations: InMemoryGenerationRepository) -> None:
         """Silme sırasında veritabanı cascade'ini taklit edebilmek için bağlanır."""
@@ -32,6 +35,10 @@ class InMemoryUserRepository:
     def bind_connections(self, connections: InMemoryStreamingConnectionRepository) -> None:
         """Silme sırasında veritabanı cascade'ini taklit edebilmek için bağlanır."""
         self._connections = connections
+
+    def bind_snapshots(self, snapshots: InMemoryListeningSnapshotRepository) -> None:
+        """Silme sırasında veritabanı cascade'ini taklit edebilmek için bağlanır."""
+        self._snapshots = snapshots
 
     async def ensure_user(self, user_id: str, email: str | None) -> None:
         self.emails[user_id] = email
@@ -42,6 +49,8 @@ class InMemoryUserRepository:
             self._generations.drop_user(user_id)
         if self._connections is not None:
             self._connections.drop_user(user_id)
+        if self._snapshots is not None:
+            self._snapshots.drop_user(user_id)
         return existed
 
 
@@ -106,6 +115,42 @@ class InMemoryStreamingConnectionRepository:
             }
         )
         return True
+
+    def drop_user(self, user_id: str) -> None:
+        for key in [k for k in self._store if k[0] == user_id]:
+            del self._store[key]
+
+
+class InMemoryListeningSnapshotRepository:
+    def __init__(self) -> None:
+        # (user_id, provider, snapshot_type, time_range) → snapshot
+        self._store: dict[tuple[str, str, str, str | None], Snapshot] = {}
+
+    async def replace(self, user_id: str, provider: str, snapshots: list[Snapshot]) -> None:
+        for snapshot in snapshots:
+            key = (
+                user_id,
+                provider,
+                snapshot.snapshot_type.value,
+                snapshot.time_range.value if snapshot.time_range else None,
+            )
+            self._store[key] = snapshot
+
+    async def get(
+        self,
+        user_id: str,
+        provider: str,
+        snapshot_type: SnapshotType,
+        time_range: TimeRange | None,
+    ) -> Snapshot | None:
+        key = (user_id, provider, snapshot_type.value, time_range.value if time_range else None)
+        return self._store.get(key)
+
+    async def last_captured_at(self, user_id: str, provider: str) -> datetime | None:
+        stamps = [
+            s.captured_at for k, s in self._store.items() if k[0] == user_id and k[1] == provider
+        ]
+        return max(stamps) if stamps else None
 
     def drop_user(self, user_id: str) -> None:
         for key in [k for k in self._store if k[0] == user_id]:
