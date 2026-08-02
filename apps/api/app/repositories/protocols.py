@@ -12,9 +12,11 @@ repository imzaları o modele geçecek.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
 from app.schemas.generation import Generation
+from app.schemas.integration import ProviderConnection
 
 
 class UserRepository(Protocol):
@@ -34,4 +36,32 @@ class GenerationRepository(Protocol):
 
     async def list_for_user(self, user_id: str) -> list[Generation]:
         """En yeniden eskiye sıralı döner."""
+        ...
+
+
+class StreamingConnectionRepository(Protocol):
+    async def upsert(self, user_id: str, connection: ProviderConnection) -> ProviderConnection:
+        """Bağlantıyı oluşturur veya günceller.
+
+        Yeniden bağlanmada `disconnected_at` temizlenir; kullanıcı başına sağlayıcı
+        başına tek satır tutulur.
+        """
+        ...
+
+    async def get(self, user_id: str, provider: str) -> ProviderConnection | None:
+        """Kopmuş bağlantılar da döner; çağıran `is_active`'e bakar."""
+        ...
+
+    async def store_access_token(
+        self,
+        user_id: str,
+        provider: str,
+        encrypted_access_token: str,
+        expires_at: datetime,
+    ) -> None:
+        """Yenilenen access token'ı yazar. Refresh token'a dokunmaz."""
+        ...
+
+    async def mark_disconnected(self, user_id: str, provider: str) -> bool:
+        """`disconnected_at` yazar ve iki token kolonunu da NULL'lar. Kayıt yoksa False."""
         ...

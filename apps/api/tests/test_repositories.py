@@ -12,7 +12,7 @@ import os
 import threading
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, text
@@ -20,10 +20,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.models import User
-from app.repositories.memory import InMemoryGenerationRepository, InMemoryUserRepository
-from app.repositories.sql import SqlGenerationRepository, SqlUserRepository
+from app.models import StreamingConnection, User
+from app.repositories.memory import (
+    InMemoryGenerationRepository,
+    InMemoryStreamingConnectionRepository,
+    InMemoryUserRepository,
+)
+from app.repositories.sql import (
+    SqlGenerationRepository,
+    SqlStreamingConnectionRepository,
+    SqlUserRepository,
+)
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
+from app.schemas.integration import ProviderConnection
 
 USER_A = str(uuid.uuid4())
 USER_B = str(uuid.uuid4())
@@ -126,6 +135,112 @@ async def test_delete_user_removes_generations(repos) -> None:
     assert await users.delete_user(USER_A) is True
     assert await generations.list_for_user(USER_A) == []
     assert await users.delete_user(USER_A) is False
+
+
+# --- Bağlantı deposu -------------------------------------------------------------
+
+
+def make_connection(
+    provider_user_id: str = "spotify-user-1",
+    disconnected: bool = False,
+) -> ProviderConnection:
+    now = datetime(2026, 8, 2, 12, 0, tzinfo=UTC)
+    return ProviderConnection(
+        provider="spotify",
+        provider_user_id=provider_user_id,
+        encrypted_refresh_token="gAAAAA-sifreli-refresh",
+        encrypted_access_token="gAAAAA-sifreli-access",
+        access_token_expires_at=now + timedelta(hours=1),
+        scopes=["user-read-email", "user-top-read"],
+        scope_version=1,
+        capabilities={"top_artists": {"allowed": True, "status": 200}},
+        connected_at=now,
+        disconnected_at=now if disconnected else None,
+    )
+
+
+@pytest.fixture
+def connections(repos) -> InMemoryStreamingConnectionRepository:
+    users, _ = repos
+    store = InMemoryStreamingConnectionRepository()
+    users.bind_connections(store)
+    return store
+
+
+async def test_upsert_then_get(connections) -> None:
+    await connections.upsert(USER_A, make_connection())
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.provider_user_id == "spotify-user-1"
+    assert fetched.scopes == ["user-read-email", "user-top-read"]
+    assert fetched.is_active is True
+
+
+async def test_connection_get_is_scoped_to_user(connections) -> None:
+    await connections.upsert(USER_A, make_connection())
+
+    assert await connections.get(USER_B, "spotify") is None
+
+
+async def test_upsert_replaces_existing(connections) -> None:
+    """Yeniden bağlanma yeni satır açmaz, mevcut satırı günceller."""
+    await connections.upsert(USER_A, make_connection("eski"))
+    await connections.upsert(USER_A, make_connection("yeni"))
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.provider_user_id == "yeni"
+
+
+async def test_store_access_token_keeps_refresh_token(connections) -> None:
+    await connections.upsert(USER_A, make_connection())
+    later = datetime(2026, 8, 2, 14, 0, tzinfo=UTC)
+
+    await connections.store_access_token(USER_A, "spotify", "gAAAAA-yeni-access", later)
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.encrypted_access_token == "gAAAAA-yeni-access"
+    assert fetched.access_token_expires_at == later
+    assert fetched.encrypted_refresh_token == "gAAAAA-sifreli-refresh"
+
+
+async def test_mark_disconnected_clears_tokens(connections) -> None:
+    await connections.upsert(USER_A, make_connection())
+
+    assert await connections.mark_disconnected(USER_A, "spotify") is True
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.is_active is False
+    assert fetched.encrypted_refresh_token is None
+    assert fetched.encrypted_access_token is None
+
+
+async def test_mark_disconnected_without_record(connections) -> None:
+    assert await connections.mark_disconnected(USER_A, "spotify") is False
+
+
+async def test_reconnect_after_disconnect_clears_disconnected_at(connections) -> None:
+    await connections.upsert(USER_A, make_connection())
+    await connections.mark_disconnected(USER_A, "spotify")
+
+    await connections.upsert(USER_A, make_connection("yeniden"))
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.is_active is True
+
+
+async def test_delete_user_removes_connection(repos, connections) -> None:
+    users, _ = repos
+    await users.ensure_user(USER_A, "a@example.com")
+    await connections.upsert(USER_A, make_connection())
+
+    await users.delete_user(USER_A)
+
+    assert await connections.get(USER_A, "spotify") is None
 
 
 # --- SQL implementasyonu ---------------------------------------------------------
@@ -255,3 +370,72 @@ async def test_sql_rejects_unknown_user(sql_repos) -> None:
     _, generations = sql_repos
     with pytest.raises(IntegrityError):
         await generations.create(str(uuid.uuid4()), make_generation())
+
+
+# --- SQL bağlantı deposu ---------------------------------------------------------
+
+
+@pytest.fixture
+async def sql_connections(
+    _migrated_database: str,
+) -> AsyncIterator[tuple[SqlUserRepository, SqlStreamingConnectionRepository]]:
+    engine = create_async_engine(_migrated_database, poolclass=NullPool)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    async with maker() as session:
+        await session.execute(text("TRUNCATE TABLE users CASCADE"))
+        await session.commit()
+        yield SqlUserRepository(session), SqlStreamingConnectionRepository(session)
+    await engine.dispose()
+
+
+@requires_db
+async def test_sql_upsert_then_get(sql_connections) -> None:
+    users, connections = sql_connections
+    await users.ensure_user(USER_A, "a@example.com")
+
+    await connections.upsert(USER_A, make_connection())
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.provider_user_id == "spotify-user-1"
+    assert fetched.scopes == ["user-read-email", "user-top-read"]
+    assert fetched.capabilities == {"top_artists": {"allowed": True, "status": 200}}
+
+
+@requires_db
+async def test_sql_upsert_keeps_single_row(sql_connections) -> None:
+    users, connections = sql_connections
+    await users.ensure_user(USER_A, None)
+
+    await connections.upsert(USER_A, make_connection("eski"))
+    await connections.upsert(USER_A, make_connection("yeni"))
+
+    result = await connections.session.execute(select(StreamingConnection))
+    rows = result.scalars().all()
+    assert len(rows) == 1
+    assert rows[0].provider_user_id == "yeni"
+
+
+@requires_db
+async def test_sql_mark_disconnected_clears_tokens(sql_connections) -> None:
+    users, connections = sql_connections
+    await users.ensure_user(USER_A, None)
+    await connections.upsert(USER_A, make_connection())
+
+    assert await connections.mark_disconnected(USER_A, "spotify") is True
+
+    fetched = await connections.get(USER_A, "spotify")
+    assert fetched is not None
+    assert fetched.is_active is False
+    assert fetched.encrypted_refresh_token is None
+
+
+@requires_db
+async def test_sql_delete_user_cascades_to_connection(sql_connections) -> None:
+    users, connections = sql_connections
+    await users.ensure_user(USER_A, None)
+    await connections.upsert(USER_A, make_connection())
+
+    await users.delete_user(USER_A)
+
+    assert await connections.get(USER_A, "spotify") is None
