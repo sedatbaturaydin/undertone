@@ -9,6 +9,7 @@ from app.models.generation import (
     GeneratedPlaylistItem,
     GenerationRequest,
 )
+from app.models.listening import ListeningSnapshot, ListeningSnapshotItem
 from app.models.streaming import StreamingConnection
 from app.models.user import User
 
@@ -16,6 +17,8 @@ __all__ = [
     "GeneratedPlaylist",
     "GeneratedPlaylistItem",
     "GenerationRequest",
+    "ListeningSnapshot",
+    "ListeningSnapshotItem",
     "StreamingConnection",
     "User",
 ]
