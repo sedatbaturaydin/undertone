@@ -1,84 +1,101 @@
 # Undertone
 
-AI destekli kişisel müzik öneri uygulaması. Kullanıcının Spotify dinleme geçmişini
-ve doğal dilde yazdığı isteği birlikte değerlendirerek kişiselleştirilmiş playlist
-üretir. LLM yalnızca promptu yapılandırılmış niyete çevirir; şarkı seçimi ve
-sıralama matematiksel bir öneri motoruna aittir.
+An AI-assisted personal music recommendation app. It reads your Spotify listening
+history alongside a request you write in plain language, and produces a
+personalised playlist.
 
-## Doküman
+The LLM only turns the prompt into a structured intent. Track selection and
+ordering belong to a mathematical recommendation engine — the model never picks
+songs.
 
-- [docs/MVP.md](docs/MVP.md) — ürün kapsamı, akış, veri modeli, kabul kriterleri
-- [docs/TECH_STACK.md](docs/TECH_STACK.md) — teknoloji kararları ve mimari
-- [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) — skorlama ve latency tasarım notları
-- [docs/ROADMAP.md](docs/ROADMAP.md) — altı fazın güncel durumu ve faza dağıtılmış açık maddeler
+> Documentation and code comments are written in Turkish; commit messages and this
+> README are in English.
 
-## Monorepo yapısı
+## Documentation
+
+- [docs/MVP.md](docs/MVP.md) — product scope, flow, data model, acceptance criteria
+- [docs/TECH_STACK.md](docs/TECH_STACK.md) — technology decisions and architecture
+- [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) — scoring and latency design notes
+- [docs/ROADMAP.md](docs/ROADMAP.md) — status of the six phases and the open items assigned to each
+
+## Status
+
+Phases 1, 2A and 2B are done: monorepo and CI, Supabase auth with a persistent data
+layer, Spotify OAuth (PKCE) with encrypted token storage, and listening data sync
+(top tracks, top artists, recently played) stored behind a provider-neutral model.
+
+Playlist generation is still a stub. The real pipeline arrives in phases 3–4.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed state.
+
+## Repository layout
 
 ```text
 undertone/
 ├── apps/
 │   ├── mobile/          # Expo / React Native (TypeScript)
-│   └── api/             # FastAPI (Python 3.12, uv ile yönetilir)
-│       └── migrations/  # Alembic (env.py app.models'i import ettiği için app yanında)
+│   └── api/             # FastAPI (Python 3.12, managed with uv)
+│       └── migrations/  # Alembic (lives next to app; env.py imports app.models)
 ├── packages/
-│   ├── api-client/      # OpenAPI'den üretilen TypeScript client
-│   ├── domain-data/     # versioned ontology, alias ve intensity haritaları
-│   └── config/          # ortak repo config
+│   ├── api-client/      # TypeScript client generated from OpenAPI
+│   ├── domain-data/     # versioned ontology, alias and intensity maps
+│   └── config/          # shared repo config
 ├── docs/
 ├── infra/               # scripts
 └── .github/workflows/   # CI
 ```
 
-## Gereksinimler
+## Requirements
 
-- **Node ≥ 20** ve **pnpm** (`corepack enable pnpm`)
-- **uv** (Python 3.12'yi kendi indirir; sistem Python'ı gerekmez)
+- **Node ≥ 20** and **pnpm** (`corepack enable pnpm`)
+- **uv** (downloads its own Python 3.12; no system Python needed)
 
-## Kurulum
+## Setup
 
 ```bash
-corepack enable pnpm          # pnpm'i etkinleştir
-pnpm install                  # mobil + TS paket bağımlılıkları
-uv sync --project apps/api    # backend bağımlılıkları (Python 3.12 dahil)
+corepack enable pnpm          # enable pnpm
+pnpm install                  # mobile + TS package dependencies
+uv sync --project apps/api    # backend dependencies (including Python 3.12)
 
-cp apps/api/.env.example apps/api/.env        # Supabase bilgilerini doldur
-cp apps/mobile/.env.example apps/mobile/.env  # aynı projenin URL + anon key'i
-pnpm api:migrate                              # veritabanı şemasını kur
+cp apps/api/.env.example apps/api/.env        # fill in your Supabase details
+cp apps/mobile/.env.example apps/mobile/.env  # URL + anon key of the same project
+pnpm api:migrate                              # create the database schema
 ```
 
-## Geliştirme
+## Development
 
 ```bash
 pnpm api:dev                  # FastAPI (http://localhost:8000)
 pnpm mobile start             # Expo dev server
-pnpm api:test                 # backend testleri
-pnpm api:migrate              # migration'ları uygula
-pnpm api:migrate:check        # şema modellerle uyumlu mu
+pnpm api:test                 # backend tests
+pnpm api:lint                 # ruff
+pnpm api:typecheck            # pyright
+pnpm api:migrate              # apply migrations
+pnpm api:migrate:check        # does the schema still match the models
 ```
 
-SQL entegrasyon testleri yalnızca `TEST_DATABASE_URL` verildiğinde çalışır; aksi halde
-atlanır. **Dikkat:** bu testler şemayı sıfırlar (`downgrade base` → `upgrade head`), o
-yüzden yalnızca atılabilir bir veritabanına yöneltilmelidir.
+SQL integration tests only run when `TEST_DATABASE_URL` is set; otherwise they are
+skipped. **Careful:** these tests reset the schema (`downgrade base` →
+`upgrade head`), so point them at a throwaway database only.
 
 ```bash
 TEST_DATABASE_URL='postgresql+asyncpg://...' pnpm api:test
 ```
 
-> **Not:** Windows'ta `make` kurulu değildir; görevler `pnpm` script'leri ve `uv`
-> üzerinden çalışır. `Makefile` yalnızca make bulunan ortamlar için paritede tutulur.
+> **Note:** `make` is not installed on Windows; tasks run through `pnpm` scripts and
+> `uv`. The `Makefile` is kept at parity only for environments that have make.
 
-## Servis anahtarları
+## Service keys
 
-Supabase yapılandırılmıştır: PostgreSQL veritabanı ve e-posta/şifre ile Auth çalışır
-durumdadır. Değerler `apps/api/.env` ve `apps/mobile/.env` içinde tutulur (ikisi de
-gitignore'da; şablonlar `.env.example` dosyalarındadır).
+Supabase is configured: the PostgreSQL database and email/password auth both work.
+Values live in `apps/api/.env` and `apps/mobile/.env` (both gitignored; templates
+are the `.env.example` files).
 
-Token doğrulaması JWKS üzerinden **ES256** ile yapılır — yeni Supabase projelerinin
-varsayılanı bu, o yüzden `SUPABASE_JWT_SECRET` boş bırakılır.
+Tokens are verified with **ES256 via JWKS** — the default for new Supabase projects,
+which is why `SUPABASE_JWT_SECRET` is left empty.
 
-Diğer servisler henüz yapılandırılmamıştır ve uygulama bunlar gelene kadar
-**stub/fake provider** ile çalışır: Spotify (Faz 2), Last.fm (Faz 2), OpenAI (Faz 3).
-MusicBrainz anahtar gerektirmez.
+Spotify is configured for phase 2. Last.fm (phase 2C) and OpenAI (phase 3) are not
+yet, and the app runs against stub providers until they are. MusicBrainz needs no
+key.
 
-`DATABASE_URL` boş bırakılırsa backend bellek içi depoya düşer ve yeniden başlatmada
-üretimler kaybolur — anahtarsız hızlı deneme için kasıtlı bir moddur.
+Leaving `DATABASE_URL` empty drops the backend to an in-memory store, losing data on
+restart — a deliberate mode for trying things out without any keys.
