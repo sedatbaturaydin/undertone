@@ -46,7 +46,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>theneedledrop</Text>
+      <Text style={styles.title}>Undertone</Text>
       <Text style={styles.subtitle}>
         Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
       </Text>

@@ -30,7 +30,7 @@ konsaydı ilk dış blok tüm işi durdururdu.
 - `SpotifyCapabilityCheck` — yalnızca kullanacağımız endpoint'lerin problanması
 - Dört endpoint: `connect`, `callback`, `status`, `DELETE`
 - Mobil bağlantı ekranı (`settings/integrations`), istenen izinlerin Türkçe açıklaması
-- EAS Android development build ve `theneedledrop://` deep link doğrulaması
+- EAS Android development build ve `undertone://` deep link doğrulaması
 
 ### Kapsam dışı
 
@@ -104,7 +104,7 @@ SpotifyStatus
 `redirect_uri` platforma göre `expo-auth-session`'ın `makeRedirectUri()`'sinden gelir:
 
 - Expo Web: `http://127.0.0.1:8081/spotify-callback`
-- Android development build: `theneedledrop://spotify-callback`
+- Android development build: `undertone://spotify-callback`
 
 İkisi de Spotify Developer app'ine kaydedilir ve backend allowlist'inde bulunur.
 Expo Go'nun `exp://192.168.x.x:8081/--/...` adresi her ağ değişiminde kaydığı için
@@ -345,7 +345,7 @@ atılabilir bir veritabanına yöneltin).
    başlat → hâlâ bağlı → kopar → `status` bağlı değil.
 3. **Dış adım (kullanıcı):** Expo hesabı; ardından
    `eas build --profile development --platform android`.
-4. Gerçek Android cihazda: `theneedledrop://spotify-callback` deep link'iyle aynı akış.
+4. Gerçek Android cihazda: `undertone://spotify-callback` deep link'iyle aynı akış.
 
 Adım 1 ve 3 dışarıya bağımlıdır ve planda ayrı task olarak işaretlenir; backend işi
 mock'larla çalıştığı için onları beklemeden ilerleyebilir.
@@ -363,7 +363,7 @@ TOKEN_ENCRYPTION_KEY       # Fernet.generate_key() çıktısı
 JSON olarak çözer ve mevcut `cors_origins: list[str]` alanı da aynı biçimi kullanır:
 
 ```text
-SPOTIFY_REDIRECT_URIS=["http://127.0.0.1:8081/spotify-callback","theneedledrop://spotify-callback"]
+SPOTIFY_REDIRECT_URIS=["http://127.0.0.1:8081/spotify-callback","undertone://spotify-callback"]
 ```
 
 `apps/api/.env` gitignore'dadır; `.env.example` şablon olarak güncellenir.
@@ -380,6 +380,6 @@ Hiçbiri commit'lenen dosyaya yazılmaz (`TECH_STACK §15.12`).
 - `DELETE /api/v1/me` bağlantıyı da siliyor
 - Capability probe sonucu kaydediliyor ve probe hatası bağlantıyı kırmıyor
 - Anahtarlar olmadan uygulama boot ediyor, `/health` ve Faz 1 endpoint'leri etkilenmiyor
-- EAS Android development build üretilmiş ve `theneedledrop://` deep link gerçek
+- EAS Android development build üretilmiş ve `undertone://` deep link gerçek
   cihazda çalışıyor
 - `pnpm api:test`, `pnpm api:migrate:check`, `pnpm -r lint`, `pnpm -r typecheck` geçiyor

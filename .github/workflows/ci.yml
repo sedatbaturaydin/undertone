@@ -19,7 +19,7 @@ jobs:
           # Yalnızca bu job süresince yaşayan konteyner, dışarıdan erişilemez. trust,
           # takip edilen bir dosyaya sabit parola yazma ihtiyacını tamamen kaldırıyor.
           POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: theneedledrop_test
+          POSTGRES_DB: undertone_test
         ports:
           - 5432:5432
         options: >-
@@ -30,8 +30,8 @@ jobs:
     env:
       # Migration'lar auth.users'a FK içermediği için düz PostgreSQL yeterli;
       # CI'ın Supabase'e ihtiyacı yok.
-      DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/theneedledrop_test
-      TEST_DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/theneedledrop_test
+      DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/undertone_test
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/undertone_test
       APP_ENV: test
     steps:
       - uses: actions/checkout@v4

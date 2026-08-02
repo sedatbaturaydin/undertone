@@ -22,7 +22,7 @@
 - Test komutları repo kökünden: `pnpm api:test`, `pnpm api:lint`, `pnpm api:typecheck`, `pnpm api:migrate:check`. Tek dosya için `cd apps/api && uv run pytest tests/<dosya>`.
 - SQL entegrasyon testleri `TEST_DATABASE_URL` gerektirir ve şemayı sıfırlar. Kullanıcı dev veritabanının sıfırlanmasına izin verdi (2026-08-02).
 - Her task kendi commit'iyle biter. Dal: `faz2b-dinleme-verisi` (`main`'den açılır).
-- Tüm yollar repo kökü (`C:\Users\sedat\source\repos\theneedledrop`) baz alınır.
+- Tüm yollar repo kökü (`C:\Users\sedat\source\repos\undertone`) baz alınır.
 
 ---
 

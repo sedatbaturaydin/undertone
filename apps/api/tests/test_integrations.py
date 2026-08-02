@@ -29,7 +29,7 @@ from app.services.spotify.errors import SpotifyAuthError, SpotifyUnavailable
 from app.services.spotify.oauth import SpotifyTokens
 from tests.conftest import TEST_USER_ID
 
-REDIRECT_URI = "theneedledrop://spotify-callback"
+REDIRECT_URI = "undertone://spotify-callback"
 CIPHER = TokenCipher(Fernet.generate_key().decode())
 
 

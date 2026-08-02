@@ -1,17 +1,17 @@
 {
   "expo": {
-    "name": "theneedledrop",
+    "name": "Undertone",
     "slug": "theneedledrop",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "theneedledrop",
+    "scheme": "undertone",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon"
     },
     "android": {
-      "package": "com.sedatbaturaydin.theneedledrop",
+      "package": "com.sedatbaturaydin.undertone",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

@@ -20,7 +20,7 @@ Son güncelleme: 2026-08-02
 | Faz | Konu | Durum | Bitiş |
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
-| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A bitti, 2B sıradaki | — |
+| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A ve 2B bitti, 2C sıradaki | — |
 | 3 | Prompt analizi | Başlanmadı | — |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
@@ -42,7 +42,7 @@ Doğrulama komutları: `pnpm api:test`, `pnpm api:migrate:check`, `pnpm -r lint`
 | Monorepo yapısı | ✅ | `pnpm-workspace.yaml`, `apps/`, `packages/` |
 | Expo projesi | ✅ | `apps/mobile/` (SDK 57, expo-router, TS strict) |
 | FastAPI projesi | ✅ | `apps/api/` (Python 3.12, uv) |
-| Supabase kurulumu | ✅ | `theneedledrop-dev`, `eu-central-1`, PostgreSQL 17.6 |
+| Supabase kurulumu | ✅ | `undertone-dev`, `eu-central-1`, PostgreSQL 17.6 |
 | Auth akışı | ✅ | `app/core/security.py`, `apps/mobile/src/lib/auth.ts` |
 | CI kontrolleri | ✅ | `.github/workflows/ci.yml` |
 
@@ -133,7 +133,7 @@ endpoint'leri veriyor.
   mobil alıyor ve gövdeyle backend'e taşıyor.
 - `GET /connect` authorize URL değil yapılandırma döndürüyor (aynı gerekçe).
 
-**Açık kalan boşluk — native deep link doğrulanmadı.** `theneedledrop://spotify-callback`
+**Açık kalan boşluk — native deep link doğrulanmadı.** `undertone://spotify-callback`
 yalnızca Expo Web üzerinde (`http://127.0.0.1:8081/spotify-callback` ile) doğrulandı,
 gerçek cihazda değil. Geliştirme cihazı iPhone ve EAS iOS cihaz build'i Apple Developer
 Program üyeliği ($99/yıl) gerektiriyor; simülatör build'i ise macOS istiyor. Bu masraf

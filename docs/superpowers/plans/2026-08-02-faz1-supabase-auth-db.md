@@ -18,10 +18,10 @@
 - Kod yorumları **Türkçe** ve **ne yapıldığını değil neden yapıldığını** açıklar (`docs/TECH_STACK.md §15.16`). Mevcut dosyaların yorum yoğunluğunu ve üslubunu taklit et.
 - Yeni dependency eklerken kısa gerekçe yazılır (`§15.4`). Bu planda eklenen dependency'ler ve gerekçeleri Task 1, 2, 10'da açıkça belirtilmiştir; bunların dışında paket eklenmez.
 - Secret değerler asla commit'lenen dosyaya yazılmaz (`§15.12`). Yalnızca `.env` (gitignore'da) ve ortam değişkenleri.
-- Supabase org id: `<supabase-org-id>`, org slug `sedatbaturaydin`, region `eu-central-1`, proje adı `theneedledrop-dev`.
+- Supabase org id: `<supabase-org-id>`, org slug `sedatbaturaydin`, region `eu-central-1`, proje adı `undertone-dev`.
 - Supabase personal access token ortam değişkeni olarak verilir: `SUPABASE_ACCESS_TOKEN`. Hiçbir komutta düz metin olarak dosyaya yazılmaz.
 - Spotify `Audio Features`, `Audio Analysis`, `Recommendations`, `Related Artists` endpointlerine dokunulmaz (`§15.21`). Bu planda Spotify hiç yok.
-- Tüm dosya yolları repo kökü (`C:\Users\sedat\source\repos\theneedledrop`) baz alınarak verilmiştir.
+- Tüm dosya yolları repo kökü (`C:\Users\sedat\source\repos\undertone`) baz alınarak verilmiştir.
 
 ---
 
@@ -106,7 +106,7 @@ Bu task kod değil altyapı üretir; TDD döngüsü yerine doğrulanabilir çık
 Gerekçe (`§15.4`): CLI'ı global kurmak yerine repo'ya pinlemek, sürümü tüm ortamlarda aynı tutar ve `pnpm install` dışında kurulum adımı gerektirmez. Docker gerekmez; yalnızca cloud yönetim komutları kullanılacak.
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm add -Dw supabase@2.111.0
 ```
 
@@ -118,7 +118,7 @@ Veritabanı şifresini üret ve **not al** (bir daha gösterilmez). Şifrede `@ 
 export SUPABASE_ACCESS_TOKEN=<token>
 DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=@:?#[]%' | cut -c1-24)
 echo "DB_PASSWORD=$DB_PASSWORD"   # not al, bir yere kaydet
-pnpm exec supabase projects create theneedledrop-dev \
+pnpm exec supabase projects create undertone-dev \
   --org-id <supabase-org-id> \
   --region eu-central-1 \
   --db-password "$DB_PASSWORD"
@@ -132,7 +132,7 @@ Yeni proje birkaç dakika `COMING_UP` durumunda kalır. `ACTIVE_HEALTHY` olana k
 pnpm exec supabase projects list
 ```
 
-Beklenen: `theneedledrop-dev` satırı, `ACTIVE_HEALTHY` durumu. `ref` değerini not al.
+Beklenen: `undertone-dev` satırı, `ACTIVE_HEALTHY` durumu. `ref` değerini not al.
 
 - [ ] **Step 4: Anahtarları çek**
 
@@ -204,7 +204,7 @@ EXPO_PUBLIC_API_URL=
 - [ ] **Step 9: `.env` dosyalarının gerçekten yoksayıldığını doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 git check-ignore -v apps/api/.env apps/mobile/.env
 ```
 
@@ -213,7 +213,7 @@ Beklenen: her iki dosya için `.gitignore:...:.env` eşleşmesi. Eşleşme yoksa
 - [ ] **Step 10: Veritabanı bağlantısını doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run python -c "
 import asyncio, asyncpg
 from app.core.config import get_settings
@@ -266,7 +266,7 @@ Gerekçe (`§15.4`): `docs/TECH_STACK.md §3.5` migration aracı olarak Alembic'
 Ardından:
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv sync
 ```
 
@@ -649,7 +649,7 @@ def downgrade() -> None:
 - [ ] **Step 9: Migration'ı autogenerate ile üret**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run alembic revision --autogenerate -m "faz1 initial" --rev-id 0001
 ```
 
@@ -668,7 +668,7 @@ Dosyayı aç ve doğrula:
 - [ ] **Step 11: Migration'ı Supabase'e uygula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run alembic upgrade head
 ```
 
@@ -703,7 +703,7 @@ migrate:
 Alembic `apps/api/migrations/` altında yaşıyor; iki migration konumu kafa karıştırır.
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 rm infra/migrations/.gitkeep
 rmdir infra/migrations
 ```
@@ -711,7 +711,7 @@ rmdir infra/migrations
 - [ ] **Step 15: Lint ve typecheck**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run ruff check . && uv run pyright && uv run pytest
 ```
 
@@ -857,7 +857,7 @@ async def test_delete_user_removes_generations(repos) -> None:
 - [ ] **Step 2: Testi çalıştır, başarısız olduğunu gör**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run pytest tests/test_repositories.py -v
 ```
 
@@ -1165,7 +1165,7 @@ def test_invalid_token_rejected(client: TestClient) -> None:
 - [ ] **Step 12: Tüm testleri çalıştır**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run pytest -v
 ```
 
@@ -1326,7 +1326,7 @@ async def test_sql_rejects_unknown_user(sql_repos) -> None:
 Yerel Postgres yok, bu yüzden Supabase dev projesini test hedefi olarak kullan. **Uyarı:** `_migrated_database` fixture'ı `downgrade base` çalıştırır, yani tabloları düşürür. Dev projesinde bu kabul edilebilir (henüz gerçek veri yok), ama bunu bilerek yap.
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 TEST_DATABASE_URL=$(grep '^DATABASE_URL=' .env | cut -d= -f2-) uv run pytest tests/test_repositories.py -v
 ```
 
@@ -1567,7 +1567,7 @@ class SqlGenerationRepository:
 - [ ] **Step 6: Testleri çalıştır, geçtiklerini gör**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 TEST_DATABASE_URL=$(grep '^DATABASE_URL=' .env | cut -d= -f2-) uv run pytest tests/test_repositories.py -v
 ```
 
@@ -1620,7 +1620,7 @@ Beklenen: birinci komutta 13 PASS + 6 SKIP, ikincisinde 19 PASS. Endpoint testle
 - [ ] **Step 9: Uçtan uca kalıcılığı elle doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm api:dev
 ```
 
@@ -1646,7 +1646,7 @@ Beklenen: yeniden başlatmadan sonra üretim listede duruyor. Bu, kalıcılığ�
 - [ ] **Step 10: Lint ve typecheck**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run ruff check . && uv run pyright
 ```
 
@@ -1779,7 +1779,7 @@ def test_production_without_config_refuses() -> None:
 - [ ] **Step 2: Testleri çalıştır, başarısız olduklarını gör**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 uv run pytest tests/test_security.py -v
 ```
 
@@ -2365,7 +2365,7 @@ uv run pytest tests/test_health.py -v
 - [ ] **Step 5: Gerçek DB ile elle doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm api:dev
 # ayrı kabukta:
 curl -sS localhost:8000/health
@@ -2406,7 +2406,7 @@ cd apps/api && uv run pytest -v && uv run ruff check . && uv run pyright
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: theneedledrop_test
+          POSTGRES_DB: undertone_test
         ports:
           - 5432:5432
         options: >-
@@ -2417,8 +2417,8 @@ cd apps/api && uv run pytest -v && uv run ruff check . && uv run pyright
     env:
       # Migration'lar auth.users'a FK içermediği için düz PostgreSQL yeterli;
       # CI'ın Supabase'e ihtiyacı yok (bkz. spec §4).
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/theneedledrop_test
-      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/theneedledrop_test
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/undertone_test
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/undertone_test
       APP_ENV: test
     steps:
       - uses: actions/checkout@v4
@@ -2445,7 +2445,7 @@ cd apps/api && uv run pytest -v && uv run ruff check . && uv run pyright
 `act` kurulu değil, bu yüzden adımları elle taklit et: `DATABASE_URL` ve `TEST_DATABASE_URL` Supabase dev projesine bakacak şekilde ayarlanmış halde tüm CI komut zincirini çalıştır.
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 export DATABASE_URL=$(grep '^DATABASE_URL=' .env | cut -d= -f2-)
 export TEST_DATABASE_URL=$DATABASE_URL
 uv run ruff check . && uv run pyright && uv run alembic upgrade head && uv run alembic check && uv run pytest
@@ -2456,7 +2456,7 @@ Beklenen: tüm adımlar başarılı, 29 PASS + 6 PASS (SKIP değil, çünkü `TE
 - [ ] **Step 3: YAML sözdizimini doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm exec js-yaml .github/workflows/ci.yml > /dev/null && echo "YAML geçerli"
 ```
 
@@ -2484,7 +2484,7 @@ Gerekçeler (`§15.4`):
 - `react-hook-form` — `TECH_STACK §2.7` formlar için bunu belirtiyor
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm --filter mobile add @supabase/supabase-js react-native-url-polyfill react-hook-form
 pnpm --filter mobile add expo-secure-store
 ```
@@ -2639,7 +2639,7 @@ if (Platform.OS !== 'web') {
 - [ ] **Step 4: Typecheck**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm --filter mobile typecheck
 ```
 
@@ -2839,7 +2839,7 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: true }}>
-        <Stack.Screen name="index" options={{ title: 'theneedledrop' }} />
+        <Stack.Screen name="index" options={{ title: 'undertone' }} />
         <Stack.Screen name="login" options={{ title: 'Giriş' }} />
         <Stack.Screen name="result/[id]" options={{ title: 'Playlist' }} />
       </Stack>
@@ -2910,7 +2910,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>theneedledrop</Text>
+      <Text style={styles.title}>undertone</Text>
       <Text style={styles.subtitle}>
         Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
       </Text>
@@ -3054,7 +3054,7 @@ const styles = StyleSheet.create({
 - [ ] **Step 6: Typecheck ve lint**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm --filter mobile typecheck && pnpm --filter mobile lint
 ```
 
@@ -3163,7 +3163,7 @@ Ve `├── infra/` bloğunu değiştir:
 - [ ] **Step 5: Doküman tutarlılığını doğrula**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 grep -rn "infra/migrations" README.md docs/ || echo "Artık infra/migrations referansı yok"
 ```
 
@@ -3172,10 +3172,10 @@ Beklenen: spec dosyası dışında referans kalmadı (spec, kararın gerekçesin
 - [ ] **Step 6: Tüm doğrulama zincirini son bir kez çalıştır**
 
 ```bash
-cd C:/Users/sedat/source/repos/theneedledrop/apps/api
+cd C:/Users/sedat/source/repos/undertone/apps/api
 export TEST_DATABASE_URL=$(grep '^DATABASE_URL=' .env | cut -d= -f2-)
 uv run ruff check . && uv run pyright && uv run alembic check && uv run pytest -v
-cd C:/Users/sedat/source/repos/theneedledrop
+cd C:/Users/sedat/source/repos/undertone
 pnpm -r lint && pnpm -r typecheck && pnpm -r test
 ```
 
@@ -3187,7 +3187,7 @@ Beklenen: hepsi temiz, 35 test PASS (2 health + 7 auth + 4 generations + 11 repo
 
 Uygulama bitince tek tek doğrula:
 
-- [ ] `pnpm exec supabase projects list` çıktısında `theneedledrop-dev` var ve `ACTIVE_HEALTHY`
+- [ ] `pnpm exec supabase projects list` çıktısında `undertone-dev` var ve `ACTIVE_HEALTHY`
 - [ ] `pnpm api:migrate` dört tabloyu kuruyor, `pnpm api:migrate:check` temiz
 - [ ] Mobilde yeni e-posta/şifre ile kayıt olup oturum açılabiliyor
 - [ ] Uygulama kapatılıp açıldığında oturum korunuyor

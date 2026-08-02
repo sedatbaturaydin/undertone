@@ -52,7 +52,7 @@ oluşturmak, anahtar çekmek ve auth ayarını yazmak için kullanılır; şemay
 
 Adımlar:
 
-1. `supabase projects create theneedledrop-dev --org-id <supabase-org-id>
+1. `supabase projects create undertone-dev --org-id <supabase-org-id>
    --region eu-central-1 --db-password <üretilen>`
 2. `supabase projects api-keys --project-ref <ref>` ile anon key ve service role key
 3. Management API ile `mailer_autoconfirm = true`
@@ -330,7 +330,7 @@ Mobil testleri Faz 6'da; `pnpm -r test` mevcut placeholder'ıyla kalır.
 
 Bu iş tamamlanmış sayılır, eğer:
 
-1. `supabase projects list` çıktısında `theneedledrop-dev` görünüyorsa
+1. `supabase projects list` çıktısında `undertone-dev` görünüyorsa
 2. `pnpm api:migrate` Supabase projesine 4 tabloyu kuruyorsa
 3. Mobilde yeni bir e-posta/şifre ile kayıt olup oturum açılabiliyorsa
 4. Uygulama kapatılıp açıldığında oturum korunuyorsa

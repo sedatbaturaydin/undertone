@@ -15,7 +15,7 @@ export class SpotifyCancelledError extends Error {
 }
 
 export function spotifyRedirectUri(): string {
-  return AuthSession.makeRedirectUri({ scheme: 'theneedledrop', path: CALLBACK_PATH });
+  return AuthSession.makeRedirectUri({ scheme: 'undertone', path: CALLBACK_PATH });
 }
 
 /**

@@ -42,7 +42,7 @@ async def test_exchange_code_returns_tokens() -> None:
         )
 
     tokens = await make_client(handler).exchange_code(
-        code="kod", code_verifier="verifier", redirect_uri="theneedledrop://spotify-callback"
+        code="kod", code_verifier="verifier", redirect_uri="undertone://spotify-callback"
     )
 
     assert tokens.access_token == "BQA-access"
@@ -51,7 +51,7 @@ async def test_exchange_code_returns_tokens() -> None:
     assert tokens.scopes == ["user-read-email", "user-top-read"]
     assert captured["grant_type"] == "authorization_code"
     assert captured["code_verifier"] == "verifier"
-    assert captured["redirect_uri"] == "theneedledrop://spotify-callback"
+    assert captured["redirect_uri"] == "undertone://spotify-callback"
 
 
 async def test_client_credentials_go_in_basic_auth_header() -> None:

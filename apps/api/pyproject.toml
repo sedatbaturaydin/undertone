@@ -1,7 +1,7 @@
 [project]
-name = "theneedledrop-api"
+name = "undertone-api"
 version = "0.1.0"
-description = "theneedledrop FastAPI backend"
+description = "Undertone FastAPI backend"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

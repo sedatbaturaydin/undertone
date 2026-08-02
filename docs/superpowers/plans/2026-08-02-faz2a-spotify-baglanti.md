@@ -21,9 +21,9 @@
 - **Token'lar loglanmaz** (`§7.3`). Ne access, ne refresh, ne de authorization code.
 - Spotify `Audio Features`, `Audio Analysis`, `Recommendations`, `Related Artists` endpointleri kullanılmaz ve **prob bile edilmez** (`§15.21`).
 - Her dış servis çağrısında timeout ve retry tanımlıdır (`§15.10`); `prefer_ipv4_egress` ayarı her yeni httpx istemcisine geçirilir (`ROADMAP.md:186`).
-- Tüm dosya yolları repo kökü (`C:\Users\sedat\source\repos\theneedledrop`) baz alınarak verilmiştir.
+- Tüm dosya yolları repo kökü (`C:\Users\sedat\source\repos\undertone`) baz alınarak verilmiştir.
 - Ortam değişkenleri `apps/api/.env` içinde **zaten yazılıdır** (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URIS`, `TOKEN_ENCRYPTION_KEY`). Yeniden üretme.
-- Expo projesi **zaten bağlıdır**: `@sedatbaturaydin/theneedledrop`, `projectId` `bfaf6083-00b0-4024-9992-9b28b2ad11f0`, `apps/mobile/app.json:42-48`. `eas init` tekrar çalıştırma.
+- Expo projesi **zaten bağlıdır**: `@sedatbaturaydin/undertone`, `projectId` `bfaf6083-00b0-4024-9992-9b28b2ad11f0`, `apps/mobile/app.json:42-48`. `eas init` tekrar çalıştırma.
 - **Commit'ler:** repo'da henüz hiç commit yok. Task 1 Step 0 mevcut Faz 1 ağacını ilk commit olarak kaydeder; sonraki her task kendi commit'iyle biter.
 
 ---
@@ -269,7 +269,7 @@ Expected: PASS (5 test)
 # app'inde kayıtlı olmalıdır. localhost kabul edilmiyor, açıkça 127.0.0.1 gerekiyor.
 SPOTIFY_CLIENT_ID=
 SPOTIFY_CLIENT_SECRET=
-SPOTIFY_REDIRECT_URIS=["http://127.0.0.1:8081/spotify-callback","theneedledrop://spotify-callback"]
+SPOTIFY_REDIRECT_URIS=["http://127.0.0.1:8081/spotify-callback","undertone://spotify-callback"]
 ```
 
 `TOKEN_ENCRYPTION_KEY=` satırının üstüne ekle:
@@ -1037,7 +1037,7 @@ async def test_exchange_code_returns_tokens() -> None:
         )
 
     tokens = await make_client(handler).exchange_code(
-        code="kod", code_verifier="verifier", redirect_uri="theneedledrop://spotify-callback"
+        code="kod", code_verifier="verifier", redirect_uri="undertone://spotify-callback"
     )
 
     assert tokens.access_token == "BQA-access"
@@ -1046,7 +1046,7 @@ async def test_exchange_code_returns_tokens() -> None:
     assert tokens.scopes == ["user-read-email", "user-top-read"]
     assert captured["grant_type"] == "authorization_code"
     assert captured["code_verifier"] == "verifier"
-    assert captured["redirect_uri"] == "theneedledrop://spotify-callback"
+    assert captured["redirect_uri"] == "undertone://spotify-callback"
 
 
 async def test_exchange_code_rejects_used_code() -> None:
@@ -1968,7 +1968,7 @@ from app.services.spotify.errors import SpotifyAuthError, SpotifyUnavailable
 from app.services.spotify.oauth import SpotifyTokens
 from tests.conftest import TEST_USER_ID
 
-REDIRECT_URI = "theneedledrop://spotify-callback"
+REDIRECT_URI = "undertone://spotify-callback"
 CIPHER = TokenCipher(Fernet.generate_key().decode())
 
 
@@ -2590,7 +2590,7 @@ export class SpotifyCancelledError extends Error {
 }
 
 export function spotifyRedirectUri(): string {
-  return AuthSession.makeRedirectUri({ scheme: 'theneedledrop', path: CALLBACK_PATH });
+  return AuthSession.makeRedirectUri({ scheme: 'undertone', path: CALLBACK_PATH });
 }
 
 /**
@@ -2657,12 +2657,12 @@ const styles = StyleSheet.create({
 
 - [ ] **Step 6: `app.json`'a Android paket adını ve plugin'i ekle**
 
-`android` bloğuna `"package": "com.sedatbaturaydin.theneedledrop"` ekle
+`android` bloğuna `"package": "com.sedatbaturaydin.undertone"` ekle
 (EAS Android build'i zorunlu tutuyor) ve `plugins` dizisine `"expo-web-browser"` ekle:
 
 ```json
     "android": {
-      "package": "com.sedatbaturaydin.theneedledrop",
+      "package": "com.sedatbaturaydin.undertone",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -2942,7 +2942,7 @@ git commit -m "feat(mobile): Spotify bağlantı ekranı"
 developer.spotify.com/dashboard → uygulama → **Settings**:
 - Redirect URIs listesinde **ikisi de** var mı:
   - `http://127.0.0.1:8081/spotify-callback`
-  - `theneedledrop://spotify-callback`
+  - `undertone://spotify-callback`
 - **User Management**'ta kendi Spotify hesabının e-postası ekli mi
 
 Bu adım tamamlanmadan onay ekranı hata verir (Development Mode allowlist'i).
@@ -3026,20 +3026,20 @@ Hata bulunmadıysa bu adımı atla.
 EAS'in sertifika ve provisioning profile üretebilmesi için zorunlu. Simülatör build'i
 ücretsiz ama macOS istiyor, geliştirme makinesi Windows. Expo Go ücretsiz çalışırdı
 ancak redirect URI'si `exp://<LAN-IP>:8081/--/spotify-callback` olurdu; asıl
-`theneedledrop://` şeması yine doğrulanmamış kalır, karşılığında Spotify'a üçüncü bir
+`undertone://` şeması yine doğrulanmamış kalır, karşılığında Spotify'a üçüncü bir
 redirect URI eklemek ve LAN IP'si değiştikçe güncellemek gerekirdi.
 
 Apple Developer üyeliği Faz 6'da TestFlight için zaten zorunlu, yani bu ertelenmiş bir
 zorunluluk — kaçınılan bir masraf değil.
 
 **Bu turda yapılanlar:** `apps/mobile/app.json`'a `android.package` ve
-`expo-web-browser` plugin'i eklendi, `scheme` zaten `theneedledrop`. `expo-dev-client`
+`expo-web-browser` plugin'i eklendi, `scheme` zaten `undertone`. `expo-dev-client`
 ve `eas.json` build profili **yazılmadı** — kullanılmayacak yapılandırma bırakmamak
 için.
 
 **Faz 6'da yapılacak:** `expo-dev-client` kurulumu, `eas.json` development profili
 (`developmentClient: true`, `distribution: internal`, `EXPO_PUBLIC_API_URL` LAN IP'si),
-build ve gerçek cihazda `theneedledrop://spotify-callback` akışının doğrulanması.
+build ve gerçek cihazda `undertone://spotify-callback` akışının doğrulanması.
 
 - [x] **ROADMAP.md güncellendi** — Faz 2A tamamlandı olarak işaretlendi, açık kalan
       deep link boşluğu gerekçesiyle kaydedildi, 2B sıradaki iş olarak yazıldı.

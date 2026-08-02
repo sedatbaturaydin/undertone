@@ -1,4 +1,4 @@
-# theneedledrop
+# Undertone
 
 AI destekli kişisel müzik öneri uygulaması. Kullanıcının Spotify dinleme geçmişini
 ve doğal dilde yazdığı isteği birlikte değerlendirerek kişiselleştirilmiş playlist
@@ -15,7 +15,7 @@ sıralama matematiksel bir öneri motoruna aittir.
 ## Monorepo yapısı
 
 ```text
-theneedledrop/
+undertone/
 ├── apps/
 │   ├── mobile/          # Expo / React Native (TypeScript)
 │   └── api/             # FastAPI (Python 3.12, uv ile yönetilir)

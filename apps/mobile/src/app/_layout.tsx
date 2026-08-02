@@ -26,7 +26,7 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: true }}>
-        <Stack.Screen name="index" options={{ title: 'theneedledrop' }} />
+        <Stack.Screen name="index" options={{ title: 'Undertone' }} />
         <Stack.Screen name="login" options={{ title: 'Giriş' }} />
         <Stack.Screen name="result/[id]" options={{ title: 'Playlist' }} />
         <Stack.Screen name="settings/integrations" options={{ title: 'Bağlantılar' }} />

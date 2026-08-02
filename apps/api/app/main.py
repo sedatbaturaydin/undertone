@@ -13,7 +13,7 @@ from app.db.session import get_engine
 settings = get_settings()
 
 app = FastAPI(
-    title="theneedledrop API",
+    title="Undertone API",
     version="0.1.0",
     docs_url="/docs",
 )
