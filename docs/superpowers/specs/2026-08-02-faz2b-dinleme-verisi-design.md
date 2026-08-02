@@ -36,7 +36,7 @@ Durum: onaylandı, uygulanacak
 | Snapshot saklama | Yalnızca en güncel (`UNIQUE` + değiştirme) | Kullanıcı başına en fazla 7 satır. Skorlama modeli snapshot geçmişine ihtiyaç duymuyor (§5) |
 | Tazelik koruması | Son senkron < 1 saat ise no-op, `?force=true` geçer | Yenile düğmesine art arda basmak Spotify kotasını yakmasın |
 | `weight` | Rank'ten türeyen sabit taban; zaman sönümü yok | Sönüm hesaplandığı ana çakılı kalırdı; Faz 4 skorlama anında uygular |
-| Otomatik tetikleme | Bağlantı sonrası `BackgroundTasks` | `DESIGN_NOTES §2.1` ön ısıtma istiyor; bağlantı yanıtını bekletmeden |
+| Otomatik tetikleme | Bağlantı başarılı olunca **mobil** `POST /sync` çağırır | Aşağıdaki gerekçe |
 | Kısmi hata | Başarılı olanlar yazılır, hepsi başarısızsa 502 | `MVP §8.10`: zarif bozulma |
 | Özet zaman aralığı | `medium_term` | Son ~6 ay; en temsili |
 
@@ -90,7 +90,7 @@ POST /sync
 | `app/repositories/protocols.py` | `ListeningSnapshotRepository` |
 | `app/repositories/memory.py`, `sql.py` | İki implementasyon |
 | `app/api/dependencies.py` | `ListeningSnapshotRepoDep`, `SpotifyTokenManagerDep` |
-| `app/api/v1/integrations.py` | `POST /sync`; `callback` sonrası `BackgroundTasks` tetiklemesi |
+| `app/api/v1/integrations.py` | `POST /sync` |
 | `app/api/v1/router.py` | `listening` router'ı |
 | `apps/mobile/src/lib/types.ts`, `api.ts` | Yeni tipler ve çağrılar |
 | `apps/mobile/src/app/settings/integrations.tsx` | Son senkron, yenile düğmesi, top 5 listeleri |
@@ -256,9 +256,16 @@ yüzden `integrations` altında değil, kendi router'ında.
 
 ### Bağlantı sonrası otomatik tetikleme
 
-`POST /callback` upsert'ü bitirdikten sonra aynı senkron `BackgroundTasks` ile
-kuyruğa alınır. Hata yalnızca loglanır: bağlantı zaten kurulmuştur ve
-`GET /listening` `last_synced_at: null` göstererek durumu belli eder.
+Bağlantı kurulduğunda senkron **mobil tarafından** tetiklenir: `connectSpotify()`
+başarılı `SpotifyStatus`'u aldıktan sonra `POST /sync` çağırır. Senkron başarısız
+olursa bağlantı yine de kurulmuş sayılır; ekran `last_synced_at: null` gösterir ve
+kullanıcı "Verileri yenile" ile tekrar dener.
+
+**Neden sunucu tarafı `BackgroundTasks` değil:** FastAPI 0.106'dan beri `yield`'li
+dependency'ler background task'lardan **önce** kapatılıyor, yani arka plan işi istek
+session'ını kullanamaz — repository DI'ını baypas eden ayrı bir kurulum yolu gerekirdi.
+2B'nin ~2 saniyelik senkronu bu karmaşıklığı hak etmiyor. Sunucu tarafı ön ısıtma
+2C'de, `DESIGN_NOTES §2.3`'ün öngördüğü dayanıklı job tablosuyla birlikte gelir.
 
 ## 6. Hata yönetimi
 
@@ -285,7 +292,7 @@ ve her iki taraf da onu kullanır — provider çağrıları da rate limit göre
 | `tests/test_listening_sync.py` | Sahte `MusicProvider` ile: 7 snapshot yazılıyor, tazelik koruması, `force`, kısmi hata, tümü hata, boş veri, `weight` hesabı |
 | `tests/test_listening_endpoints.py` | `POST /sync` (200, skip, 409, 502), `GET /listening` (dolu, boş) |
 | `tests/test_repositories.py` (genişletme) | SQL snapshot deposu: değiştirme tek satır bırakıyor, `recently_played` partial unique index çalışıyor, kullanıcı silinince cascade |
-| `tests/test_integrations.py` (genişletme) | `callback` sonrası arka plan senkronunun tetiklendiği |
+| `tests/test_spotify_http.py` | Ortak 429 yardımcısı: tek yeniden deneme, `Retry-After` kırpma, bağlantı hatası |
 
 Komutlar: `pnpm api:test`, `pnpm api:lint`, `pnpm api:typecheck`,
 `pnpm api:migrate:check`, `pnpm -r typecheck`, `pnpm -r lint`. SQL entegrasyon
@@ -300,7 +307,7 @@ Expo Web'de: Bağlantılar ekranı → **Verileri yenile** → en çok dinlenen 
 ## 8. Tamamlanma kriterleri
 
 - `POST /sync` gerçek hesaptan yedi snapshot çekip saklıyor
-- Bağlantı kurulduğunda senkron otomatik tetikleniyor
+- Bağlantı kurulduğunda senkron mobil tarafından otomatik tetikleniyor
 - Tazelik koruması art arda senkronu engelliyor, `force` geçiyor
 - Kısmi hata akışı kırmıyor; yedisi de başarısızsa 502
 - Bağlantı kopmuşsa 409 dönüyor ve mobil yeniden bağlanmaya yönlendiriyor
