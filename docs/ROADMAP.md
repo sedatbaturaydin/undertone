@@ -8,18 +8,19 @@ Son güncelleme: 2026-08-02
 
 ## Şu an neredeyiz
 
-> **Biten faz: Faz 1 — Temel altyapı.** 2026-08-02'de tamamlandı; kabul kriterlerinin
-> tamamı doğrulandı (aşağıda kanıtlarıyla).
+> **Biten iş: Faz 2A — Spotify bağlantısı.** 2026-08-02'de tamamlandı. Kullanıcı
+> Spotify hesabını bağlayabiliyor, refresh token şifreli saklanıyor, bağlantı
+> kaldırılabiliyor. Web üzerinde uçtan uca doğrulandı.
 >
-> **Sıradaki faz: Faz 2 — Provider ve metadata entegrasyonu.** Henüz başlanmadı.
-> İlk iş EAS development build kurulumu ve Spotify OAuth (PKCE).
+> **Sıradaki iş: Faz 2B — dinleme verisi senkronizasyonu.** `MusicProvider`
+> Protocol'ü, top tracks / top artists / recently played, `listening_snapshots`.
 
 ## Özet
 
 | Faz | Konu | Durum | Bitiş |
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
-| 2 | Provider ve metadata entegrasyonu | Başlanmadı — sıradaki | — |
+| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A bitti, 2B sıradaki | — |
 | 3 | Prompt analizi | Başlanmadı | — |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
@@ -82,25 +83,73 @@ korunuyor, çıkış, hatalı şifrede Türkçe mesaj.
 
 ---
 
-## Faz 2 — Provider ve metadata entegrasyonu ← sıradaki
+## Faz 2 — Provider ve metadata entegrasyonu ← devam ediyor
 
-**Kapsam:** Spotify OAuth (PKCE) ve capability check, token yönetimi, top track /
-top artist / recently played, MusicBrainz kimlik eşleştirmesi, Last.fm tag ve similar
-artist enrichment, metadata cache ve confidence modeli, Spotify playlist oluşturma.
+Faz kapsamı, risk profilleri farklı olduğu için dört bağımsız alt sisteme ayrıldı;
+her biri kendi spec → plan → uygulama turunu alıyor.
 
-**Durum:** Başlanmadı. Hiçbir Spotify/Last.fm anahtarı yapılandırılmamış.
+| Alt sistem | Konu | Durum |
+|---|---|---|
+| 2A | Spotify OAuth (PKCE), token yönetimi, capability check, bağlantı ekranı | **Tamamlandı** (2026-08-02) |
+| 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | Sıradaki |
+| 2C | MusicBrainz, Last.fm, metadata cache, `enrichment_jobs`, confidence modeli | Başlanmadı |
+| 2D | Spotify katalog doğrulama ve playlist export | Başlanmadı |
 
 **Hazır olan kararlar:** `MVP.md §8.3-8.4`, `TECH_STACK §7`. Spotify yalnızca
 yetkilendirme, izin verilen kullanıcı sinyalleri, katalog doğrulama ve playlist export
 için kullanılır. `Audio Features`, `Audio Analysis`, `Recommendations`,
 `Related Artists` endpointlerine **bağımlılık eklenmez**.
 
-**Bu faza gelen tablolar:** `streaming_connections`, `listening_snapshots`,
-`listening_snapshot_items` — kendi Alembic migration'larıyla.
+### 2A — Spotify bağlantısı ✅ (bitti: 2026-08-02)
 
-**İlk adımlar:** EAS development build kurulumu (deep link + native yapılandırma
-gerektiriyor), `MusicProvider` ve `MetadataProvider` Protocol'leri, refresh token'ın
-şifreli saklanması (`TOKEN_ENCRYPTION_KEY` henüz boş).
+| Madde | Nerede |
+|---|---|
+| OAuth (PKCE), backend token exchange | `app/services/spotify/oauth.py`, `app/api/v1/integrations.py` |
+| Token şifreleme (Fernet) | `app/core/crypto.py` |
+| `streaming_connections` tablosu | `migrations/versions/0002_faz2a_streaming_connections.py` |
+| Access token yenileme | `app/services/spotify/tokens.py` |
+| Capability check | `app/services/spotify/capabilities.py` |
+| Bağlantı ekranı | `apps/mobile/src/app/settings/integrations.tsx` |
+
+Spec ve plan: `docs/superpowers/specs/2026-08-02-faz2a-spotify-baglanti-design.md`,
+`docs/superpowers/plans/2026-08-02-faz2a-spotify-baglanti.md`.
+
+**Doğrulandı.** 86 test geçiyor (SQL entegrasyon testleri dahil, gerçek PostgreSQL'e
+karşı). Gerçek Spotify hesabıyla uçtan uca: bağlan → refresh token veritabanına Fernet
+ile şifreli yazıldı (`gAAAAA…`, düz metin değil) → capability probe sonucu kaydedildi →
+kaldır. `mark_disconnected` token kolonlarını `NULL`'luyor ve kullanıcı silindiğinde
+bağlantı cascade ile gidiyor; ikisi de gerçek PostgreSQL'e karşı test edildi.
+
+**Capability probe sonucu (2026-08-02, gerçek hesap):** `top_artists`,
+`recently_played`, `search` → üçü de `200`. Yani Development Mode 2B'nin dayandığı
+endpoint'leri veriyor.
+
+**Kasıtlı sapmalar:**
+
+- `MusicProvider` Protocol'ü 2A'da yazılmadı. Dinleme verisi çekilmediği için tek
+  metotlu spekülatif bir arayüz olurdu; 2B'de `SpotifyClient`'tan çıkarılacak.
+  `MetadataProvider` 2C'ye ait.
+- `MVP.md §10`'daki `GET .../callback`, `POST` olarak uygulandı: PKCE akışında code'u
+  mobil alıyor ve gövdeyle backend'e taşıyor.
+- `GET /connect` authorize URL değil yapılandırma döndürüyor (aynı gerekçe).
+
+**Açık kalan boşluk — native deep link doğrulanmadı.** `theneedledrop://spotify-callback`
+yalnızca Expo Web üzerinde (`http://127.0.0.1:8081/spotify-callback` ile) doğrulandı,
+gerçek cihazda değil. Geliştirme cihazı iPhone ve EAS iOS cihaz build'i Apple Developer
+Program üyeliği ($99/yıl) gerektiriyor; simülatör build'i ise macOS istiyor. Bu masraf
+**Faz 6'da TestFlight için zaten zorunlu**, o yüzden deep link doğrulaması oraya
+ertelendi. `apps/mobile/app.json`'da `android.package` ve `scheme` hazır; eksik olan
+yalnızca `eas.json` build profili ve `expo-dev-client`.
+
+### 2B — Dinleme verisi ← sıradaki
+
+**Kapsam:** `MusicProvider` Protocol'ü ve Spotify implementasyonu, top tracks, top
+artists, recently played, `listening_snapshots` ve `listening_snapshot_items` tabloları,
+`POST /api/v1/integrations/spotify/sync`.
+
+**Hazır bekleyen:** `app/services/spotify/tokens.py` (geçerli access token'ın tek
+kaynağı; 2A'da yazıldı, HTTP çağıranı 2B'de geliyor) ve `SpotifyReauthRequired`
+istisnası — 2B bunu `409`'a çevirip mobili "yeniden bağlan" ekranına yönlendirecek.
 
 ---
 

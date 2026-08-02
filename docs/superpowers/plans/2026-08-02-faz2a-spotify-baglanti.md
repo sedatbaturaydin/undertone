@@ -3017,129 +3017,32 @@ Hata bulunmadıysa bu adımı atla.
 
 ---
 
-## Task 11: EAS Android development build ve deep link doğrulaması
+## Task 11: Native deep link doğrulaması — ERTELENDİ
 
-**Files:**
-- Create: `apps/mobile/eas.json`
-- Modify: `apps/mobile/package.json` (`expo-dev-client`)
+**Durum:** Uygulanmadı. Faz 6'ya (TestFlight) taşındı.
 
-**Interfaces:**
-- Consumes: Task 8'in `android.package` değeri ve `theneedledrop://spotify-callback` redirect'i
+**Gerekçe:** Plan Android development build varsayıyordu; geliştirme cihazı iPhone
+çıktı. EAS iOS cihaz build'i Apple Developer Program üyeliği ($99/yıl) gerektiriyor —
+EAS'in sertifika ve provisioning profile üretebilmesi için zorunlu. Simülatör build'i
+ücretsiz ama macOS istiyor, geliştirme makinesi Windows. Expo Go ücretsiz çalışırdı
+ancak redirect URI'si `exp://<LAN-IP>:8081/--/spotify-callback` olurdu; asıl
+`theneedledrop://` şeması yine doğrulanmamış kalır, karşılığında Spotify'a üçüncü bir
+redirect URI eklemek ve LAN IP'si değiştikçe güncellemek gerekirdi.
 
-- [ ] **Step 1: `expo-dev-client`'ı kur**
+Apple Developer üyeliği Faz 6'da TestFlight için zaten zorunlu, yani bu ertelenmiş bir
+zorunluluk — kaçınılan bir masraf değil.
 
-Run: `pnpm --filter mobile exec npx expo install expo-dev-client`
+**Bu turda yapılanlar:** `apps/mobile/app.json`'a `android.package` ve
+`expo-web-browser` plugin'i eklendi, `scheme` zaten `theneedledrop`. `expo-dev-client`
+ve `eas.json` build profili **yazılmadı** — kullanılmayacak yapılandırma bırakmamak
+için.
 
-- [ ] **Step 2: Yerel ağ IP'sini bul**
+**Faz 6'da yapılacak:** `expo-dev-client` kurulumu, `eas.json` development profili
+(`developmentClient: true`, `distribution: internal`, `EXPO_PUBLIC_API_URL` LAN IP'si),
+build ve gerçek cihazda `theneedledrop://spotify-callback` akışının doğrulanması.
 
-Run (PowerShell): `(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.PrefixOrigin -eq 'Dhcp' }).IPAddress`
-
-Çıkan adresi (`192.168.x.x`) bir sonraki adımda kullan. Gerçek cihaz `localhost`'a
-ulaşamaz; backend'i LAN IP'siyle görmesi gerekiyor.
-
-- [ ] **Step 3: `eas.json`'ı yaz**
-
-`apps/mobile/eas.json` (`<LAN-IP>` yerine Step 2'nin çıktısını koy):
-
-```json
-{
-  "cli": {
-    "version": ">= 16.0.0",
-    "appVersionSource": "remote"
-  },
-  "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      },
-      "env": {
-        "EXPO_PUBLIC_API_URL": "http://<LAN-IP>:8000"
-      }
-    },
-    "preview": {
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      }
-    },
-    "production": {
-      "autoIncrement": true
-    }
-  },
-  "submit": {
-    "production": {}
-  }
-}
-```
-
-`buildType: "apk"` bilinçli: varsayılan `.aab` yalnızca Play Store yüklemesi için,
-cihaza doğrudan kurulamaz.
-
-- [ ] **Step 4: Build'i başlat**
-
-Run (PowerShell):
-
-```powershell
-$env:EXPO_TOKEN = (Get-Content "$env:TEMP\claude\C--Users-sedat-source-repos-theneedledrop\198c866c-8895-4080-bfc9-cfe1114d54b9\scratchpad\expo-token.txt" -Raw).Trim()
-Set-Location apps\mobile
-npx --yes eas-cli@latest build --profile development --platform android --non-interactive
-```
-
-Keystore sorulursa EAS'in üretmesine izin ver (`--non-interactive` modunda otomatik üretir).
-Build ücretsiz katmanda kuyruğa girer; ~15-30 dk sürebilir.
-
-- [ ] **Step 5: APK'yı cihaza kur**
-
-Build bitince çıkan URL'den `.apk`'yı indir ve Android cihaza kur (bilinmeyen kaynaklara
-izin vermek gerekebilir).
-
-- [ ] **Step 6: Backend'i LAN'a aç**
-
-Run: `uv run --project apps/api uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`
-
-Varsayılan `127.0.0.1` binding'i cihazdan erişilemez.
-
-- [ ] **Step 7: Deep link akışını doğrula**
-
-Cihazda uygulamayı aç → giriş yap → Bağlantılar → **Spotify hesabını bağla**.
-Expected:
-- Sistem tarayıcısı Spotify onay ekranını açar
-- Onay sonrası uygulamaya geri döner (`theneedledrop://spotify-callback` deep link'i)
-- Ekran "Bağlı — \<spotify kullanıcı id\>" gösterir
-
-Geri dönmezse: Spotify Developer app'inde `theneedledrop://spotify-callback`
-kayıtlı mı ve `app.json`'daki `scheme` `theneedledrop` mi kontrol et.
-
-- [ ] **Step 8: Kaldırma akışını cihazda doğrula**
-
-**Bağlantıyı kaldır** → "bağlı değil" durumuna dönmeli.
-
-- [ ] **Step 9: Tüm doğrulama komutlarını son kez çalıştır**
-
-Run:
-
-```bash
-pnpm api:test && pnpm api:lint && uv run --project apps/api pyright && pnpm api:migrate:check && pnpm -r typecheck && pnpm -r lint
-```
-
-Expected: hepsi geçiyor
-
-- [ ] **Step 10: `ROADMAP.md`'yi güncelle**
-
-`docs/ROADMAP.md`:
-- Özet tablosunda Faz 2 satırını `Kısmen — 2A tamamlandı` yap
-- "Şu an neredeyiz" bloğunu 2B'ye kaydır
-- Faz 2 bölümüne 2A'nın kanıtlarını ekle (dosya yolları ve test komutları),
-  2B/2C/2D'nin sıradaki iş olduğunu yaz
-
-- [ ] **Step 11: Commit**
-
-```bash
-git add apps/mobile/eas.json apps/mobile/package.json pnpm-lock.yaml docs/ROADMAP.md
-git commit -m "feat(mobile): EAS Android development build profili"
-```
+- [x] **ROADMAP.md güncellendi** — Faz 2A tamamlandı olarak işaretlendi, açık kalan
+      deep link boşluğu gerekçesiyle kaydedildi, 2B sıradaki iş olarak yazıldı.
 
 ---
 
@@ -3147,9 +3050,9 @@ git commit -m "feat(mobile): EAS Android development build profili"
 
 | Komut | Ne doğrular |
 |---|---|
-| `pnpm api:test` | Backend testleri (Faz 1'in 36'sı + 2A'nın ~36'sı) |
+| `pnpm api:test` | Backend testleri (Faz 1'in 36'sı + 2A'nın 50'si = 86) |
 | `pnpm api:lint` | ruff |
-| `uv run --project apps/api pyright` | Tip kontrolü |
+| `pnpm api:typecheck` | pyright |
 | `pnpm api:migrate:check` | Migration'ların modellerle eşleşmesi |
 | `pnpm -r typecheck` | Mobil TypeScript |
 | `pnpm -r lint` | Mobil ESLint |
