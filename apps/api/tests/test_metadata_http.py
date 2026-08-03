@@ -69,12 +69,47 @@ async def test_second_failure_raises_unavailable() -> None:
         await get_json(factory(handler), "https://musicbrainz.org/ws/2/artist")
 
 
-async def test_connection_error_raises_unavailable() -> None:
+async def test_timeout_is_retried_once() -> None:
+    """MusicBrainz arama ucu canlı denemede 6 çağrının 2'sinde zaman aşımına uğradı."""
+    calls: list[int] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("zaman aşımı")
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("zaman aşımı")
+        return httpx.Response(200, json={"ok": True})
+
+    payload = await get_json(factory(handler), "https://musicbrainz.org/ws/2/artist")
+
+    assert payload == {"ok": True}
+    assert len(calls) == 2
+
+
+async def test_second_timeout_raises_unavailable() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ReadTimeout("zaman aşımı")
 
     with pytest.raises(MetadataUnavailable):
         await get_json(factory(handler), "https://musicbrainz.org/ws/2/artist")
+
+    assert len(calls) == 2
+
+
+async def test_connection_error_is_not_retried() -> None:
+    """Bağlantı kurulamıyorsa hemen tekrar denemek anlamsız; iş backoff ile geri gelir."""
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ConnectError("bağlantı yok")
+
+    with pytest.raises(MetadataUnavailable):
+        await get_json(factory(handler), "https://musicbrainz.org/ws/2/artist")
+
+    assert len(calls) == 1
 
 
 async def test_unexpected_status_raises_unavailable() -> None:

@@ -76,6 +76,16 @@ async def get_json(
         try:
             async with client_factory() as client:
                 response = await client.get(url, params=params)
+        except httpx.TimeoutException as exc:
+            # MusicBrainz arama ucu gözlemlenebilir sıklıkta zaman aşımına uğruyor
+            # (canlı denemede 6 çağrının 2'si). İş düzeyi backoff bunu kurtarıyor ama
+            # 1/5/25 dakika gecikmeyle; burada tek bir yeniden deneme çok daha ucuz.
+            if attempt >= 1:
+                raise MetadataUnavailable(
+                    f"Metadata sağlayıcısı zaman aşımına uğradı: {url}"
+                ) from exc
+            attempt += 1
+            continue
         except httpx.HTTPError as exc:
             raise MetadataUnavailable(f"Metadata sağlayıcısına bağlanılamadı: {url}") from exc
 
