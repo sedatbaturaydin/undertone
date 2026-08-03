@@ -1,0 +1,83 @@
+"""Metadata sağlayıcılarından bağımsız modeller.
+
+MusicBrainz ve Wikidata yanıt şekilleri bu sınırın ötesine geçmez; ileride kaynak
+değişirse (Discogs style dump, MetaBrainz lisanslı tag'ler) yalnızca sağlayıcı
+implementasyonu değişir (docs/TECH_STACK.md §5.4, §15.23).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+class MatchMethod(StrEnum):
+    """Sanatçı kimliğinin hangi güçte kurulduğu.
+
+    `MVP §8.4`'ün parça için tanımladığı öncelik sırasının sanatçı düzeyindeki
+    karşılığı. `none` bir hata değil: "denedik, çıkmadı" bilgisi de saklanıyor
+    (negatif cache), yoksa her senkron aynı sanatçıyı yeniden arar ve MusicBrainz'in
+    1 istek/sn bütçesini boşa yakar.
+    """
+
+    exact = "exact"
+    scored = "scored"
+    none = "none"
+
+
+class TagSource(StrEnum):
+    """Etiketin gözlenmiş mi türetilmiş mi olduğu.
+
+    `MVP §8.4`'ün örnek JSON'unda da bu ayrım var. Faz 4 skorlamada gerçek etiketle
+    tahmini ayırt edebilsin diye taşınıyor.
+    """
+
+    wikidata = "wikidata"
+    derived = "derived"
+
+
+@dataclass(frozen=True)
+class Tag:
+    """Canonical ontology etiketi. Şekli `MVP §8.4`'teki örnekle birebir aynı."""
+
+    value: str
+    weight: float
+    source: TagSource
+
+
+@dataclass(frozen=True)
+class ArtistRef:
+    """Sağlayıcı tarafındaki sanatçı; kimliği henüz çözülmemiş.
+
+    `provider_genres` yalnızca `top_artists` snapshot'larından gelen sanatçılarda dolu:
+    parçalardan keşfedilen sanatçılarda Spotify genre vermiyor. Boş olması confidence
+    çapraz kontrolünü devre dışı bırakır, cezalandırmaz (spec §6).
+    """
+
+    provider: str
+    provider_artist_id: str
+    name: str
+    provider_genres: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ResolvedArtist:
+    """Kimlik çözümünün sonucu. `mbid is None` ise eşleşme kurulamadı."""
+
+    mbid: str | None
+    name: str
+    match_method: MatchMethod
+    confidence: float
+
+
+@dataclass(frozen=True)
+class ArtistMetadata:
+    """MBID anahtarlı semantik metadata; kullanıcıya değil sanatçıya ait."""
+
+    mbid: str
+    name: str
+    tags: list[Tag]
+    raw_genres: list[str]
+    confidence: float
+    sources: list[str]
+    mapping_version: int
