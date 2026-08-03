@@ -18,6 +18,13 @@ from typing import Protocol
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.services.metadata.models import (
+    ArtistMetadata,
+    ArtistRef,
+    EnrichmentJobRecord,
+    ResolvedArtist,
+    Tag,
+)
 from app.services.music.models import TimeRange
 
 
@@ -87,4 +94,92 @@ class ListeningSnapshotRepository(Protocol):
 
     async def last_captured_at(self, user_id: str, provider: str) -> datetime | None:
         """Kullanıcının tüm snapshot'larındaki en büyük captured_at. Kayıt yoksa None."""
+        ...
+
+
+class ArtistMetadataRepository(Protocol):
+    """Sanatçı kimliği ve semantik metadata cache'i.
+
+    Sınır tipi olarak API şeması değil `app.services.metadata.models` dataclass'ları
+    kullanılıyor: bunlar gerçek domain modelleri, `TECH_STACK §15.6`'nın istediği şey de
+    bu. `Generation`'daki geçici istisna buraya taşınmıyor.
+
+    **Bu depo kullanıcı kapsamlı değil.** Metotların hiçbiri `user_id` almıyor çünkü
+    sanatçı metadata'sı kullanıcılar arasında paylaşılıyor (spec §5).
+    """
+
+    async def known_provider_ids(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> set[str]:
+        """Kimliği daha önce denenmiş sağlayıcı id'leri.
+
+        Bulunamamış olanlar da dahil: negatif cache sayesinde aynı sanatçı her senkronda
+        yeniden aranmıyor.
+        """
+        ...
+
+    async def save_identity(self, ref: ArtistRef, resolved: ResolvedArtist) -> None:
+        """Kimlik sonucunu yazar veya günceller. Idempotent."""
+        ...
+
+    async def save_metadata(self, metadata: ArtistMetadata) -> None:
+        """MBID anahtarlı metadata'yı yazar veya günceller. Idempotent."""
+        ...
+
+    async def get_metadata(self, mbid: str) -> ArtistMetadata | None: ...
+
+    async def tags_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[Tag]]:
+        """Sağlayıcı sanatçı id'sinden ontology etiketlerine.
+
+        Kimliği çözülmemiş veya metadata'sı henüz yazılmamış id'ler sonuçta yer almaz;
+        eksik anahtar "bu sanatçı henüz zenginleştirilmedi" demektir.
+        """
+        ...
+
+
+class EnrichmentJobRepository(Protocol):
+    """Zenginleştirme kuyruğu (docs/DESIGN_NOTES.md §2.4).
+
+    Kuyruk veritabanında: süreç yeniden başlarsa iş kaybolmuyor ve Redis gerekmiyor.
+    """
+
+    async def enqueue(self, refs: list[ArtistRef]) -> int:
+        """İş oluşturur, yazılan satır sayısını döner.
+
+        Aynı sanatçı için halihazırda bekleyen/işlenen bir iş varsa yenisi yazılmaz.
+        """
+        ...
+
+    async def claim(
+        self, limit: int, *, now: datetime | None = None
+    ) -> list[EnrichmentJobRecord]:
+        """En fazla `limit` işi talep eder ve `running` işaretler.
+
+        SQL implementasyonu `FOR UPDATE SKIP LOCKED` kullanır: birden fazla süreç aynı
+        işi almaz.
+        """
+        ...
+
+    async def complete(self, job_id: str) -> None: ...
+
+    async def reschedule(self, job_id: str, *, delay_seconds: float, error: str) -> None:
+        """Geçici hata: deneme sayısını artırır ve işi ileri bir zamana alır."""
+        ...
+
+    async def fail(self, job_id: str, error: str) -> None:
+        """Kalıcı hata: iş bırakılır, `last_error` saklanır."""
+        ...
+
+    async def recover_stale(
+        self, *, older_than_seconds: float, now: datetime | None = None
+    ) -> int:
+        """Süreç ortasında kalmış `running` işleri `pending`'e döndürür."""
+        ...
+
+    async def status_counts(
+        self, provider: str, provider_entity_ids: list[str]
+    ) -> dict[str, int]:
+        """Verilen sanatçılar için durum → sayı. Sıfır olan durumlar yer almaz."""
         ...

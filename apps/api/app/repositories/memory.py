@@ -9,16 +9,45 @@ Süreç ömrüyle sınırlıdır: yeniden başlatmada veri kaybolur.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.services.metadata.models import (
+    ArtistMetadata,
+    ArtistRef,
+    EnrichmentJobRecord,
+    ResolvedArtist,
+    Tag,
+)
 from app.services.music.models import TimeRange
 
 # `email` meşru olarak None olabildiği için "kayıt yok" durumunu ayırt etmek üzere
 # ayrı bir sentinel kullanılıyor.
 _MISSING = object()
+
+
+@dataclass
+class _MemoryJob:
+    """Kuyruk satırının değiştirilebilir bellek içi karşılığı.
+
+    `EnrichmentJobRecord` frozen ve yalnızca talep sonucunu taşıyor; durum makinesi için
+    değiştirilebilir bir kayıt gerekiyor.
+    """
+
+    id: str
+    provider: str
+    provider_entity_id: str
+    name_hint: str
+    scheduled_at: datetime
+    status: str = "pending"
+    attempts: int = 0
+    last_error: str | None = None
+    claimed_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 class InMemoryUserRepository:
@@ -155,3 +184,157 @@ class InMemoryListeningSnapshotRepository:
     def drop_user(self, user_id: str) -> None:
         for key in [k for k in self._store if k[0] == user_id]:
             del self._store[key]
+
+
+class InMemoryArtistMetadataRepository:
+    """Sanatçı kimliği ve metadata cache'i.
+
+    `InMemoryUserRepository`'ye **bağlanmıyor**: bu depo kullanıcı kapsamlı değil ve
+    kullanıcı silinince temizlenmemesi gerekiyor (spec §5). Diğer depoların
+    `bind_*`/`drop_user` deseninin burada karşılığı yok.
+    """
+
+    def __init__(self) -> None:
+        # (provider, provider_artist_id) → ResolvedArtist
+        self._identities: dict[tuple[str, str], ResolvedArtist] = {}
+        # mbid → ArtistMetadata
+        self._metadata: dict[str, ArtistMetadata] = {}
+
+    async def known_provider_ids(self, provider: str, provider_artist_ids: list[str]) -> set[str]:
+        return {i for i in provider_artist_ids if (provider, i) in self._identities}
+
+    async def save_identity(self, ref: ArtistRef, resolved: ResolvedArtist) -> None:
+        self._identities[(ref.provider, ref.provider_artist_id)] = resolved
+
+    async def save_metadata(self, metadata: ArtistMetadata) -> None:
+        self._metadata[metadata.mbid] = metadata
+
+    async def get_metadata(self, mbid: str) -> ArtistMetadata | None:
+        return self._metadata.get(mbid)
+
+    async def tags_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[Tag]]:
+        result: dict[str, list[Tag]] = {}
+        for provider_artist_id in provider_artist_ids:
+            resolved = self._identities.get((provider, provider_artist_id))
+            if resolved is None or resolved.mbid is None:
+                continue
+            metadata = self._metadata.get(resolved.mbid)
+            if metadata is None:
+                continue
+            result[provider_artist_id] = list(metadata.tags)
+        return result
+
+
+class InMemoryEnrichmentJobRepository:
+    """Zenginleştirme kuyruğunun bellek içi karşılığı.
+
+    Kısmi UNIQUE index'in davranışı elle taklit ediliyor: aynı sanatçı için yalnızca bir
+    `pending`/`running` iş olabilir, ama `done`/`failed` satırlar geçmiş olarak kalır.
+    """
+
+    def __init__(self) -> None:
+        self._jobs: dict[str, _MemoryJob] = {}
+
+    def _active(self, provider: str, provider_entity_id: str) -> bool:
+        return any(
+            j.provider == provider
+            and j.provider_entity_id == provider_entity_id
+            and j.status in ("pending", "running")
+            for j in self._jobs.values()
+        )
+
+    async def enqueue(self, refs: list[ArtistRef]) -> int:
+        written = 0
+        for ref in refs:
+            if self._active(ref.provider, ref.provider_artist_id):
+                continue
+            job_id = str(uuid.uuid4())
+            self._jobs[job_id] = _MemoryJob(
+                id=job_id,
+                provider=ref.provider,
+                provider_entity_id=ref.provider_artist_id,
+                name_hint=ref.name,
+                scheduled_at=datetime.now(UTC),
+            )
+            written += 1
+        return written
+
+    async def claim(self, limit: int, *, now: datetime | None = None) -> list[EnrichmentJobRecord]:
+        moment = now or datetime.now(UTC)
+        claimable = sorted(
+            (
+                j
+                for j in self._jobs.values()
+                if j.status == "pending" and j.scheduled_at <= moment
+            ),
+            key=lambda j: j.scheduled_at,
+        )
+        claimed: list[EnrichmentJobRecord] = []
+        for job in claimable[:limit]:
+            job.status = "running"
+            job.claimed_at = moment
+            claimed.append(
+                EnrichmentJobRecord(
+                    id=job.id,
+                    provider=job.provider,
+                    provider_entity_id=job.provider_entity_id,
+                    name_hint=job.name_hint,
+                    attempts=job.attempts,
+                )
+            )
+        return claimed
+
+    async def complete(self, job_id: str) -> None:
+        job = self._jobs.get(job_id)
+        if job is None:
+            return
+        job.status = "done"
+        job.completed_at = datetime.now(UTC)
+
+    async def reschedule(self, job_id: str, *, delay_seconds: float, error: str) -> None:
+        job = self._jobs.get(job_id)
+        if job is None:
+            return
+        job.status = "pending"
+        job.attempts += 1
+        job.last_error = error
+        job.claimed_at = None
+        job.scheduled_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
+
+    async def fail(self, job_id: str, error: str) -> None:
+        job = self._jobs.get(job_id)
+        if job is None:
+            return
+        job.status = "failed"
+        job.attempts += 1
+        job.last_error = error
+        job.completed_at = datetime.now(UTC)
+
+    async def recover_stale(
+        self, *, older_than_seconds: float, now: datetime | None = None
+    ) -> int:
+        moment = now or datetime.now(UTC)
+        cutoff = moment - timedelta(seconds=older_than_seconds)
+        recovered = 0
+        for job in self._jobs.values():
+            if job.status != "running" or job.claimed_at is None or job.claimed_at > cutoff:
+                continue
+            job.status = "pending"
+            job.claimed_at = None
+            # `scheduled_at`'e dokunulmuyor: iş zaten vadesi gelmişti, geri koymak onu
+            # yeniden ertelemek olurdu.
+            recovered += 1
+        return recovered
+
+    async def status_counts(
+        self, provider: str, provider_entity_ids: list[str]
+    ) -> dict[str, int]:
+        wanted = set(provider_entity_ids)
+        counts: dict[str, int] = {}
+        for job in self._jobs.values():
+            if job.provider != provider or job.provider_entity_id not in wanted:
+                continue
+            counts[job.status] = counts.get(job.status, 0) + 1
+        return counts

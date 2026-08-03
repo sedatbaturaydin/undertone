@@ -7,7 +7,7 @@ ORM nesneleri bu katmanın dışına çıkmaz; sınırda `app.schemas.generation
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, func, select, update
@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    ArtistIdentity,
+    EnrichmentJob,
     GeneratedPlaylist,
     GeneratedPlaylistItem,
     GenerationRequest,
@@ -23,9 +25,20 @@ from app.models import (
     StreamingConnection,
     User,
 )
+from app.models import (
+    ArtistMetadata as ArtistMetadataRow,
+)
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.metadata.models import (
+    ArtistMetadata,
+    ArtistRef,
+    EnrichmentJobRecord,
+    ResolvedArtist,
+    Tag,
+    TagSource,
+)
 from app.services.music.models import TimeRange
 
 
@@ -355,3 +368,267 @@ class SqlListeningSnapshotRepository:
             )
         )
         return result.scalar_one_or_none()
+
+
+def _to_tag(raw: dict[str, Any]) -> Tag:
+    return Tag(value=raw["value"], weight=float(raw["weight"]), source=TagSource(raw["source"]))
+
+
+def _to_metadata_schema(row: ArtistMetadataRow) -> ArtistMetadata:
+    return ArtistMetadata(
+        mbid=str(row.mbid),
+        name=row.name,
+        tags=[_to_tag(t) for t in row.tags_json],
+        raw_genres=list(row.raw_genres_json),
+        confidence=row.confidence,
+        sources=list(row.sources),
+        mapping_version=row.mapping_version,
+    )
+
+
+class SqlArtistMetadataRepository:
+    """Sanatçı kimliği ve metadata cache'i.
+
+    Kullanıcı kapsamlı değil: hiçbir sorgu `user_id` filtrelemiyor ve tablolar `users`'a
+    referans vermiyor (spec §5).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def known_provider_ids(self, provider: str, provider_artist_ids: list[str]) -> set[str]:
+        if not provider_artist_ids:
+            return set()
+        result = await self.session.execute(
+            select(ArtistIdentity.provider_artist_id).where(
+                ArtistIdentity.provider == provider,
+                ArtistIdentity.provider_artist_id.in_(provider_artist_ids),
+            )
+        )
+        return set(result.scalars().all())
+
+    async def save_identity(self, ref: ArtistRef, resolved: ResolvedArtist) -> None:
+        statement = insert(ArtistIdentity).values(
+            provider=ref.provider,
+            provider_artist_id=ref.provider_artist_id,
+            name_at_lookup=ref.name,
+            mbid=_to_uuid(resolved.mbid) if resolved.mbid else None,
+            match_method=resolved.match_method.value,
+            confidence=resolved.confidence,
+            resolved_at=datetime.now(UTC),
+        )
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ArtistIdentity.provider, ArtistIdentity.provider_artist_id],
+                set_={
+                    "name_at_lookup": statement.excluded.name_at_lookup,
+                    "mbid": statement.excluded.mbid,
+                    "match_method": statement.excluded.match_method,
+                    "confidence": statement.excluded.confidence,
+                    "resolved_at": statement.excluded.resolved_at,
+                },
+            )
+        )
+        await self.session.commit()
+
+    async def save_metadata(self, metadata: ArtistMetadata) -> None:
+        statement = insert(ArtistMetadataRow).values(
+            mbid=_to_uuid(metadata.mbid),
+            name=metadata.name,
+            tags_json=[
+                {"value": t.value, "weight": t.weight, "source": t.source.value}
+                for t in metadata.tags
+            ],
+            raw_genres_json=list(metadata.raw_genres),
+            confidence=metadata.confidence,
+            sources=list(metadata.sources),
+            mapping_version=metadata.mapping_version,
+            fetched_at=datetime.now(UTC),
+        )
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ArtistMetadataRow.mbid],
+                set_={
+                    "name": statement.excluded.name,
+                    "tags_json": statement.excluded.tags_json,
+                    "raw_genres_json": statement.excluded.raw_genres_json,
+                    "confidence": statement.excluded.confidence,
+                    "sources": statement.excluded.sources,
+                    "mapping_version": statement.excluded.mapping_version,
+                    "fetched_at": statement.excluded.fetched_at,
+                },
+            )
+        )
+        await self.session.commit()
+
+    async def get_metadata(self, mbid: str) -> ArtistMetadata | None:
+        result = await self.session.execute(
+            select(ArtistMetadataRow).where(ArtistMetadataRow.mbid == _to_uuid(mbid))
+        )
+        row = result.scalar_one_or_none()
+        return None if row is None else _to_metadata_schema(row)
+
+    async def tags_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[Tag]]:
+        if not provider_artist_ids:
+            return {}
+        # Tek join: kimlik ve metadata ayrı sorgularla çekilse N+1 olurdu ve bu metot her
+        # `GET /listening` çağrısında onlarca sanatçı için çalışıyor.
+        result = await self.session.execute(
+            select(ArtistIdentity.provider_artist_id, ArtistMetadataRow.tags_json)
+            .join(ArtistMetadataRow, ArtistMetadataRow.mbid == ArtistIdentity.mbid)
+            .where(
+                ArtistIdentity.provider == provider,
+                ArtistIdentity.provider_artist_id.in_(provider_artist_ids),
+            )
+        )
+        return {row[0]: [_to_tag(t) for t in row[1]] for row in result.all()}
+
+
+class SqlEnrichmentJobRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def enqueue(self, refs: list[ArtistRef]) -> int:
+        if not refs:
+            return 0
+        written = 0
+        for ref in refs:
+            statement = insert(EnrichmentJob).values(
+                id=uuid.uuid4(),
+                entity_type="artist",
+                provider=ref.provider,
+                provider_entity_id=ref.provider_artist_id,
+                name_hint=ref.name,
+                status="pending",
+                scheduled_at=datetime.now(UTC),
+            )
+            # Kısmi UNIQUE index'e çarpanlar sessizce atlanıyor: aynı sanatçı için ikinci
+            # bir bekleyen iş oluşturmanın anlamı yok. `index_where` olmadan PostgreSQL
+            # hangi kısmi index'in hedeflendiğini bilemez.
+            result = await self.session.execute(
+                statement.on_conflict_do_nothing(
+                    index_elements=[
+                        EnrichmentJob.entity_type,
+                        EnrichmentJob.provider,
+                        EnrichmentJob.provider_entity_id,
+                    ],
+                    index_where=EnrichmentJob.status.in_(["pending", "running"]),
+                )
+            )
+            written += cast(CursorResult[Any], result).rowcount
+        await self.session.commit()
+        return written
+
+    async def claim(
+        self, limit: int, *, now: datetime | None = None
+    ) -> list[EnrichmentJobRecord]:
+        moment = now or datetime.now(UTC)
+        # SKIP LOCKED: birden fazla uvicorn süreci aynı işi almasın. Alt sorgu ile
+        # UPDATE ... RETURNING birleşiyor, tek round-trip.
+        claimable = (
+            select(EnrichmentJob.id)
+            .where(
+                EnrichmentJob.status == "pending",
+                EnrichmentJob.scheduled_at <= moment,
+            )
+            .order_by(EnrichmentJob.scheduled_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        result = await self.session.execute(
+            update(EnrichmentJob)
+            .where(EnrichmentJob.id.in_(claimable))
+            .values(status="running", claimed_at=moment)
+            .returning(
+                EnrichmentJob.id,
+                EnrichmentJob.provider,
+                EnrichmentJob.provider_entity_id,
+                EnrichmentJob.name_hint,
+                EnrichmentJob.attempts,
+            )
+        )
+        rows = result.all()
+        await self.session.commit()
+        return [
+            EnrichmentJobRecord(
+                id=str(row[0]),
+                provider=row[1],
+                provider_entity_id=row[2],
+                name_hint=row[3],
+                attempts=row[4],
+            )
+            for row in rows
+        ]
+
+    async def complete(self, job_id: str) -> None:
+        await self.session.execute(
+            update(EnrichmentJob)
+            .where(EnrichmentJob.id == _to_uuid(job_id))
+            .values(status="done", completed_at=datetime.now(UTC), claimed_at=None)
+        )
+        await self.session.commit()
+
+    async def reschedule(self, job_id: str, *, delay_seconds: float, error: str) -> None:
+        await self.session.execute(
+            update(EnrichmentJob)
+            .where(EnrichmentJob.id == _to_uuid(job_id))
+            .values(
+                status="pending",
+                attempts=EnrichmentJob.attempts + 1,
+                last_error=error,
+                claimed_at=None,
+                scheduled_at=datetime.now(UTC) + timedelta(seconds=delay_seconds),
+            )
+        )
+        await self.session.commit()
+
+    async def fail(self, job_id: str, error: str) -> None:
+        await self.session.execute(
+            update(EnrichmentJob)
+            .where(EnrichmentJob.id == _to_uuid(job_id))
+            .values(
+                status="failed",
+                attempts=EnrichmentJob.attempts + 1,
+                last_error=error,
+                claimed_at=None,
+                completed_at=datetime.now(UTC),
+            )
+        )
+        await self.session.commit()
+
+    async def recover_stale(
+        self, *, older_than_seconds: float, now: datetime | None = None
+    ) -> int:
+        moment = now or datetime.now(UTC)
+        cutoff = moment - timedelta(seconds=older_than_seconds)
+        result = await self.session.execute(
+            update(EnrichmentJob)
+            .where(
+                EnrichmentJob.status == "running",
+                EnrichmentJob.claimed_at.is_not(None),
+                EnrichmentJob.claimed_at <= cutoff,
+            )
+            # `scheduled_at`'e dokunulmuyor: iş zaten vadesi gelmişti, geri koymak onu
+            # yeniden ertelemek olurdu.
+            .values(status="pending", claimed_at=None)
+        )
+        await self.session.commit()
+        return cast(CursorResult[Any], result).rowcount
+
+    async def status_counts(
+        self, provider: str, provider_entity_ids: list[str]
+    ) -> dict[str, int]:
+        if not provider_entity_ids:
+            return {}
+        result = await self.session.execute(
+            select(EnrichmentJob.status, func.count())
+            .where(
+                EnrichmentJob.provider == provider,
+                EnrichmentJob.provider_entity_id.in_(provider_entity_ids),
+            )
+            .group_by(EnrichmentJob.status)
+        )
+        return {row[0]: row[1] for row in result.all()}

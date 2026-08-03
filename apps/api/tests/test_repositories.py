@@ -9,9 +9,8 @@ SQL testleri `TEST_DATABASE_URL` ayarlı değilse atlanır; CI bu değişkeni ve
 from __future__ import annotations
 
 import os
-import threading
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -372,42 +371,9 @@ async def test_delete_user_removes_snapshots(repos, snapshots) -> None:
 
 
 # --- SQL implementasyonu ---------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def _migrated_database() -> Iterator[str]:
-    """Alembic migration'larını test veritabanına uygular.
-
-    `create_all` yerine gerçek migration çalıştırılıyor çünkü doğrulanmak istenen şey
-    migration'ların kendisi (bkz. docs/TECH_STACK.md §12 "migration validation").
-
-    Ayrı bir thread'de koşuyor: env.py `asyncio.run` çağırıyor ve pytest-asyncio'nun
-    çalışan event loop'u içinde bu hata verir.
-    """
-    assert TEST_DATABASE_URL is not None
-    from alembic import command
-    from alembic.config import Config
-
-    # Yerel değişkene alınıyor: closure içinde modül seviyesi str | None daralması kaybolur.
-    url = TEST_DATABASE_URL
-    failure: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            config = Config("alembic.ini")
-            config.set_main_option("sqlalchemy.url", url)
-            command.downgrade(config, "base")
-            command.upgrade(config, "head")
-        except BaseException as exc:  # noqa: BLE001
-            failure.append(exc)
-
-    thread = threading.Thread(target=run)
-    thread.start()
-    thread.join()
-    if failure:
-        raise failure[0]
-
-    yield TEST_DATABASE_URL
+#
+# `_migrated_database` fixture'ı conftest.py'de: 2C ile ikinci bir SQL test dosyası
+# geldi ve şemayı iki kez sıfırlayan iki oturum fixture'ı birbirini bozardı.
 
 
 @pytest.fixture

@@ -81,3 +81,18 @@ class ArtistMetadata:
     confidence: float
     sources: list[str]
     mapping_version: int
+
+
+@dataclass(frozen=True)
+class EnrichmentJobRecord:
+    """Kuyruktan talep edilmiş bir iş.
+
+    `name_hint` işin içinde taşınıyor: işçi MusicBrainz'de bununla arıyor ve snapshot
+    tablolarına geri dönmek zorunda kalmıyor.
+    """
+
+    id: str
+    provider: str
+    provider_entity_id: str
+    name_hint: str
+    attempts: int

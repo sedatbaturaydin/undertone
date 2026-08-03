@@ -14,18 +14,24 @@ from app.core.crypto import TokenCipher, build_token_cipher
 from app.core.security import AuthError, decode_supabase_jwt
 from app.db.session import get_sessionmaker
 from app.repositories.memory import (
+    InMemoryArtistMetadataRepository,
+    InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
 from app.repositories.protocols import (
+    ArtistMetadataRepository,
+    EnrichmentJobRepository,
     GenerationRepository,
     ListeningSnapshotRepository,
     StreamingConnectionRepository,
     UserRepository,
 )
 from app.repositories.sql import (
+    SqlArtistMetadataRepository,
+    SqlEnrichmentJobRepository,
     SqlGenerationRepository,
     SqlListeningSnapshotRepository,
     SqlStreamingConnectionRepository,
@@ -49,6 +55,10 @@ _memory_snapshots = InMemoryListeningSnapshotRepository()
 _memory_users.bind_generations(_memory_generations)
 _memory_users.bind_connections(_memory_connections)
 _memory_users.bind_snapshots(_memory_snapshots)
+# Metadata depoları `bind_*` edilmiyor: kullanıcı silinince temizlenmemeleri gerekiyor,
+# global cache oldukları için (spec §5).
+_memory_artists = InMemoryArtistMetadataRepository()
+_memory_jobs = InMemoryEnrichmentJobRepository()
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -86,10 +96,40 @@ async def get_streaming_repository(
         yield SqlStreamingConnectionRepository(session)
 
 
+async def get_artist_metadata_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[ArtistMetadataRepository]:
+    if not settings.has_database:
+        yield _memory_artists
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlArtistMetadataRepository(session)
+
+
+async def get_enrichment_job_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[EnrichmentJobRepository]:
+    if not settings.has_database:
+        yield _memory_jobs
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlEnrichmentJobRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 GenerationRepoDep = Annotated[GenerationRepository, Depends(get_generation_repository)]
 StreamingConnectionRepoDep = Annotated[
     StreamingConnectionRepository, Depends(get_streaming_repository)
+]
+ArtistMetadataRepoDep = Annotated[
+    ArtistMetadataRepository, Depends(get_artist_metadata_repository)
+]
+EnrichmentJobRepoDep = Annotated[
+    EnrichmentJobRepository, Depends(get_enrichment_job_repository)
 ]
 
 

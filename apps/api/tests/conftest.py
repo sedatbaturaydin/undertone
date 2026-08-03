@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import threading
 from collections.abc import Iterator
 
 import jwt
@@ -77,3 +79,45 @@ def make_token(sub: str = TEST_USER_ID, email: str = TEST_USER_EMAIL) -> str:
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {make_token()}"}
+
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+@pytest.fixture(scope="session")
+def _migrated_database() -> Iterator[str]:
+    """Alembic migration'larını test veritabanına uygular.
+
+    `create_all` yerine gerçek migration çalıştırılıyor çünkü doğrulanmak istenen şey
+    migration'ların kendisi (bkz. docs/TECH_STACK.md §12 "migration validation").
+
+    Ayrı bir thread'de koşuyor: env.py `asyncio.run` çağırıyor ve pytest-asyncio'nun
+    çalışan event loop'u içinde bu hata verir.
+
+    conftest'te duruyor çünkü iki ayrı test dosyası SQL entegrasyon testi içeriyor ve
+    şemayı iki kez sıfırlayan iki oturum fixture'ı birbirini bozardı.
+    """
+    assert TEST_DATABASE_URL is not None
+    from alembic import command
+    from alembic.config import Config
+
+    # Yerel değişkene alınıyor: closure içinde modül seviyesi str | None daralması kaybolur.
+    url = TEST_DATABASE_URL
+    failure: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            config = Config("alembic.ini")
+            config.set_main_option("sqlalchemy.url", url)
+            command.downgrade(config, "base")
+            command.upgrade(config, "head")
+        except BaseException as exc:  # noqa: BLE001
+            failure.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+    if failure:
+        raise failure[0]
+
+    yield TEST_DATABASE_URL
