@@ -16,7 +16,9 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
+    ArtistMetadataRepoDep,
     CurrentUser,
+    EnrichmentJobRepoDep,
     ListeningSnapshotRepoDep,
     SettingsDep,
     SpotifyOAuthDep,
@@ -30,9 +32,11 @@ from app.schemas.integration import (
     SpotifyConnectConfig,
     SpotifyStatus,
 )
-from app.schemas.listening import SnapshotSummary, SyncResult
+from app.schemas.listening import SnapshotSummary, SnapshotType, SyncResult
 from app.services.listening.errors import ListeningSyncFailed
 from app.services.listening.sync import ListeningSync
+from app.services.metadata.collect import collect_artist_refs
+from app.services.music.models import TimeRange
 from app.services.music.protocols import MusicProvider
 from app.services.spotify.capabilities import probe_capabilities
 from app.services.spotify.client import SpotifyClient, SpotifyUser
@@ -50,6 +54,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/integrations/spotify", tags=["integrations"])
 
 PROVIDER = "spotify"
+
+# Zenginleştirme adaylarını hangi aralıktan topluyoruz. `listening.py`'nin özet aralığıyla
+# aynı: kullanıcının ekranda gördüğü sanatçılar ile kuyruğa alınanlar örtüşsün.
+OVERVIEW_RANGE = TimeRange.medium_term
 
 _NOT_CONFIGURED = "Spotify entegrasyonu yapılandırılmamış"
 _NO_CIPHER = "Token şifreleme anahtarı yapılandırılmamış"
@@ -167,12 +175,54 @@ def _build_provider(access_token: str, prefer_ipv4: bool) -> MusicProvider:
     return SpotifyMusicProvider(access_token, prefer_ipv4=prefer_ipv4)
 
 
+async def _enqueue_enrichment(
+    user_id: str,
+    snapshots: ListeningSnapshotRepoDep,
+    artists: ArtistMetadataRepoDep,
+    jobs: EnrichmentJobRepoDep,
+) -> None:
+    """Senkron sonrası ön ısıtma (`DESIGN_NOTES §2.2` ilke 1).
+
+    Kullanıcı ilk promptunu yazmadan zevk grafiği sıcak olsun diye sanatçılar hemen
+    kuyruğa alınıyor. Kimliği daha önce denenmiş olanlar atlanıyor — bulunamamış olanlar
+    da dahil, çünkü negatif cache de bir sonuç.
+
+    Yanıtı bloke etmiyor: tek `INSERT ... ON CONFLICT DO NOTHING` turu. Hata yükseltmiyor
+    çünkü senkron başarılı; zenginleştirme kuyruğu doldurulamadıysa kullanıcının
+    dinleme verisi yine yerinde (`MVP §8.10`).
+    """
+    stored = [
+        await snapshots.get(user_id, PROVIDER, snapshot_type, time_range)
+        for snapshot_type, time_range in (
+            (SnapshotType.top_artists, OVERVIEW_RANGE),
+            (SnapshotType.top_tracks, OVERVIEW_RANGE),
+            (SnapshotType.recently_played, None),
+        )
+    ]
+    refs = collect_artist_refs(stored, PROVIDER)
+    if not refs:
+        return
+    known = await artists.known_provider_ids(PROVIDER, [r.provider_artist_id for r in refs])
+    pending = [r for r in refs if r.provider_artist_id not in known]
+    if not pending:
+        return
+    written = await jobs.enqueue(pending)
+    logger.info(
+        "Zenginleştirme kuyruğa alındı: user_id=%s aday=%s yeni=%s",
+        user_id,
+        len(pending),
+        written,
+    )
+
+
 @router.post("/sync", response_model=SyncResult)
 async def sync(
     user: CurrentUser,
     settings: SettingsDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
+    artists: ArtistMetadataRepoDep,
+    jobs: EnrichmentJobRepoDep,
     force: bool = False,
 ) -> SyncResult:
     if tokens is None:
@@ -200,6 +250,11 @@ async def sync(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, detail="Spotify'dan dinleme verisi alınamadı"
         ) from exc
+
+    if outcome.synced:
+        # Tazelik koruması senkronu atladıysa snapshot'lar değişmemiştir; kuyruğu
+        # yeniden taramanın anlamı yok.
+        await _enqueue_enrichment(user.id, snapshots, artists, jobs)
 
     return SyncResult(
         synced=outcome.synced,

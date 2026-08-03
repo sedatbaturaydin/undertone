@@ -8,7 +8,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.dependencies import CurrentUser, ListeningSnapshotRepoDep
+from app.api.dependencies import (
+    ArtistMetadataRepoDep,
+    CurrentUser,
+    EnrichmentJobRepoDep,
+    ListeningSnapshotRepoDep,
+)
 from app.schemas.listening import (
     ListeningOverview,
     OverviewArtist,
@@ -16,6 +21,8 @@ from app.schemas.listening import (
     Snapshot,
     SnapshotType,
 )
+from app.schemas.metadata import EnrichmentStatus
+from app.services.metadata.collect import collect_artist_refs, taste_tags
 from app.services.music.models import TimeRange
 
 router = APIRouter(prefix="/listening", tags=["listening"])
@@ -28,10 +35,16 @@ OVERVIEW_LIMIT = 10
 # Son ~6 ay: kullanıcının güncel zevkini en iyi temsil eden aralık.
 OVERVIEW_RANGE = TimeRange.medium_term
 
+# Zevk profilinde gösterilecek etiket sayısı.
+TASTE_TAG_LIMIT = 8
+
 
 @router.get("", response_model=ListeningOverview)
 async def read_overview(
-    user: CurrentUser, snapshots: ListeningSnapshotRepoDep
+    user: CurrentUser,
+    snapshots: ListeningSnapshotRepoDep,
+    artists_repo: ArtistMetadataRepoDep,
+    jobs: EnrichmentJobRepoDep,
 ) -> ListeningOverview:
     artists = await snapshots.get(user.id, PROVIDER, SnapshotType.top_artists, OVERVIEW_RANGE)
     tracks = await snapshots.get(user.id, PROVIDER, SnapshotType.top_tracks, OVERVIEW_RANGE)
@@ -39,11 +52,27 @@ async def read_overview(
 
     stamps = [s.captured_at for s in (artists, tracks, recent) if s is not None]
 
+    # Zenginleştirme durumu üç snapshot'ın tamamındaki sanatçılara göre hesaplanıyor:
+    # kuyruğa alınan küme de bu, yani sayılar kullanıcının gördüğü işle örtüşüyor.
+    refs = collect_artist_refs([artists, tracks, recent], PROVIDER)
+    all_ids = [r.provider_artist_id for r in refs]
+    tags_by_id = await artists_repo.tags_by_provider_id(PROVIDER, all_ids)
+    counts = await jobs.status_counts(PROVIDER, all_ids)
+
     return ListeningOverview(
         last_synced_at=max(stamps) if stamps else None,
         top_artists=_to_artists(artists),
         top_tracks=_to_tracks(tracks),
         recently_played_count=len(recent.items) if recent else 0,
+        enrichment=EnrichmentStatus(
+            total=len(all_ids),
+            enriched=len(tags_by_id),
+            pending=counts.get("pending", 0) + counts.get("running", 0),
+            failed=counts.get("failed", 0),
+        ),
+        # Zevk profili yalnızca top_artists'ten: parçalardan gelen sanatçıların rank
+        # ağırlığı yok ve profili gürültülendirirdi.
+        taste_tags=taste_tags(artists, tags_by_id, limit=TASTE_TAG_LIMIT),
     )
 
 

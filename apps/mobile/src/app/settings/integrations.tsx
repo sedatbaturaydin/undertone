@@ -25,6 +25,60 @@ const SCOPE_LABELS: Record<string, string> = {
 
 const SPOTIFY_APPS_URL = 'https://www.spotify.com/account/apps/';
 
+// Ontology etiketleri (packages/domain-data/music_ontology.v2.json) İngilizce ve
+// snake_case; kullanıcıya gösterilen metin Türkçe. Listede olmayan etiket ham haliyle
+// gösteriliyor — ontology büyüdüğünde ekran boş kalmasın.
+const TAG_LABELS: Record<string, string> = {
+  // genre
+  indie_folk: 'indie folk',
+  folk: 'folk',
+  slowcore: 'slowcore',
+  shoegaze: 'shoegaze',
+  dream_pop: 'dream pop',
+  indie_rock: 'indie rock',
+  indie_pop: 'indie pop',
+  alternative: 'alternatif',
+  art_rock: 'art rock',
+  psychedelic_rock: 'psychedelic rock',
+  progressive_rock: 'progressive rock',
+  grunge: 'grunge',
+  punk: 'punk',
+  metal: 'metal',
+  hard_rock: 'hard rock',
+  rock: 'rock',
+  pop: 'pop',
+  synth_pop: 'synth pop',
+  electronic: 'elektronik',
+  house: 'house',
+  ambient: 'ambient',
+  lo_fi: 'lo-fi',
+  hip_hop: 'hip hop',
+  rnb: 'R&B',
+  soul: 'soul',
+  funk: 'funk',
+  jazz: 'jazz',
+  blues: 'blues',
+  country: 'country',
+  classical: 'klasik',
+  // mood
+  melancholic: 'melankolik',
+  hopeful: 'umutlu',
+  intimate: 'içten',
+  dark: 'karanlık',
+  uplifting: 'moral veren',
+  aggressive: 'sert',
+  dreamy: 'rüyalı',
+  nostalgic: 'nostaljik',
+  romantic: 'romantik',
+  tense: 'gergin',
+  // energy
+  calm: 'sakin',
+  mellow: 'yumuşak',
+  driving: 'sürükleyici',
+  energetic: 'enerjik',
+  intense: 'yoğun',
+};
+
 export default function IntegrationsScreen() {
   const queryClient = useQueryClient();
 
@@ -47,6 +101,11 @@ export default function IntegrationsScreen() {
     queryKey: ['listening-overview'],
     queryFn: api.listeningOverview,
     enabled: status.data?.connected ?? false,
+    // Zenginleştirme arka planda ve MusicBrainz 1 istek/sn ile sınırlı, yani sayaç
+    // dakikalar içinde ilerliyor. İşi biten kuyruk için poll etmeye devam etmek boşuna;
+    // sıradaki iş varsa yenile, yoksa dur.
+    refetchInterval: (query) =>
+      (query.state.data?.enrichment.pending ?? 0) > 0 ? 5000 : false,
   });
 
   // force: kullanıcı bilerek bastıysa tazelik korumasına takılmamalı.
@@ -138,6 +197,32 @@ export default function IntegrationsScreen() {
             <Text style={styles.muted}>
               Son {overview.data.recently_played_count} dinleme kaydedildi.
             </Text>
+          )}
+
+          {overview.data && overview.data.enrichment.total > 0 && (
+            <>
+              <Text style={styles.subheading}>Zevk profilin</Text>
+              {overview.data.taste_tags.length > 0 ? (
+                <Text style={styles.listItem}>
+                  {overview.data.taste_tags.map((t) => TAG_LABELS[t.value] ?? t.value).join(' · ')}
+                </Text>
+              ) : (
+                <Text style={styles.muted}>
+                  Sanatçıların türleri hazırlanıyor; birkaç dakika sürebilir.
+                </Text>
+              )}
+              <Text style={styles.muted}>
+                {overview.data.enrichment.enriched} / {overview.data.enrichment.total} sanatçı
+                işlendi
+                {overview.data.enrichment.pending > 0
+                  ? `, ${overview.data.enrichment.pending} sırada`
+                  : ''}
+                {overview.data.enrichment.failed > 0
+                  ? `, ${overview.data.enrichment.failed} bulunamadı`
+                  : ''}
+                .
+              </Text>
+            </>
           )}
 
           <View style={styles.divider} />

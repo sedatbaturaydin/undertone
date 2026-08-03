@@ -15,6 +15,8 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.api.dependencies import (  # noqa: E402
+    get_artist_metadata_repository,
+    get_enrichment_job_repository,
     get_generation_repository,
     get_listening_repository,
     get_streaming_repository,
@@ -23,6 +25,8 @@ from app.api.dependencies import (  # noqa: E402
 from app.core.config import Settings, get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.repositories.memory import (  # noqa: E402
+    InMemoryArtistMetadataRepository,
+    InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,
@@ -55,9 +59,19 @@ def repos() -> Repos:
     return users, generations, connections, snapshots
 
 
+MetadataRepos = tuple[InMemoryArtistMetadataRepository, InMemoryEnrichmentJobRepository]
+
+
 @pytest.fixture
-def client(repos: Repos) -> Iterator[TestClient]:
+def metadata_repos() -> MetadataRepos:
+    """Ayrı fixture: `repos` demetini genişletmek onu açan mevcut testleri kırardı."""
+    return InMemoryArtistMetadataRepository(), InMemoryEnrichmentJobRepository()
+
+
+@pytest.fixture
+def client(repos: Repos, metadata_repos: MetadataRepos) -> Iterator[TestClient]:
     users, generations, connections, snapshots = repos
+    artists, jobs = metadata_repos
     # Endpoint testleri auth modundan bağımsız olmalı: .env'de SUPABASE_URL dolu olduğunda
     # JWKS modu devreye girer, gerçek ağ çağrısı yapar ve testlerin imzasız token'ı
     # reddedilir. Auth modlarının kendisi test_security.py'de ayrıca test ediliyor.
@@ -69,6 +83,8 @@ def client(repos: Repos) -> Iterator[TestClient]:
     app.dependency_overrides[get_generation_repository] = lambda: generations
     app.dependency_overrides[get_streaming_repository] = lambda: connections
     app.dependency_overrides[get_listening_repository] = lambda: snapshots
+    app.dependency_overrides[get_artist_metadata_repository] = lambda: artists
+    app.dependency_overrides[get_enrichment_job_repository] = lambda: jobs
     yield TestClient(app)
     app.dependency_overrides.clear()
 

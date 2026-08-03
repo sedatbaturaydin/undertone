@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.schemas.metadata import EnrichmentStatus, TasteTag
 from app.services.music.models import TimeRange
 
 
@@ -74,3 +75,6 @@ class ListeningOverview(BaseModel):
     top_artists: list[OverviewArtist] = Field(default_factory=list)
     top_tracks: list[OverviewTrack] = Field(default_factory=list)
     recently_played_count: int = 0
+    # Faz 2C: zenginleştirme durumu ve gösterim amaçlı zevk profili.
+    enrichment: EnrichmentStatus = Field(default_factory=EnrichmentStatus)
+    taste_tags: list[TasteTag] = Field(default_factory=list)

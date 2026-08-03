@@ -2,19 +2,25 @@
   "name": "@undertone/domain-data",
   "version": "0.1.0",
   "private": true,
-  "description": "Versioned müzik ontolojisi, tag alias ve intensity haritaları. Hem TypeScript hem Python katmanları bu JSON dosyalarını okur.",
+  "description": "Versioned müzik ontolojisi, tag alias, genre prior ve intensity haritaları. Hem TypeScript hem Python katmanları bu JSON dosyalarını okur.",
   "files": [
     "music_ontology.v1.json",
+    "music_ontology.v2.json",
     "tag_aliases.v1.json",
+    "tag_aliases.v2.json",
+    "genre_priors.v1.json",
     "intensity_map.v1.json"
   ],
   "exports": {
-    "./ontology": "./music_ontology.v1.json",
-    "./aliases": "./tag_aliases.v1.json",
-    "./intensity": "./intensity_map.v1.json"
+    "./ontology": "./music_ontology.v2.json",
+    "./aliases": "./tag_aliases.v2.json",
+    "./priors": "./genre_priors.v1.json",
+    "./intensity": "./intensity_map.v1.json",
+    "./ontology-v1": "./music_ontology.v1.json",
+    "./aliases-v1": "./tag_aliases.v1.json"
   },
   "scripts": {
-    "lint": "node -e \"['music_ontology.v1.json','tag_aliases.v1.json','intensity_map.v1.json'].forEach(f=>JSON.parse(require('fs').readFileSync(f)))\"",
+    "lint": "node -e \"['music_ontology.v1.json','music_ontology.v2.json','tag_aliases.v1.json','tag_aliases.v2.json','genre_priors.v1.json','intensity_map.v1.json'].forEach(f=>JSON.parse(require('fs').readFileSync(f)))\"",
     "typecheck": "node -e \"process.exit(0)\"",
     "test": "node -e \"process.exit(0)\""
   }

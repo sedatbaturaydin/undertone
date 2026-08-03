@@ -221,6 +221,9 @@ def test_overview_is_empty_without_sync(
         "top_artists": [],
         "top_tracks": [],
         "recently_played_count": 0,
+        # Faz 2C: hiç senkron yoksa zenginleştirilecek sanatçı da yok.
+        "enrichment": {"total": 0, "enriched": 0, "pending": 0, "failed": 0},
+        "taste_tags": [],
     }
 
 

@@ -95,9 +95,30 @@ export interface OverviewTrack {
   rank: number;
 }
 
+/** Sanatçıların metadata zenginleştirme durumu (Faz 2C). */
+export interface EnrichmentStatus {
+  total: number;
+  enriched: number;
+  pending: number;
+  failed: number;
+}
+
+/**
+ * Gösterim amaçlı zevk etiketi, `[0, 1]` aralığında.
+ *
+ * Faz 4'ün skorlama vektörü değil; kullanıcıya zenginleştirmenin ne bulduğunu
+ * gösteriyor.
+ */
+export interface TasteTag {
+  value: string;
+  weight: number;
+}
+
 export interface ListeningOverview {
   last_synced_at: string | null;
   top_artists: OverviewArtist[];
   top_tracks: OverviewTrack[];
   recently_played_count: number;
+  enrichment: EnrichmentStatus;
+  taste_tags: TasteTag[];
 }
