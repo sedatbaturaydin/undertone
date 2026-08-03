@@ -43,9 +43,17 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     openai_api_key: str | None = None
 
-    # --- Metadata sağlayıcıları (opsiyonel; Faz 3) ---
-    lastfm_api_key: str | None = None
+    # --- Metadata sağlayıcıları (Faz 2C) ---
+    # Last.fm artık kullanılmıyor: verisi yalnızca ticari olmayan kullanıma açık
+    # (bkz. docs/superpowers/specs/2026-08-03-faz2c-metadata-enrichment-design.md §3.1).
+    # Yerine MusicBrainz core + Wikidata geldi; ikisi de CC0 ve anahtar istemiyor.
+    # MusicBrainz yalnızca User-Agent'ta tanımlanabilir bir iletişim adresi bekliyor;
+    # bu boşsa zenginleştirme işçisi hiç başlamaz.
     musicbrainz_contact_email: str | None = None
+    metadata_worker_enabled: bool = True
+    # Wikidata batch SPARQL'inin tur boyutu; MusicBrainz 1 istek/sn olduğu için tur
+    # süresini o belirliyor, bu değer yalnızca kaç sanatçının tek sorguda sorulacağı.
+    metadata_batch_size: int = 25
 
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman

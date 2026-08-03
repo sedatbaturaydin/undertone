@@ -10,7 +10,7 @@ Süreç ömrüyle sınırlıdır: yeniden başlatmada veri kaybolur.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from app.schemas.generation import Generation
@@ -43,6 +43,7 @@ class _MemoryJob:
     provider_entity_id: str
     name_hint: str
     scheduled_at: datetime
+    genres_hint: list[str] = field(default_factory=list)
     status: str = "pending"
     attempts: int = 0
     last_error: str | None = None
@@ -256,6 +257,7 @@ class InMemoryEnrichmentJobRepository:
                 provider=ref.provider,
                 provider_entity_id=ref.provider_artist_id,
                 name_hint=ref.name,
+                genres_hint=list(ref.provider_genres),
                 scheduled_at=datetime.now(UTC),
             )
             written += 1
@@ -282,6 +284,7 @@ class InMemoryEnrichmentJobRepository:
                     provider_entity_id=job.provider_entity_id,
                     name_hint=job.name_hint,
                     attempts=job.attempts,
+                    provider_genres=list(job.genres_hint),
                 )
             )
         return claimed

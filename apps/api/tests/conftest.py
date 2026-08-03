@@ -4,19 +4,25 @@ import os
 import threading
 from collections.abc import Iterator
 
-import jwt
-import pytest
-from fastapi.testclient import TestClient
+# `app.main` import edildiği anda lifespan'in okuduğu ayarlar `lru_cache`'e giriyor;
+# bu yüzden bayrak import'lardan ÖNCE veriliyor. Aksi halde .env'inde
+# MUSICBRAINZ_CONTACT_EMAIL dolu olan bir makinede TestClient gerçek bir zenginleştirme
+# işçisi başlatır ve test suite MusicBrainz'e ağ çağrısı yapar.
+os.environ.setdefault("METADATA_WORKER_ENABLED", "false")
 
-from app.api.dependencies import (
+import jwt  # noqa: E402
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.api.dependencies import (  # noqa: E402
     get_generation_repository,
     get_listening_repository,
     get_streaming_repository,
     get_user_repository,
 )
-from app.core.config import Settings, get_settings
-from app.main import app
-from app.repositories.memory import (
+from app.core.config import Settings, get_settings  # noqa: E402
+from app.main import app  # noqa: E402
+from app.repositories.memory import (  # noqa: E402
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -9,13 +15,46 @@ from sqlalchemy import text
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.db.session import get_engine
+from app.services.metadata.worker import build_worker
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Metadata zenginleştirme işçisini uygulama ömrü boyunca çalıştırır.
+
+    İşçi `BackgroundTasks` yerine burada yaşıyor: FastAPI 0.106'dan beri `yield`'li
+    dependency'ler background task'lardan önce kapatılıyor, yani arka plan işi istek
+    session'ını kullanamıyor (2B bulgusu). Yapılandırma uygun değilse `build_worker`
+    `None` döner ve hiçbir görev başlamaz.
+    """
+    worker = build_worker(settings)
+    if worker is None:
+        yield
+        return
+
+    stop = asyncio.Event()
+    task = asyncio.create_task(worker.run_forever(stop=stop))
+    logger.info("Metadata zenginleştirme işçisi başladı")
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        # Kapanışta iptali bekliyoruz: beklemezsek görev yarım bir session ile ölür.
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        logger.info("Metadata zenginleştirme işçisi durdu")
+
 
 app = FastAPI(
     title="Undertone API",
     version="0.1.0",
     docs_url="/docs",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

@@ -120,6 +120,12 @@ class EnrichmentJob(Base):
     provider_entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
     # Sağlayıcıdaki ad; işçi MusicBrainz'de bununla arıyor, tekrar snapshot okumuyor.
     name_hint: Mapped[str] = mapped_column(Text, nullable=False)
+    # Sağlayıcının genre listesi (Spotify `artist.genres`). Confidence çapraz kontrolü
+    # buna dayanıyor: Wikidata ile örtüşme, aynı adlı yanlış sanatçıyı yakalayan tek
+    # sinyalimiz. İşin içinde taşınıyor çünkü işçi snapshot tablolarına dönmüyor ve
+    # sanatçı cache'i kullanıcı kapsamlı değil — hangi kullanıcının snapshot'ından
+    # geldiğini bilmesi de gerekmiyor.
+    genres_hint: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
     status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

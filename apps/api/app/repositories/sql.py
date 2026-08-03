@@ -501,6 +501,7 @@ class SqlEnrichmentJobRepository:
                 provider=ref.provider,
                 provider_entity_id=ref.provider_artist_id,
                 name_hint=ref.name,
+                genres_hint=list(ref.provider_genres),
                 status="pending",
                 scheduled_at=datetime.now(UTC),
             )
@@ -548,6 +549,7 @@ class SqlEnrichmentJobRepository:
                 EnrichmentJob.provider_entity_id,
                 EnrichmentJob.name_hint,
                 EnrichmentJob.attempts,
+                EnrichmentJob.genres_hint,
             )
         )
         rows = result.all()
@@ -559,6 +561,7 @@ class SqlEnrichmentJobRepository:
                 provider_entity_id=row[2],
                 name_hint=row[3],
                 attempts=row[4],
+                provider_genres=list(row[5] or []),
             )
             for row in rows
         ]

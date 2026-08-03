@@ -54,6 +54,7 @@ def upgrade() -> None:
     sa.Column('provider', sa.String(length=20), nullable=False),
     sa.Column('provider_entity_id', sa.String(length=64), nullable=False),
     sa.Column('name_hint', sa.Text(), nullable=False),
+    sa.Column('genres_hint', postgresql.JSONB(astext_type=sa.Text()), server_default='[]', nullable=False),
     sa.Column('status', sa.String(length=10), server_default='pending', nullable=False),
     sa.Column('attempts', sa.Integer(), server_default='0', nullable=False),
     sa.Column('last_error', sa.Text(), nullable=True),

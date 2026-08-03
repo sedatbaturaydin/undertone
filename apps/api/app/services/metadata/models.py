@@ -96,3 +96,6 @@ class EnrichmentJobRecord:
     provider_entity_id: str
     name_hint: str
     attempts: int
+    # Sağlayıcının genre listesi; confidence çapraz kontrolü (spec §6) buna dayanıyor.
+    # Yalnızca `top_artists` kaynaklı sanatçılarda dolu.
+    provider_genres: list[str] = field(default_factory=list)
