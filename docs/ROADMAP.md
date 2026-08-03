@@ -4,23 +4,30 @@
 olduğumuzu takip eder. Bir faz tamamlandığında buradaki maddeler kanıtla (dosya yolu, test
 komutu) işaretlenir.
 
-Son güncelleme: 2026-08-02
+Son güncelleme: 2026-08-04
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 2B — dinleme verisi senkronizasyonu.** 2026-08-02'de tamamlandı.
-> Kullanıcının top tracks / top artists / recently played verisi sağlayıcıdan
-> bağımsız biçimde saklanıyor ve uygulamada görünüyor. Gerçek hesapla doğrulandı.
+> **Biten iş: Faz 2C — metadata enrichment.** 2026-08-04'te tamamlandı. Sanatçılar
+> kanonik MusicBrainz kimliğine bağlanıyor, Wikidata genre'ları ontology etiketlerine
+> eşleniyor, mood genre'dan türetiliyor ve hepsi kalıcı olarak cache'leniyor. Gerçek
+> veriyle doğrulandı: 12 sanatçının 12'si zenginleşti, eşlenemeyen etiket yok.
 >
-> **Sıradaki iş: Faz 2C — metadata enrichment.** MusicBrainz kimlik eşleştirmesi,
-> Last.fm tag ve similar artist grafiği, metadata cache, `enrichment_jobs`.
+> **Kaynaklar değişti:** Last.fm ve MusicBrainz tag/genre verisi ticari kullanıma
+> kapalı olduğu için (CC-BY-NC-SA / non-commercial), AcousticBrainz ise 2022'de
+> donduğu için elendi. Yerine MusicBrainz core + Wikidata geldi — ikisi de CC0,
+> anahtarsız, ücretsiz. Ayrıntı: 2C bölümü ve `DESIGN_NOTES` başındaki uyarı.
+>
+> **Sıradaki iş: Faz 2D — Spotify katalog doğrulama ve playlist export.** Ya da
+> Faz 3 (prompt analizi); ikisi bağımsız. **Not:** Faz 3 LLM istiyor, `OPENAI_API_KEY`
+> boş ve bütçe kısıtı var — orada yerel model seçeneği değerlendirilmeli.
 
 ## Özet
 
 | Faz | Konu | Durum | Bitiş |
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
-| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A ve 2B bitti, 2C sıradaki | — |
+| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A, 2B, 2C bitti; 2D sıradaki | — |
 | 3 | Prompt analizi | Başlanmadı | — |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
@@ -92,8 +99,8 @@ her biri kendi spec → plan → uygulama turunu alıyor.
 |---|---|---|
 | 2A | Spotify OAuth (PKCE), token yönetimi, capability check, bağlantı ekranı | **Tamamlandı** (2026-08-02) |
 | 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | **Tamamlandı** (2026-08-02) |
-| 2C | MusicBrainz, Last.fm, metadata cache, `enrichment_jobs`, confidence modeli | Sıradaki |
-| 2D | Spotify katalog doğrulama ve playlist export | Başlanmadı |
+| 2C | MusicBrainz kimlik, Wikidata genre, ontology eşlemesi, metadata cache, `enrichment_jobs`, confidence modeli | **Tamamlandı** (2026-08-04) |
+| 2D | Spotify katalog doğrulama ve playlist export | Sıradaki |
 
 **Hazır olan kararlar:** `MVP.md §8.3-8.4`, `TECH_STACK §7`. Spotify yalnızca
 yetkilendirme, izin verilen kullanıcı sinyalleri, katalog doğrulama ve playlist export
@@ -186,15 +193,94 @@ endpoint, çağrı başına 50 parça).
 top_artists gerçek hesapta 32 geldi); `weight` formülü gerçekte yazılan öğe sayısını
 kullanıyor.
 
-### 2C — Metadata enrichment ← sıradaki
+### 2C — Metadata enrichment ✅ (bitti: 2026-08-04)
 
-**Kapsam:** `MetadataProvider` Protocol'ü, MusicBrainz kimlik eşleştirmesi, Last.fm tag
-ve similar artist grafiği, `artist_metadata` / `track_metadata` cache tabloları,
-`enrichment_jobs`, confidence modeli.
+| Madde | Nerede |
+|---|---|
+| Ontology v2 ve eşleme tabloları | `packages/domain-data/music_ontology.v2.json`, `tag_aliases.v2.json`, `genre_priors.v1.json` |
+| Eşleme motoru | `app/services/metadata/ontology.py` |
+| MusicBrainz kimlik sağlayıcısı | `app/services/metadata/musicbrainz.py` |
+| Wikidata genre sağlayıcısı | `app/services/metadata/wikidata.py` |
+| Token bucket ve ortak HTTP | `app/services/metadata/ratelimit.py`, `http.py` |
+| Confidence ve orkestrasyon | `app/services/metadata/enrichment.py` |
+| Arka plan işçisi | `app/services/metadata/worker.py`, `app/main.py` lifespan |
+| Üç tablo | `migrations/versions/0004_faz2c_metadata.py` |
+| Kuyruğa alma ve özet | `app/api/v1/integrations.py`, `app/api/v1/listening.py` |
+| Zevk profili ekranı | `apps/mobile/src/app/settings/integrations.tsx` |
 
-**Hazır olan kararlar:** `DESIGN_NOTES §2` latency ve throughput stratejisinin tamamı —
-ISRC önceliği, sanatçı düzeyinde enrichment, kalıcı cache, rate-limit'e saygılı arka
-plan işçileri (MusicBrainz 1 istek/sn), zarif bozulma.
+Spec ve plan: `docs/superpowers/specs/2026-08-03-faz2c-metadata-enrichment-design.md`,
+`docs/superpowers/plans/2026-08-03-faz2c-metadata-enrichment.md`.
+
+**Kaynaklar neden değişti.** Faz 0'da semantik veri Last.fm'den gelecekti. 2C'de
+yapılan lisans incelemesi bunu geçersiz kıldı:
+
+| Kaynak | Lisans | Ticari kullanım |
+|---|---|---|
+| MusicBrainz **core** (MBID, ad, skor) | CC0 | ✅ |
+| MusicBrainz **tag/genre** | CC-BY-NC-SA 3.0 | ❌ |
+| Wikidata `P136` | CC0 | ✅ |
+| AcousticBrainz | CC0 | ✅ ama veri 2022'de dondu |
+| Last.fm | Non-commercial | ❌ + revenue-share hakkı + 100 MB saklama tavanı |
+
+Kapsam ölçümü (38 parçalık katmanlı örneklem) kararı verdi: Wikidata genre kapsamı
+**%92** ve Türkçe müzikte **8/8**, AcousticBrainz mood ise 2022 sonrası çıkışlarda
+**8/8 boş**. AcousticBrainz düşünce parça düzeyi kimliğe ihtiyaç kalmadı — onun tek
+müşterisi oydu — ve enrichment tamamen sanatçı düzeyine indi.
+
+**Doğrulandı.** 271 test geçiyor (SQL entegrasyon testleri gerçek PostgreSQL'e karşı,
+sıfır atlama). Gerçek veriyle uçtan uca: 12 sanatçı kuyruğa alındı, **12'si zenginleşti**,
+eşlenemeyen ham genre **yok**. Duman → `grunge, psychedelic_rock` → türetilmiş
+`aggressive, dark, intense`; Gaye Su Akyol → `psychedelic_rock`; Sezen Aksu → `pop`;
+Grouper → `ambient` → `calm, dreamy`.
+
+**Tasarım kararları ve gerekçeleri:**
+
+- **Yalnızca sanatçı düzeyi enrichment.** Wikidata genre'ı sanatçı MBID'sine bağlı.
+  Bedeli: aynı sanatçının sakin ve sert parçası aynı semantik vektörü alıyor. Telafisi
+  `artist_affinity` / `discovery_fit` / `popularity_fit` (parça düzeyinde çalışmaya
+  devam ediyor) ve Faz 5'in `user_feedback`'i.
+- **Mood ölçülmüş değil, `genre_priors` ile türetilmiş.** Ticari-temiz ölçülmüş mood
+  verisi yok. Türetilmiş etiketler × 0.6 zayıflatılıyor ve `source: "derived"` ile
+  işaretleniyor; kalibrasyon Faz 4'e ait.
+- **`artist_identities` ve `artist_metadata` kullanıcıya bağlı değil.** Kişisel veri
+  içermiyorlar ve kullanıcılar arasında amortize ediyorlar; kullanıcı silinince
+  silinmiyorlar. Gerçek PostgreSQL'e karşı test edildi.
+- **Negatif cache.** Bulunamayan sanatçı `mbid IS NULL` ile saklanıyor, yoksa her
+  senkron 1 istek/sn bütçesini yeniden yakardı.
+- **`raw_genres_json` + `mapping_version`.** Eşleme tabloları büyüdüğünde ağa çıkmadan
+  yeniden eşleme yapılabiliyor.
+- **`enrichment_jobs` kısmi UNIQUE index** yalnızca `pending`/`running` satırları
+  kapsıyor: aynı sanatçı için ikinci bekleyen iş oluşmuyor ama geçmiş korunuyor.
+- **`ON CONFLICT ... WHERE` yüklemi literal yazılmak zorunda.** SQLAlchemy cache'lenmiş
+  çalıştırmalarda bağlı parametreye düşüyor ve PostgreSQL kısmi index'i eşleştiremiyor.
+  Tek ref ile görünmeyen, çoklu ref ile patlayan bir hataydı; testi eklendi.
+
+**Uygulama sırasında bulunan iki boşluk:**
+
+- **Confidence çapraz kontrolü ölü koddu.** `run_round` işe genre ipucu vermiyordu, yani
+  aynı adlı yanlış sanatçıya karşı tek savunma üretimde hiç çalışmıyordu.
+  `enrichment_jobs.genres_hint` eklendi.
+- **Testler gerçek MusicBrainz çağrısı yapabiliyordu.** `TestClient` lifespan'i
+  tetikliyor; `MUSICBRAINZ_CONTACT_EMAIL` dolu bir makinede test suite gerçek işçi
+  başlatırdı. `conftest.py` bayrağı app import'undan önce kapatıyor.
+
+**Açık kalan boşluk — mobil ekran gerçek cihazda görülmedi.** Zenginleştirme hattı
+gerçek veriyle doğrulandı ama zevk profili ekranı Expo üzerinde gözle kontrol edilmedi;
+veritabanında Spotify bağlantısı yok (2B'nin doğrulama verisi silinmiş). Bağlanıp
+senkron edildiğinde ekran doğrulanmalı.
+
+**2D ve Faz 3'ü etkileyen notlar:**
+
+- **`music_ontology.v2.json` Faz 3'ün prompt çıktı uzayını da belirliyor.**
+  `PromptIntent.semantic_tags` yalnızca bu dosyadaki etiketleri içerebilir.
+- **Spotify Developer ToS §IV.3.1** Spotify içeriğini saklamayı/derlemeyi "SDA'yı
+  çalıştırmak için kesinlikle gerekli" olan dışında yasaklıyor; `listening_snapshots`
+  bu sınırda duruyor. §IV.2.1.a Spotify içeriğini AI modeline beslemeyi yasaklıyor —
+  öneri motoru deterministik matematik olduğu için oraya girmiyor, ama Faz 3'te prompt
+  LLM'e giderken **sanatçı/parça adlarının** modele verilmemesine dikkat edilmeli.
+- **MusicBrainz arama ucu gözlemlenebilir sıklıkta zaman aşımına uğruyor** (canlı
+  denemede 6 çağrının 2'si). HTTP katmanında tek yeniden deneme var; iş düzeyi backoff
+  1/5/25 dakika.
 
 ---
 
@@ -277,6 +363,10 @@ user_id, endpoint, generation_id, provider, duration_ms, status_code, error_code
 Bazı Windows/DNS yapılandırmalarında `AF_UNSPEC` çözümlemesi AAAA sorgusu zaman aşımına
 uğrayana kadar (~12 sn) bekliyor ve **her dış servis çağrısı** bu kadar gecikiyor. Bu
 geliştirme makinesinde durum böyle, o yüzden `PREFER_IPV4_EGRESS=true` ayarlı
-(`app/core/config.py`). Faz 2 ve 3'te Spotify / Last.fm / OpenAI çağrıları eklendiğinde
-aynı ayarın onların HTTP istemcilerine de geçirilmesi gerekir. Production'da `false`
-kalmalı.
+(`app/core/config.py`). 2C'de MusicBrainz ve Wikidata istemcilerine de geçirildi; Faz
+3'te OpenAI (veya yerel model) istemcisine de geçirilmeli. Production'da `false` kalmalı.
+
+**`uv run <script>` bozulabiliyor.** Bu makinede `uv run pytest` bir noktada
+`uv trampoline failed to canonicalize script path` vermeye başladı. Çözüm:
+`uv sync --project apps/api --reinstall-package pytest` (ilgili paketi yeniden kurmak
+entrypoint'i yeniden yazıyor). Geçici çare olarak `uv run python -m pytest` de çalışıyor.

@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -508,6 +508,13 @@ class SqlEnrichmentJobRepository:
             # Kısmi UNIQUE index'e çarpanlar sessizce atlanıyor: aynı sanatçı için ikinci
             # bir bekleyen iş oluşturmanın anlamı yok. `index_where` olmadan PostgreSQL
             # hangi kısmi index'in hedeflendiğini bilemez.
+            #
+            # Yüklem `text()` ile **literal** yazılıyor. `status.in_([...])` kullanılırsa
+            # SQLAlchemy ilk derlemede literal üretiyor ama cache'lenmiş sonraki
+            # çalıştırmalarda bağlı parametreye düşüyor; PostgreSQL ise kısmi index'i
+            # bağlı parametreli bir yüklemle eşleştiremiyor ve
+            # "no unique or exclusion constraint matching" hatası veriyor. Tek ref ile
+            # çağrıldığında görünmüyor, çoklu ref ile patlıyor.
             result = await self.session.execute(
                 statement.on_conflict_do_nothing(
                     index_elements=[
@@ -515,7 +522,7 @@ class SqlEnrichmentJobRepository:
                         EnrichmentJob.provider,
                         EnrichmentJob.provider_entity_id,
                     ],
-                    index_where=EnrichmentJob.status.in_(["pending", "running"]),
+                    index_where=text("status IN ('pending', 'running')"),
                 )
             )
             written += cast(CursorResult[Any], result).rowcount

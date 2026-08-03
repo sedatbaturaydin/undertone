@@ -20,12 +20,19 @@ songs.
 
 ## Status
 
-Phases 1, 2A and 2B are done: monorepo and CI, Supabase auth with a persistent data
-layer, Spotify OAuth (PKCE) with encrypted token storage, and listening data sync
-(top tracks, top artists, recently played) stored behind a provider-neutral model.
+Phases 1, 2A, 2B and 2C are done: monorepo and CI, Supabase auth with a persistent
+data layer, Spotify OAuth (PKCE) with encrypted token storage, listening data sync
+(top tracks, top artists, recently played) behind a provider-neutral model, and
+metadata enrichment — artists resolved to canonical MusicBrainz identities and
+described with genre tags from Wikidata, cached in PostgreSQL by a rate-limited
+background worker.
+
+Both metadata sources are CC0 and need no API key. Last.fm is deliberately not used:
+its data is licensed for non-commercial use only, as are MusicBrainz's community tags.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the licensing comparison and the coverage
+measurement behind that decision.
 
 Playlist generation is still a stub. The real pipeline arrives in phases 3–4.
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed state.
 
 ## Repository layout
 
@@ -37,7 +44,7 @@ undertone/
 │       └── migrations/  # Alembic (lives next to app; env.py imports app.models)
 ├── packages/
 │   ├── api-client/      # TypeScript client generated from OpenAPI
-│   ├── domain-data/     # versioned ontology, alias and intensity maps
+│   ├── domain-data/     # versioned ontology, alias, genre-prior and intensity maps
 │   └── config/          # shared repo config
 ├── docs/
 ├── infra/               # scripts
@@ -93,9 +100,13 @@ are the `.env.example` files).
 Tokens are verified with **ES256 via JWKS** — the default for new Supabase projects,
 which is why `SUPABASE_JWT_SECRET` is left empty.
 
-Spotify is configured for phase 2. Last.fm (phase 2C) and OpenAI (phase 3) are not
-yet, and the app runs against stub providers until they are. MusicBrainz needs no
-key.
+Spotify is configured for phase 2. **Metadata enrichment needs no keys at all** —
+MusicBrainz and Wikidata are both open. MusicBrainz does expect a contactable
+User-Agent, so set `MUSICBRAINZ_CONTACT_EMAIL`; leave it empty and the enrichment
+worker simply does not start (the rest of the app is unaffected).
+
+OpenAI (phase 3) is not configured yet, and prompt parsing runs against a stub until
+it is.
 
 Leaving `DATABASE_URL` empty drops the backend to an in-memory store, losing data on
 restart — a deliberate mode for trying things out without any keys.

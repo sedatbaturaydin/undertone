@@ -4,6 +4,33 @@ Bu belge, MVP.md ve TECH_STACK.md incelemesinde açık kalan iki noktaya somut b
 tasarım önerisi getirir. Onaylanınca ilgili bölümler MVP.md §8 ve TECH_STACK §5'e
 işlenecektir. Statü: **TASLAK — onay bekliyor.**
 
+> ## ⚠️ Faz 2C metadata kaynaklarını değiştirdi (2026-08-04)
+>
+> Bu belge yazıldığında semantik veri **Last.fm**'den, kimlik **MusicBrainz**'den
+> geliyordu. Faz 2C'de yapılan lisans incelemesi ve kapsam ölçümü bunu geçersiz kıldı:
+>
+> - **Last.fm** verisi yalnızca ticari olmayan kullanıma açık; ticarileşmede ayrı
+>   anlaşma ve revenue-share hakkı saklı. **MusicBrainz tag/genre** verisi de
+>   "supplementary data" olarak CC-BY-NC-SA, yani aynı kısıta tabi.
+> - **AcousticBrainz** (CC0) mood ölçümü veriyor ama 2022'de veri toplamayı durdurmuş:
+>   2022 sonrası çıkışlarda 8/8 boş döndü.
+>
+> Yeni kaynaklar: **MusicBrainz core (CC0)** kimlik için, **Wikidata `P136` (CC0)**
+> genre için, mood/enerji ise `packages/domain-data/genre_priors.v1.json` ile
+> genre'dan **türetiliyor**. Etkilenen bölümler:
+>
+> | Bölüm | Değişiklik |
+> |---|---|
+> | §1.1 `similar_artist_proximity` | Last.fm grafiği yerine kendi artist co-occurrence grafiğimiz (Faz 4'te hesaplanacak) |
+> | §1.1 / §1.2 `tag_cosine` | Tag'ler Last.fm yerine Wikidata genre + türetilmiş mood etiketlerinden |
+> | §1.2 `track_semantic_vector` | **Sanatçı düzeyinde**; parça düzeyi ayrım yok |
+> | §1.7 kalibrasyon | `genre_priors` ağırlıkları da golden dataset ile kalibre edilecek listeye eklendi |
+> | §2.2 ilke 3 (ISRC önceliği) | Uygulanmıyor: sanatçı düzeyine inince parça kimliğine ihtiyaç kalmadı |
+> | §2.4 `track_metadata` | Yazılmadı; `artist_identities` + `artist_metadata` + `enrichment_jobs` var |
+>
+> Gerekçelerin tamamı, lisans tablosu ve ölçüm sonuçları:
+> `docs/superpowers/specs/2026-08-03-faz2c-metadata-enrichment-design.md` §3.
+
 ---
 
 ## 1. Skorlama fonksiyonunun tam tanımı

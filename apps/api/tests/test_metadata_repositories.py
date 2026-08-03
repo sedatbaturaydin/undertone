@@ -405,6 +405,23 @@ async def test_sql_enqueue_is_idempotent_via_partial_index(sql_metadata) -> None
 
 
 @requires_db
+async def test_sql_enqueue_writes_many_refs_in_one_call(sql_metadata) -> None:
+    """Tek çağrıda birden çok sanatçı: gerçek senkronun yaptığı şey bu.
+
+    Tek ref ile çağrıldığında geçen, çoklu ref ile patlayan bir hata yaşandı: SQLAlchemy
+    ilk derlemede `ON CONFLICT ... WHERE` yüklemini literal yazıyor, sonraki
+    çalıştırmalarda cache'lenmiş bağlı parametreli halini kullanıyor ve PostgreSQL kısmi
+    index'i bağlı parametreli yükleme eşleştiremiyor.
+    """
+    _, _, jobs = sql_metadata
+    refs = [make_ref(f"sp-{i}", f"Sanatçı {i}") for i in range(12)]
+
+    assert await jobs.enqueue(refs) == 12
+    # İkinci tur tamamen çakışmalı ve yine patlamamalı.
+    assert await jobs.enqueue(refs) == 0
+
+
+@requires_db
 async def test_sql_claim_marks_running_and_does_not_reclaim(sql_metadata) -> None:
     _, _, jobs = sql_metadata
     await jobs.enqueue([make_ref("sp-1"), make_ref("sp-2")])
