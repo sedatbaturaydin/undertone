@@ -19,6 +19,10 @@ export interface Playlist {
   description: string;
   items: PlaylistItem[];
   provider_playlist_id: string | null;
+  /** `provider_playlist_id`'den türüyor; backend hesaplıyor (Faz 2D). */
+  provider_playlist_url: string | null;
+  /** Katalogda eşleşmiş parça sayısı. */
+  resolved_count: number;
 }
 
 export interface Generation {
@@ -121,4 +125,35 @@ export interface ListeningOverview {
   recently_played_count: number;
   enrichment: EnrichmentStatus;
   taste_tags: TasteTag[];
+}
+
+/** Faz 2D: Spotify'a aktarma sonucu. */
+export interface ExportedTrack {
+  position: number;
+  track_name: string;
+  artist_name: string;
+  provider_track_id: string;
+}
+
+export type SkipReason = 'no_match' | 'low_confidence' | 'deadline' | 'provider_error';
+
+export interface SkippedTrack {
+  position: number;
+  track_name: string;
+  artist_name: string;
+  reason: SkipReason;
+  best_score: number | null;
+}
+
+export interface PlaylistExportResult {
+  provider_playlist_id: string;
+  provider_playlist_url: string;
+  /** `false` ise mevcut playlist'in içeriği değiştirildi. */
+  created: boolean;
+  exported: ExportedTrack[];
+  skipped: SkippedTrack[];
+}
+
+export interface PlaylistExportInput {
+  public?: boolean;
 }

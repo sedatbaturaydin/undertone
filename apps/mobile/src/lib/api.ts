@@ -3,6 +3,9 @@ import { supabase } from './supabase';
 import type {
   Generation,
   ListeningOverview,
+  Playlist,
+  PlaylistExportInput,
+  PlaylistExportResult,
   SpotifyCallbackInput,
   SpotifyConnectConfig,
   SpotifyStatus,
@@ -88,6 +91,13 @@ export const api = {
       method: 'POST',
     }),
   listeningOverview: () => request<ListeningOverview>('/listening'),
+
+  getPlaylist: (playlistId: string) => request<Playlist>(`/playlists/${playlistId}`),
+  exportPlaylistToSpotify: (playlistId: string, input: PlaylistExportInput = {}) =>
+    request<PlaylistExportResult>(`/playlists/${playlistId}/export/spotify`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
 };
 
 export { ApiError };

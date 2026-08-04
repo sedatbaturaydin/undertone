@@ -1,8 +1,17 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import type { PlaylistExportResult, SkipReason } from '@/lib/types';
 
 export default function ResultScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -10,6 +19,18 @@ export default function ResultScreen() {
     queryKey: ['generation', id],
     queryFn: () => api.getGeneration(id),
     enabled: !!id,
+  });
+
+  const queryClient = useQueryClient();
+  const spotify = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
+
+  const playlistId = data?.playlist?.id;
+  const exportMutation = useMutation<PlaylistExportResult, Error>({
+    mutationFn: () => api.exportPlaylistToSpotify(playlistId as string),
+    onSuccess: () => {
+      // Playlist artık provider_playlist_id taşıyor: düğme "güncelle"ye dönsün.
+      void queryClient.invalidateQueries({ queryKey: ['generation', id] });
+    },
   });
 
   if (isLoading) {
@@ -29,6 +50,9 @@ export default function ResultScreen() {
   }
 
   const { playlist } = data;
+  const connected = spotify.data?.connected === true;
+  const exported = exportMutation.data;
+  const busy = exportMutation.isPending;
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -39,6 +63,59 @@ export default function ResultScreen() {
       {data.is_stub && (
         <Text style={styles.stubBadge}>{"Taslak sonuç — gerçek öneri motoru Faz 5'te."}</Text>
       )}
+
+      <View style={styles.exportBox}>
+        {!connected && (
+          <Text style={styles.exportHint}>
+            {'Spotify’a aktarmak için hesabını Ayarlar > Entegrasyonlar’dan bağla.'}
+          </Text>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          disabled={!connected || busy || !playlistId}
+          onPress={() => exportMutation.mutate()}
+          style={[styles.exportButton, (!connected || busy) && styles.exportButtonOff]}
+        >
+          <Text style={styles.exportButtonText}>
+            {busy
+              ? 'Aktarılıyor…'
+              : playlist.provider_playlist_id
+                ? 'Spotify’da güncelle'
+                : 'Spotify’a aktar'}
+          </Text>
+        </Pressable>
+
+        {playlist.provider_playlist_id && !exported && (
+          <Text style={styles.exportHint}>
+            {'Güncelleme, Spotify’daki playlist’in içeriğini bu listeyle değiştirir.'}
+          </Text>
+        )}
+
+        {exportMutation.isError && (
+          <Text style={styles.exportError}>{exportErrorMessage(exportMutation.error)}</Text>
+        )}
+
+        {exported && (
+          <View style={styles.exportResult}>
+            <Text style={styles.exportSummary}>
+              {`${exported.exported.length}/${
+                exported.exported.length + exported.skipped.length
+              } parça aktarıldı.`}
+            </Text>
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => void Linking.openURL(exported.provider_playlist_url)}
+            >
+              <Text style={styles.exportLink}>{'Spotify’da aç'}</Text>
+            </Pressable>
+            {exported.skipped.map((skipped) => (
+              <Text key={skipped.position} style={styles.exportSkipped}>
+                {`${skipped.track_name} — ${SKIP_REASONS[skipped.reason]}`}
+              </Text>
+            ))}
+          </View>
+        )}
+      </View>
 
       <View style={styles.list}>
         {playlist.items.map((item) => (
@@ -58,6 +135,22 @@ export default function ResultScreen() {
   );
 }
 
+const SKIP_REASONS: Record<SkipReason, string> = {
+  no_match: 'katalogda bulunamadı',
+  low_confidence: 'eşleşme güvenilir değil',
+  deadline: 'süre doldu, denenmedi',
+  provider_error: 'Spotify yanıt vermedi',
+};
+
+function exportErrorMessage(error: Error): string {
+  if (error instanceof ApiError) {
+    if (error.status === 409) return 'Spotify hesabını Ayarlar > Entegrasyonlar’dan bağla.';
+    if (error.status === 422) return 'Bu playlist’teki hiçbir parça Spotify’da bulunamadı.';
+    if (error.status === 502) return 'Spotify şu anda yanıt vermiyor, sonra tekrar dene.';
+  }
+  return 'Aktarma başarısız oldu.';
+}
+
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   container: { padding: 20, gap: 6 },
@@ -65,6 +158,21 @@ const styles = StyleSheet.create({
   description: { fontSize: 14, color: '#57606a', marginBottom: 8 },
   stubBadge: { fontSize: 12, color: '#9a6700', marginBottom: 8 },
   error: { color: '#cf222e', textAlign: 'center' },
+  exportBox: { gap: 8, marginTop: 12 },
+  exportButton: {
+    backgroundColor: '#1db954',
+    paddingVertical: 12,
+    borderRadius: 24,
+    alignItems: 'center',
+  },
+  exportButtonOff: { backgroundColor: '#8b949e' },
+  exportButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
+  exportHint: { fontSize: 12, color: '#57606a' },
+  exportError: { fontSize: 13, color: '#cf222e' },
+  exportResult: { gap: 4 },
+  exportSummary: { fontSize: 14, fontWeight: '600' },
+  exportLink: { fontSize: 14, color: '#0969da', fontWeight: '600' },
+  exportSkipped: { fontSize: 12, color: '#9a6700' },
   list: { gap: 10, marginTop: 8 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   position: { width: 24, textAlign: 'right', color: '#8b949e', fontVariant: ['tabular-nums'] },
