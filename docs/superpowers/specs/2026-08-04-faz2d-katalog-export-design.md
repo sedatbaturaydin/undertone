@@ -99,6 +99,12 @@ modelleri görüyor.
 | 3 | Ad + sanatçı | `search_tracks`, ilk 5 aday, puanla | hesaplanan |
 | 4 | — | çözülemedi | — |
 
+Çözülemeyen parça dört sebepten biriyle işaretlenir: `no_match` (aday dönmedi),
+`low_confidence` (aday çıktı, eşiği/sert kuralları geçemedi), `deadline` (süre doldu,
+hiç denenmedi), `provider_error` (o parçanın çağrısı hata verdi). Son ikisi
+**cache'lenmez** — bir sonraki denemede yeniden denenmeleri gerekiyor. İlk ikisi
+negatif cache'e yazılır.
+
 1. adımda kimlik katalogda yoksa (parça kaldırılmış) 2. adıma düşülür.
 3. adım eşiğin altında kalırsa 4. adım: **uydurma eşleşme yapılmaz.**
 
@@ -126,8 +132,10 @@ score = 0.55 × title_ratio + 0.30 × artist_ratio + 0.15 × duration_score
   oranı. `artist_ratio` adayın **tüm** sanatçılarının en iyisi (feat. durumları).
 - `duration_score`: referans süre yoksa **0.5** (nötr — eksik veri ne ödül ne ceza).
   Varsa `±3000 ms` içinde 1.0, sonra 10 sn'ye kadar doğrusal düşüş, ötesi 0.0.
-- Kabul eşiği **0.60**. Eşiğin altındaki en iyi aday da kayda geçiyor
-  (`rejected_score`) ki eşik ileride veriyle kalibre edilebilsin.
+- Kabul eşiği **0.60**. Eşiğin altındaki en iyi adayın puanı da kayda geçiyor: ayrı bir
+  kolon açılmıyor, `confidence` her durumda "ulaşılan en iyi puan" anlamına geliyor —
+  `match_method='none'` satırlarında bu **reddedilen** puandır (hiç aday çıkmadıysa
+  `NULL`). Eşik ileride bu değerlerle kalibre edilebilir.
 
 **İki sert eleme kuralı, puandan bağımsız.** Ağırlıklı toplam tek başına yetmiyor, çünkü
 bir bileşendeki mükemmel puan diğerindeki felaketi maskeliyor:
@@ -151,7 +159,7 @@ catalog_track_matches
 - provider_track_id   TEXT NULL          NULL = negatif cache
 - isrc                TEXT NULL
 - match_method        TEXT NOT NULL      CHECK ('provider_id','isrc','search','none')
-- confidence          DOUBLE PRECISION NULL
+- confidence          DOUBLE PRECISION NULL   ulaşılan en iyi puan; 'none'da reddedilen puan
 - duration_ms         INTEGER NULL
 - track_name          TEXT NULL          Spotify'ın döndürdüğü ad (teşhis/gösterim)
 - artist_name         TEXT NULL
@@ -222,8 +230,11 @@ aktarılır, kalanı `reason="deadline"` ile raporlanır. Asla süresiz bloklama
 açık profiline koymak sürpriz olur. İstek gövdesinde `public: bool = False` alanı var,
 yani ileride toggle bedava; iki scope da 2A'da alındı, yeniden onay gerekmiyor.
 
-**Ad ve açıklama.** Playlist adı `generated_playlists.title` — son ek yok. Atıf
-açıklamada: `Undertone tarafından "<prompt ilk 80 karakter>" isteğinden üretildi.`
+**Ad ve açıklama.** Playlist adı `generated_playlists.title` — son ek yok. Açıklama
+`generated_playlists.description`'ın önüne `Undertone · ` eklenip 300 karaktere
+kırpılarak kuruluyor (Spotify'ın açıklama tavanı); açıklama boşsa
+`Undertone tarafından üretildi.` yazılıyor. Prompt metni ayrıca taşınmıyor — stub
+üretici zaten prompt'u açıklamaya koyuyor ve iki kaynak ayrışırdı.
 
 **Çözülemeyen parçalar atlanır ve raporlanır.** Tek eşleşmeyen parça yüzünden export'u
 düşürmek "bozuk" hissi verir. Ama **hiçbiri** çözülmezse `422` döner ve Spotify'da boş
@@ -283,7 +294,7 @@ class SkippedTrack(BaseModel):
     position: int
     track_name: str
     artist_name: str
-    reason: str          # "no_match" | "low_confidence" | "deadline"
+    reason: str          # "no_match" | "low_confidence" | "deadline" | "provider_error"
     best_score: float | None = None
 
 class PlaylistExportResult(BaseModel):
