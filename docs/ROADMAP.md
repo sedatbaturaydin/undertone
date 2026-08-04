@@ -8,18 +8,22 @@ Son güncelleme: 2026-08-04
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 2C — metadata enrichment.** 2026-08-04'te tamamlandı. Sanatçılar
-> kanonik MusicBrainz kimliğine bağlanıyor, Wikidata genre'ları ontology etiketlerine
-> eşleniyor, mood genre'dan türetiliyor ve hepsi kalıcı olarak cache'leniyor. Gerçek
-> veriyle doğrulandı: 12 sanatçının 12'si zenginleşti, eşlenemeyen etiket yok.
+> **Biten iş: Faz 2D — katalog doğrulama ve playlist export.** Kod tamamlandı ve
+> otomatik doğrulamalar temiz (378 test, lint/pyright/alembic sıfır hata). Playlist
+> parçaları Spotify katalog kimliğine bağlanıyor, playlist kullanıcının hesabına
+> aktarılıyor, ve 2B'den kalan ISRC boşluğu kapandı.
 >
-> **Kaynaklar değişti:** Last.fm ve MusicBrainz tag/genre verisi ticari kullanıma
-> kapalı olduğu için (CC-BY-NC-SA / non-commercial), AcousticBrainz ise 2022'de
-> donduğu için elendi. Yerine MusicBrainz core + Wikidata geldi — ikisi de CC0,
-> anahtarsız, ücretsiz. Ayrıntı: 2C bölümü ve `DESIGN_NOTES` başındaki uyarı.
+> **⚠️ İki doğrulama boşluğu açık — 2D henüz ✅ değil:**
 >
-> **Sıradaki iş: Faz 2D — Spotify katalog doğrulama ve playlist export.** Ya da
-> Faz 3 (prompt analizi); ikisi bağımsız. **Not:** Faz 3 LLM istiyor, `OPENAI_API_KEY`
+> 1. **Canlı Spotify export'u denenmedi.** Gerçek hesapla bağlan → prompt → aktar akışı
+>    çalıştırılmalı. Bu, kullanıcı kimlik bilgileri gerektiriyor. Dev veritabanında aktif
+>    Spotify bağlantısı ve üretilmiş playlist yok, `catalog_track_matches` 0 satır — ilk
+>    export'un sayıları doğrudan ölçüm olacak. Adımlar: 2D bölümü "Kalan doğrulama".
+> 2. **SQL entegrasyon testleri atlandı.** `TEST_DATABASE_URL` bu makinede ayarlı değil;
+>    35 test `skipped`. `catalog_track_matches`'in kullanıcı silinince **silinmediği** ve
+>    playlist deposunun kullanıcı kapsamı yalnızca orada doğrulanıyor.
+>
+> **Sıradaki iş: Faz 3 — prompt analizi.** **Not:** Faz 3 LLM istiyor, `OPENAI_API_KEY`
 > boş ve bütçe kısıtı var — orada yerel model seçeneği değerlendirilmeli.
 
 ## Özet
@@ -27,7 +31,7 @@ Son güncelleme: 2026-08-04
 | Faz | Konu | Durum | Bitiş |
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
-| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A, 2B, 2C bitti; 2D sıradaki | — |
+| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A, 2B, 2C bitti; 2D'nin kodu bitti, canlı doğrulaması bekliyor | — |
 | 3 | Prompt analizi | Başlanmadı | — |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
@@ -100,7 +104,7 @@ her biri kendi spec → plan → uygulama turunu alıyor.
 | 2A | Spotify OAuth (PKCE), token yönetimi, capability check, bağlantı ekranı | **Tamamlandı** (2026-08-02) |
 | 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | **Tamamlandı** (2026-08-02) |
 | 2C | MusicBrainz kimlik, Wikidata genre, ontology eşlemesi, metadata cache, `enrichment_jobs`, confidence modeli | **Tamamlandı** (2026-08-04) |
-| 2D | Spotify katalog doğrulama ve playlist export | Sıradaki |
+| 2D | Spotify katalog doğrulama ve playlist export | **Kod tamamlandı** (2026-08-04); canlı doğrulama bekliyor |
 
 **Hazır olan kararlar:** `MVP.md §8.3-8.4`, `TECH_STACK §7`. Spotify yalnızca
 yetkilendirme, izin verilen kullanıcı sinyalleri, katalog doğrulama ve playlist export
@@ -281,6 +285,147 @@ senkron edildiğinde ekran doğrulanmalı.
 - **MusicBrainz arama ucu gözlemlenebilir sıklıkta zaman aşımına uğruyor** (canlı
   denemede 6 çağrının 2'si). HTTP katmanında tek yeniden deneme var; iş düzeyi backoff
   1/5/25 dakika.
+
+### 2D — Katalog doğrulama ve playlist export (kod bitti: 2026-08-04, canlı doğrulama bekliyor)
+
+| Madde | Nerede |
+|---|---|
+| Nötr modeller ve eşleştirme mantığı | `app/services/catalog/models.py`, `matching.py` |
+| Katalog ve export arayüzleri | `app/services/catalog/protocols.py` |
+| Çözümleme merdiveni | `app/services/catalog/resolver.py` |
+| Spotify katalog okuması | `app/services/spotify/catalog.py`, `normalize.py` |
+| Spotify playlist yazımı | `app/services/spotify/export.py`, `client.py` (`post_json`/`put_json`) |
+| Export orkestrasyonu | `app/services/playlists/export.py`, `errors.py` |
+| Çözümleme cache tablosu | `migrations/versions/0005_faz2d_catalog_matches.py`, `app/models/catalog.py` |
+| İki repository | `app/repositories/{protocols,memory,sql}.py` (`PlaylistRepository`, `CatalogMatchRepository`) |
+| Endpoint'ler | `app/api/v1/playlists.py`, `app/schemas/playlist.py` |
+| ISRC backfill | `app/services/listening/sync.py` (opsiyonel `catalog` parametresi) |
+| Aktarma ekranı | `apps/mobile/src/app/result/[id].tsx` |
+
+Spec ve plan: `docs/superpowers/specs/2026-08-04-faz2d-katalog-export-design.md`,
+`docs/superpowers/plans/2026-08-04-faz2d-katalog-export.md`.
+
+**Otomatik doğrulamalar geçiyor.** 378 test (271'den 107 yeni), `ruff` / `pyright` /
+`alembic check` sıfır hata; mobilde `pnpm lint` ve `pnpm typecheck` temiz. Migration
+0005 dev veritabanında aşağı-yukarı turu yapılarak uygulandı. Sunucu ayağa kaldırılıp
+OpenAPI şemasından iki yeni ucun ve türetilmiş `provider_playlist_url` /
+`resolved_count` alanlarının gerçekten kayıtlı olduğu doğrulandı.
+
+**Kalan doğrulama (yapılması gerekenler).** Otomatik testler dış davranışı kanıtlamıyor;
+2C'de olduğu gibi gerçek hesapla uçtan uca deneme şart:
+
+1. `pnpm api:dev` ve `pnpm mobile` başlat; giriş yap.
+2. Ayarlar > Entegrasyonlar'dan Spotify'ı bağla (senkron otomatik tetiklenir).
+3. Prompt gönder, sonuç ekranına git, **"Spotify'a aktar"**a bas.
+4. Kaç parça aktarıldı / kaçı atlandı ve sebeplerini not et — bu, spec §10'daki
+   ölçülmemiş "stub playlist katalogda ne kadar bulunur?" sorusunun cevabı.
+5. "Spotify'da aç" bağlantısını izle; playlist'in oluştuğunu ve **private** olduğunu gör.
+6. Düğmeye **ikinci kez** bas ("Spotify'da güncelle"): ikinci bir playlist oluşmadığını ve
+   içeriğin kopyalanmadığını doğrula. `replace_tracks` kararının asıl testi bu.
+7. Playlist'i Spotify'da **sil**, tekrar aktar: yenisinin açıldığını ve hata alınmadığını
+   doğrula (`TargetPlaylistMissing` yolu).
+8. 2C'nin açık boşluğu: zevk profili ekranını gerçek veriyle gözle kontrol et.
+9. SQL kontrolleri:
+
+```sql
+SELECT match_method, count(*), round(avg(confidence)::numeric, 3) AS avg_confidence
+FROM catalog_track_matches GROUP BY match_method ORDER BY count(*) DESC;
+
+SELECT s.snapshot_type, count(*) AS items,
+       count(*) FILTER (WHERE i.metadata_json->>'isrc' IS NOT NULL) AS with_isrc
+FROM listening_snapshot_items i JOIN listening_snapshots s ON s.id = i.snapshot_id
+WHERE s.snapshot_type IN ('recently_played','top_tracks') GROUP BY s.snapshot_type;
+```
+
+2B'de `recently_played` için `with_isrc = 0` idi; artık sıfırdan büyük olmalı.
+`catalog_track_matches` şu an 0 satır, yani ilk export'un sayıları doğrudan ölçüm.
+
+**Ayrıca `TEST_DATABASE_URL` ile suite bir kez koşturulmalı.** 35 test atlanıyor ve
+`catalog_track_matches`'in kullanıcı silinince silinmediği ile playlist deposunun
+kullanıcı kapsamı yalnızca orada doğrulanıyor.
+
+**Tasarım kararları ve gerekçeleri:**
+
+- **`MusicProvider` yerine iki yeni Protocol** (`CatalogProvider`, `PlaylistExporter`).
+  `TECH_STACK §7.4` hepsini tek arayüzde gösteriyor; okuma ile yazmanın izin profili,
+  hata modu ve idempotency'si farklı olduğu için bölündü — 2C'nin `IdentityProvider` /
+  `GenreProvider` ayrımıyla aynı gerekçe.
+- **Playlist çözümlemeden *sonra* açılıyor.** Tersi olsaydı hiçbir parça bulunamadığında
+  kullanıcının hesabında boş bir playlist kalırdı. Hiçbiri çözülmezse `422` ve Spotify'da
+  hiçbir şey oluşmuyor; testle sabitlendi.
+- **Yeniden export mevcut playlist'in içeriğini değiştiriyor** (`PUT .../tracks`). Butona
+  ikinci basış hesabı kopyalarla doldurmuyor. Bedeli: kullanıcı Spotify'da elle
+  düzenlediyse düzenlemesi kayboluyor — kabul edildi, alternatifi (her basışta yeni
+  playlist) daha kötü. Spotify 404 verirse yenisi açılıp kimlik güncelleniyor.
+- **Playlist private** (`public=false`). Otomatik üretilmiş taslağı herkese açık profile
+  koymak sürpriz olur. API'de toggle var, iki scope da 2A'da alındı.
+- **Çözülemeyen parça atlanıp raporlanıyor**, export'u düşürmüyor. Dört sebep:
+  `no_match`, `low_confidence`, `deadline`, `provider_error`. Son ikisi cache'lenmiyor.
+- **Puanlamada iki *sert eleme* kuralı, ağırlıklı toplamdan bağımsız.** Ağırlıklı toplam
+  bir bileşendeki mükemmel puanın diğerindeki felaketi maskelemesine izin veriyordu:
+  yanlış sanatçının aynı adlı parçası 0.685, doğru sanatçının başka parçası 0.65 alıp
+  0.60 eşiğini geçiyordu. Şimdi `artist_ratio < 0.50` veya `title_ratio < 0.60` olan aday
+  puanı ne olursa olsun eleniyor.
+- **Yeni bağımlılık yok.** Bulanık eşleştirme için `rapidfuzz` değerlendirildi ve
+  gerekmedi: Spotify aramanın kendisi bulanık, buradaki iş ilk sonuçları *doğrulamak*.
+  `unicodedata` + `difflib` (stdlib) 50 parçalık girdide yeterli ve hızlı.
+- **Türkçe `İ`/`ı` elle eşleniyor.** `ı` NFKD ile ayrışmıyor, `İ`nin casefold'u iki kod
+  noktası üretiyor; eşlenmezse "İstanbul" ile "istanbul" eşleşmiyor.
+- **`market` parametresi geçilmiyor.** Kullanıcı access token'ı varken Spotify bölge
+  filtresini hesaptan uyguluyor; `streaming_connections`'a ülke kolonu eklemek gerekmedi.
+- **`catalog_track_matches` kullanıcıya bağlı değil**, kullanıcı silinince silinmiyor —
+  kişisel veri içermiyor ve kullanıcılar arasında amortize ediyor (2C'nin
+  `artist_identities` kararının aynısı). Negatif cache zorunlu: `match_method='none'`
+  satırı olmadan her export aynı çözümsüz parçalar için yeniden arama yapardı.
+- **`confidence` her durumda "ulaşılan en iyi puan".** `none` satırlarında bu *reddedilen*
+  puan; ayrı kolon açmak yerine tek alan, çünkü eşik kalibrasyonunda ikisi de gerekiyor.
+- **Export senkron, kuyruk yok.** Kullanıcı ekranda bekliyor ve iş sınırlı (≤50 parça).
+  `DESIGN_NOTES §2.1` bütçesi *üretim* yolu için. 15 saniye deadline: sayaç çözümlemenin
+  başında başlıyor, yazma adımları dahil değil — yarıda kesilen yazma playlist'i tutarsız
+  bırakırdı.
+- **Eşzamanlılık `Semaphore(5)`, token bucket yok.** Spotify'ın limiti kayan 30 saniyelik
+  pencere, MusicBrainz'in sert 1 istek/sn'si gibi değil; `http.py` 429'da `Retry-After`
+  ile zaten bir kez deniyor.
+- **Partileme adaptörün içinde.** `PlaylistExporter` tek çağrıda tüm listeyi alıyor,
+  Spotify'ın 100 URI sınırı `spotify/export.py`'de kalıyor. MVP tavanı 50 olduğu için
+  bugün tetiklenmiyor ama yazıldı ve test edildi: sessizce kesilen bir playlist'in teşhisi
+  zor.
+- **`provider_playlist_url` ve `resolved_count` türetilmiş** (`computed_field`), kolon
+  değil. Saklamak senkronize tutulacak ikinci bir alan yaratırdı.
+
+**Uygulama sırasında bulunan dört şey:**
+
+- **Testler gerçek Spotify'a çıkabiliyordu.** `test_metadata_endpoints.py`'nin `synced`
+  fixture'ı yalnızca `_build_provider`'ı sahteliyordu; sahte parçalar ISRC taşımadığı için
+  ISRC backfill gerçek `SpotifyCatalogProvider`'ı kuruyor ve `api.spotify.com`'a çıkmayı
+  deniyordu. Hata yutulduğu için test yine geçiyordu — yani sessizce ağa çıkan bir suite.
+  2C'de aynı sınıf hata yaşandı (`MUSICBRAINZ_CONTACT_EMAIL`). `_build_catalog` da
+  sahtelendi ve gerekçe fixture'a yazıldı.
+- **`SpotifyNotFound` orkestrasyona sızıyordu.** Plan aşamasında yakalandı: sağlayıcıdan
+  bağımsız olması gereken `playlists/export.py` Spotify'a özgü bir hata tipini
+  yakalıyordu. Nötr `TargetPlaylistMissing` eklendi, çeviri adaptörde yapılıyor.
+- **Regex karakter sınıfı gömülünce bozuluyordu.** `_DASH = r"[-–—]"` sonra `[^{_DASH}]`
+  içine gömülünce `[^[-–—]]` oluyordu. Sabit artık sınıfın *içeriğini* tutuyor. Plan
+  aşamasında yakalandı ve planın 24 eşleştirme test durumu gerçek implementasyona karşı
+  koşturularak doğrulandı.
+- **`HTTP_422_UNPROCESSABLE_ENTITY` bu Starlette sürümünde deprecated.**
+  `HTTP_422_UNPROCESSABLE_CONTENT` kullanılıyor.
+
+**Faz 3 ve 4'ü etkileyen notlar:**
+
+- **`catalog_track_matches` Faz 4'ün aday doğrulamasına hazır.** Aday üretim okumaları
+  (sanatçının diğer parçaları, tag ile katalog araması, kayıtlı parçalar) **kasıtlı olarak
+  yazılmadı**: Faz 4 motoru hangi aday kaynağını nasıl istediğini tanımlamadan yazılırsa
+  spekülatif arayüz olurdu (2A'da `MusicProvider`'ın ertelenmesiyle aynı gerekçe).
+- **`match_method='none'` satırlarının `confidence` dağılımı eşik kalibrasyonunun
+  girdisi.** `ACCEPT_THRESHOLD = 0.60` ölçülmüş değil, hesapla türetilmiş bir sınır.
+- **Spotify ToS §IV.3.1.** `catalog_track_matches` Spotify içeriğini (parça kimliği, ad,
+  süre) saklıyor; export ve aday doğrulama bunu gerektirdiği için "SDA'yı çalıştırmak için
+  kesinlikle gerekli" istisnasında duruyor — `listening_snapshots` ile aynı gerekçe.
+  §IV.2.1.a gereği bu adlar Faz 3'te LLM'e verilmemeli.
+- **`uv run <script>` bu makinede yine bozuldu** (`uv trampoline failed to canonicalize
+  script path`). `uv run python -m uvicorn` çalışıyor; ROADMAP'in "Ortam notu" bölümündeki
+  çare geçerli.
 
 ---
 

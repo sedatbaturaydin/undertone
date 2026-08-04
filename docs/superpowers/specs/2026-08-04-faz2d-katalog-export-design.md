@@ -368,9 +368,14 @@ Tipler `apps/mobile/src/lib/types.ts`'e elle ekleniyor (`packages/api-client` Fa
 
 ## 10. Riskler ve açık noktalar
 
-- **Stub playlist katalogda ne kadar bulunur?** `stub_generator`'ın 20 parçası gerçek ve
-  yaygın (Phoebe Bridgers, Mitski, Beach House); yüksek eşleşme beklenir. Canlı denemede
-  ölçülüp ROADMAP'e yazılacak. Düşük çıkarsa eşik 0.60'tan aşağı kalibre edilir.
+- **Stub playlist katalogda ne kadar bulunur? — HENÜZ ÖLÇÜLMEDİ.** `stub_generator`'ın 20
+  parçası gerçek ve yaygın (Phoebe Bridgers, Mitski, Beach House); yüksek eşleşme
+  beklenir ama bu bir tahmin. Ölçüm gerçek Spotify hesabıyla export denemesi gerektiriyor
+  ve o deneme henüz yapılmadı (uygulama tamamlandığında dev veritabanında aktif Spotify
+  bağlantısı ve üretilmiş playlist yoktu). `catalog_track_matches` 0 satırla başlıyor,
+  yani ilk export'un sayıları doğrudan bu ölçüm olacak. Eşleşme oranı %60'ın altına
+  düşerse `ACCEPT_THRESHOLD`'u indirmeden önce `match_method='none'` satırlarının
+  `lookup_key`'lerine bakın: sorun eşikte mi, normalizasyonda mı?
 - **`stub_generator` ISRC vermiyor**, yani merdivenin 3. adımı (ad araması) canlıda asıl
   yol olacak — 1. ve 2. adım ancak Faz 4'ün gerçek adaylarıyla gerçek trafiği görecek.
   Ad araması yolunun test kapsamı bu yüzden en geniş tutuluyor.
