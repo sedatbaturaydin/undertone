@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.errors import SpotifyNotFound, SpotifyUnavailable
 from app.services.spotify.http import build_client, send_with_retry
 
 API_BASE_URL = "https://api.spotify.com"
@@ -61,6 +61,50 @@ class SpotifyClient:
         if response.status_code != httpx.codes.OK:
             raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
         return response.json()
+
+    async def _write(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any],
+        expected: tuple[int, ...],
+    ) -> dict[str, Any]:
+        """Yetkili yazma; 429'da bir kez yeniden dener.
+
+        429 "istek işlenmedi" demek, o yüzden POST'u yeniden denemek kopya oluşturmuyor.
+        404 ayrı tipe çevriliyor: playlist yazımında doğru tepki hata değil, yenisini
+        açmak.
+        """
+        response = await send_with_retry(
+            self._client,
+            lambda client: client.request(method, f"{API_BASE_URL}{path}", json=body),
+        )
+        if response.status_code == httpx.codes.NOT_FOUND:
+            raise SpotifyNotFound(f"Spotify {path} kaynağı bulunamadı")
+        if response.status_code not in expected:
+            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+        # Spotify bazı yazma uçlarında boş gövde döndürüyor; JSON bekleyen çağıran yok.
+        if not response.content:
+            return {}
+        return response.json()
+
+    async def post_json(
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        expected: tuple[int, ...] = (httpx.codes.CREATED,),
+    ) -> dict[str, Any]:
+        return await self._write("POST", path, body, expected)
+
+    async def put_json(
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        expected: tuple[int, ...] = (httpx.codes.OK, httpx.codes.CREATED),
+    ) -> dict[str, Any]:
+        return await self._write("PUT", path, body, expected)
 
     async def probe(self, path: str, params: dict[str, str | int]) -> int:
         """Endpoint'in durum kodunu döndürür; ağ hatasında 0.

@@ -26,3 +26,11 @@ class SpotifyUnavailable(SpotifyError):
 
 class SpotifyNotConnected(SpotifyError):
     """Kullanıcının aktif Spotify bağlantısı yok. → 409"""
+
+
+class SpotifyNotFound(SpotifyError):
+    """İstenen Spotify kaynağı yok. → çağıran karar verir.
+
+    Ayrı tip olması export için gerekli: kullanıcı playlist'i Spotify'da silmişse
+    içeriği değiştirmek 404 veriyor ve doğru tepki hata değil, yenisini açmak.
+    """
