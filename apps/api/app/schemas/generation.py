@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class GenerationStatus(StrEnum):
@@ -40,6 +40,23 @@ class Playlist(BaseModel):
     description: str
     items: list[PlaylistItem]
     provider_playlist_id: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def provider_playlist_url(self) -> str | None:
+        """Spotify derin bağlantısı. Kolon değil: `provider_playlist_id`'den türüyor.
+
+        Saklamak, senkronize tutulacak ikinci bir alan yaratırdı.
+        """
+        if self.provider_playlist_id is None:
+            return None
+        return f"https://open.spotify.com/playlist/{self.provider_playlist_id}"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def resolved_count(self) -> int:
+        """Katalogda eşleşmiş parça sayısı; mobil "N/M aktarılabilir" gösteriyor."""
+        return sum(1 for item in self.items if item.provider_track_id is not None)
 
 
 class Generation(BaseModel):
