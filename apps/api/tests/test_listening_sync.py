@@ -228,3 +228,111 @@ async def test_empty_data_is_not_an_error(snapshots) -> None:
     snapshot = await snapshots.get(USER, "spotify", SnapshotType.top_tracks, TimeRange.short_term)
     assert snapshot is not None
     assert snapshot.items == []
+
+
+class FakeCatalog:
+    """Yalnızca `get_tracks` kullanılıyor; `search_tracks` çağrılırsa test kırılmalı."""
+
+    def __init__(
+        self, tracks: dict[str, ProviderTrack] | None = None, *, fail: bool = False
+    ) -> None:
+        self._tracks = tracks or {}
+        self._fail = fail
+        self.calls: list[list[str]] = []
+
+    async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
+        self.calls.append(list(provider_ids))
+        if self._fail:
+            raise RuntimeError("katalog patladı")
+        return {i: self._tracks[i] for i in provider_ids if i in self._tracks}
+
+    async def search_tracks(self, query, limit: int) -> list[ProviderTrack]:
+        raise AssertionError("backfill arama yapmamalı")
+
+
+def track_without_isrc(n: int) -> ProviderTrack:
+    """2B'nin bulgusu: `recently_played` sadeleştirilmiş track nesnesi döndürüyor.
+
+    `external_ids`, `duration_ms` ve `popularity` gelmiyor; gerçek veride 332 öğenin
+    50'si böyle.
+    """
+    base = track(n)
+    return ProviderTrack(
+        provider_id=base.provider_id,
+        name=base.name,
+        artist_names=base.artist_names,
+        artist_provider_ids=base.artist_provider_ids,
+        album_name=base.album_name,
+        isrc=None,
+        duration_ms=None,
+        popularity=None,
+    )
+
+
+class BareRecentProvider(FakeProvider):
+    """`recently_played`'i ISRC'siz döndürür; top listeler değişmez.
+
+    Alt sınıf: `FakeProvider`'a dokunmak ona bağlı mevcut testleri kırardı.
+    """
+
+    async def get_recently_played(self, limit: int) -> list[PlayEvent]:
+        self.calls.append("recently_played")
+        return [
+            PlayEvent(track=track_without_isrc(i + 1), played_at=NOW - timedelta(hours=i + 1))
+            for i in range(self.play_count)
+        ]
+
+
+async def recent_items(snapshots: InMemoryListeningSnapshotRepository) -> list:
+    stored = await snapshots.get(USER, "spotify", SnapshotType.recently_played, None)
+    assert stored is not None
+    return stored.items
+
+
+async def test_backfill_fills_missing_isrc(snapshots) -> None:
+    """`recently_played` ISRC vermiyor; skorlama için toplu okumayla dolduruluyor."""
+    catalog = FakeCatalog(tracks={f"track-{n}": track(n) for n in range(1, 5)})
+
+    await ListeningSync(BareRecentProvider(), snapshots, catalog=catalog).run(USER)
+
+    items = await recent_items(snapshots)
+    assert [i.item_metadata["isrc"] for i in items] == [
+        "USQX91702181",
+        "USQX91702182",
+        "USQX91702183",
+        "USQX91702184",
+    ]
+    # `duration_ms` ve `popularity` da doluyor: ikisi de sadeleştirilmiş nesnede yok.
+    assert items[0].item_metadata["duration_ms"] == 200000
+    assert items[0].item_metadata["popularity"] == 60
+    # Tek çağrı, tekilleştirilmiş: aynı parça hem top_tracks'te hem recently_played'de.
+    assert catalog.calls == [["track-1", "track-2", "track-3", "track-4"]]
+
+
+async def test_backfill_is_skipped_when_no_catalog_given(snapshots) -> None:
+    """2B davranışı korunuyor: `catalog` verilmezse tek ek çağrı bile yapılmıyor."""
+    outcome = await ListeningSync(BareRecentProvider(), snapshots).run(USER)
+
+    assert outcome.synced is True
+    items = await recent_items(snapshots)
+    assert all(i.item_metadata["isrc"] is None for i in items)
+
+
+async def test_backfill_does_not_ask_for_tracks_that_already_have_isrc(snapshots) -> None:
+    """`top_tracks` ISRC taşıyor; kotayı boşa yakmamalı."""
+    catalog = FakeCatalog()
+
+    await ListeningSync(FakeProvider(), snapshots, catalog=catalog).run(USER)
+
+    assert catalog.calls == []
+
+
+async def test_backfill_failure_does_not_fail_the_sync(snapshots) -> None:
+    """ISRC eksikliği 2C'yi düşürmüyor (MusicBrainz'e ad ile gidiyor); senkron sürmeli."""
+    catalog = FakeCatalog(fail=True)
+
+    outcome = await ListeningSync(BareRecentProvider(), snapshots, catalog=catalog).run(USER)
+
+    assert outcome.synced is True
+    items = await recent_items(snapshots)
+    assert all(i.item_metadata["isrc"] is None for i in items)

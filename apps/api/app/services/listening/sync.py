@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.repositories.protocols import ListeningSnapshotRepository
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.catalog.protocols import CatalogProvider
 from app.services.listening.errors import ListeningSyncFailed
 from app.services.music.models import PlayEvent, ProviderArtist, ProviderTrack, TimeRange
 from app.services.music.protocols import MusicProvider
@@ -28,6 +29,10 @@ FRESHNESS_WINDOW = timedelta(hours=1)
 
 # Spotify'ın top items ve recently played uçlarındaki üst sınır.
 ITEM_LIMIT = 50
+
+# Spotify'ın `GET /v1/tracks` uçundaki üst sınır. 2B'nin ISRC boşluğu tipik olarak tek
+# çağrıyla kapanıyor (50 recently_played öğesi).
+ISRC_BACKFILL_BATCH = 50
 
 PROVIDER = "spotify"
 
@@ -157,10 +162,14 @@ class ListeningSync:
         provider: MusicProvider,
         snapshots: ListeningSnapshotRepository,
         provider_name: str = PROVIDER,
+        catalog: CatalogProvider | None = None,
     ) -> None:
         self._provider = provider
         self._snapshots = snapshots
         self._provider_name = provider_name
+        # Opsiyonel: verilmezse 2B davranışı bit bit aynı kalıyor ve mevcut testler
+        # değişmiyor.
+        self._catalog = catalog
 
     async def run(
         self, user_id: str, *, force: bool = False, now: datetime | None = None
@@ -198,5 +207,56 @@ class ListeningSync:
         if not snapshots:
             raise ListeningSyncFailed("Spotify'dan hiçbir dinleme verisi alınamadı")
 
+        await self._backfill_isrc(snapshots)
         await self._snapshots.replace(user_id, self._provider_name, snapshots)
         return SyncOutcome(synced=True, skipped=False, last_synced_at=moment, results=results)
+
+    async def _backfill_isrc(self, snapshots: list[Snapshot]) -> None:
+        """ISRC'si eksik parçaları toplu katalog okumasıyla doldurur.
+
+        2B'nin bulgusu: Spotify `recently_played` uçunda sadeleştirilmiş track nesnesi
+        döndürüyor, `external_ids` hiç gelmiyor. `DESIGN_NOTES §2.2`'nin ISRC öncelikli
+        kimlik stratejisi o parçalar için çalışmazdı.
+
+        Hata yutuluyor: ISRC eksikliği 2C'yi düşürmüyor (MusicBrainz'e ad ile gidiyor),
+        o yüzden senkronu düşürmesi yanlış olur. Senkronun `return_exceptions=True`
+        duruşuyla tutarlı.
+        """
+        if self._catalog is None:
+            return
+
+        missing = [
+            item.provider_track_id
+            for snapshot in snapshots
+            for item in snapshot.items
+            if item.provider_track_id and not item.item_metadata.get("isrc")
+        ]
+        if not missing:
+            return
+
+        # Sıra korunarak tekilleştiriliyor: aynı parça hem top_tracks'te hem
+        # recently_played'de olabilir.
+        unique = list(dict.fromkeys(missing))
+        fetched: dict[str, ProviderTrack] = {}
+        for start in range(0, len(unique), ISRC_BACKFILL_BATCH):
+            batch = unique[start : start + ISRC_BACKFILL_BATCH]
+            try:
+                fetched.update(await self._catalog.get_tracks(batch))
+            except Exception:  # noqa: BLE001
+                logger.warning("ISRC backfill başarısız; null ISRC ile devam ediliyor")
+                return
+
+        for snapshot in snapshots:
+            for item in snapshot.items:
+                if not item.provider_track_id or item.item_metadata.get("isrc"):
+                    continue
+                track = fetched.get(item.provider_track_id)
+                if track is None:
+                    continue
+                # Pydantic modeli değil sözlük değiştiriliyor: `item_metadata` yerinde
+                # güncellenebilir.
+                item.item_metadata["isrc"] = track.isrc
+                if track.duration_ms is not None:
+                    item.item_metadata["duration_ms"] = track.duration_ms
+                if track.popularity is not None:
+                    item.item_metadata["popularity"] = track.popularity

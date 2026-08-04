@@ -228,11 +228,32 @@ def synced(monkeypatch, client, repos, metadata_repos):
                 )
             ]
 
+    class FakeCatalog:
+        """ISRC backfill'in (Faz 2D) gerçek Spotify'a çıkmasını engelliyor.
+
+        Bu sahte **zorunlu**: yukarıdaki parçalar ISRC taşımıyor, yani backfill
+        tetikleniyor. `_build_catalog` sahtelenmezse gerçek istemci kurulur ve hata
+        yutulduğu için test yine geçer — sessizce ağa çıkan bir test suite'i olurdu
+        (2C'de aynı sınıf hata yaşandı, bkz. ROADMAP).
+        """
+
+        def __init__(self) -> None:
+            self.called = False
+
+        async def get_tracks(self, provider_ids):
+            self.called = True
+            return {}
+
+        async def search_tracks(self, query, limit):
+            raise AssertionError("senkron katalog araması yapmamalı")
+
     class FakeTokens:
         async def get_access_token(self, user_id):
             return "access-token"
 
+    catalog = FakeCatalog()
     monkeypatch.setattr(integrations, "_build_provider", lambda *a, **k: FakeProvider())
+    monkeypatch.setattr(integrations, "_build_catalog", lambda *a, **k: catalog)
     from app.api.dependencies import get_spotify_token_manager
     from app.main import app
 

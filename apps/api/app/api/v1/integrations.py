@@ -39,6 +39,7 @@ from app.services.metadata.collect import collect_artist_refs
 from app.services.music.models import TimeRange
 from app.services.music.protocols import MusicProvider
 from app.services.spotify.capabilities import probe_capabilities
+from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.client import SpotifyClient, SpotifyUser
 from app.services.spotify.errors import (
     SpotifyAuthError,
@@ -175,6 +176,12 @@ def _build_provider(access_token: str, prefer_ipv4: bool) -> MusicProvider:
     return SpotifyMusicProvider(access_token, prefer_ipv4=prefer_ipv4)
 
 
+def _build_catalog(access_token: str, prefer_ipv4: bool) -> SpotifyCatalogProvider:
+    """2B'nin ISRC boşluğunu kapatan toplu parça okuması için (_build_provider ile
+    aynı gerekçe: access token ile kuruluyor, dependency olamıyor)."""
+    return SpotifyCatalogProvider(access_token, prefer_ipv4=prefer_ipv4)
+
+
 async def _enqueue_enrichment(
     user_id: str,
     snapshots: ListeningSnapshotRepoDep,
@@ -244,8 +251,11 @@ async def sync(
         ) from exc
 
     provider = _build_provider(access_token, settings.prefer_ipv4_egress)
+    catalog = _build_catalog(access_token, settings.prefer_ipv4_egress)
     try:
-        outcome = await ListeningSync(provider, snapshots).run(user.id, force=force)
+        outcome = await ListeningSync(provider, snapshots, catalog=catalog).run(
+            user.id, force=force
+        )
     except ListeningSyncFailed as exc:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, detail="Spotify'dan dinleme verisi alınamadı"
