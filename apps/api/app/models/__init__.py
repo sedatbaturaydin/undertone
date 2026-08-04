@@ -4,6 +4,7 @@ Alembic autogenerate ve `create_all`, yalnızca import edilmiş modelleri `Base.
 içinde görebilir; bu modül o import'u garanti eder.
 """
 
+from app.models.catalog import CatalogTrackMatch
 from app.models.generation import (
     GeneratedPlaylist,
     GeneratedPlaylistItem,
@@ -17,6 +18,7 @@ from app.models.user import User
 __all__ = [
     "ArtistIdentity",
     "ArtistMetadata",
+    "CatalogTrackMatch",
     "EnrichmentJob",
     "GeneratedPlaylist",
     "GeneratedPlaylistItem",

@@ -18,6 +18,7 @@ from typing import Protocol
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.services.catalog.models import CatalogMatch
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
@@ -182,4 +183,20 @@ class EnrichmentJobRepository(Protocol):
         self, provider: str, provider_entity_ids: list[str]
     ) -> dict[str, int]:
         """Verilen sanatçılar için durum → sayı. Sıfır olan durumlar yer almaz."""
+        ...
+
+
+class CatalogMatchRepository(Protocol):
+    """Katalog çözümleme cache'i. Kullanıcı kapsamlı **değil**."""
+
+    async def get_many(self, provider: str, lookup_keys: list[str]) -> dict[str, CatalogMatch]:
+        """Bulunan anahtarları döndürür; eksik anahtar "hiç denenmemiş" demek.
+
+        Negatif cache satırı da **bulunmuş** sayılır: `provider_track_id is None` olan
+        bir `CatalogMatch` döner, çünkü "arandı, çıkmadı" da bir cevap.
+        """
+        ...
+
+    async def save(self, provider: str, matches: list[CatalogMatch]) -> None:
+        """Toplu upsert; `(provider, lookup_key)` çakışmasında satır güncellenir."""
         ...

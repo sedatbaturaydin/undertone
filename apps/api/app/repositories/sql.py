@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     ArtistIdentity,
+    CatalogTrackMatch,
     EnrichmentJob,
     GeneratedPlaylist,
     GeneratedPlaylistItem,
@@ -31,6 +32,7 @@ from app.models import (
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
@@ -642,3 +644,76 @@ class SqlEnrichmentJobRepository:
             .group_by(EnrichmentJob.status)
         )
         return {row[0]: row[1] for row in result.all()}
+
+
+class SqlCatalogMatchRepository:
+    """Katalog çözümleme cache'i.
+
+    Kullanıcı kapsamlı değil: hiçbir sorgu `user_id` filtrelemiyor ve tablo `users`'a
+    referans vermiyor (spec §3.3).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_many(self, provider: str, lookup_keys: list[str]) -> dict[str, CatalogMatch]:
+        if not lookup_keys:
+            return {}
+        result = await self.session.execute(
+            select(CatalogTrackMatch).where(
+                CatalogTrackMatch.provider == provider,
+                CatalogTrackMatch.lookup_key.in_(lookup_keys),
+            )
+        )
+        return {row.lookup_key: _to_catalog_match(row) for row in result.scalars().all()}
+
+    async def save(self, provider: str, matches: list[CatalogMatch]) -> None:
+        if not matches:
+            return
+        now = datetime.now(UTC)
+        statement = insert(CatalogTrackMatch).values(
+            [
+                {
+                    "provider": provider,
+                    "lookup_key": m.lookup_key,
+                    "provider_track_id": m.provider_track_id,
+                    "isrc": m.isrc,
+                    "match_method": m.match_method.value,
+                    "confidence": m.confidence,
+                    "duration_ms": m.duration_ms,
+                    "track_name": m.track_name,
+                    "artist_name": m.artist_name,
+                    "resolved_at": now,
+                }
+                for m in matches
+            ]
+        )
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[CatalogTrackMatch.provider, CatalogTrackMatch.lookup_key],
+                set_={
+                    "provider_track_id": statement.excluded.provider_track_id,
+                    "isrc": statement.excluded.isrc,
+                    "match_method": statement.excluded.match_method,
+                    "confidence": statement.excluded.confidence,
+                    "duration_ms": statement.excluded.duration_ms,
+                    "track_name": statement.excluded.track_name,
+                    "artist_name": statement.excluded.artist_name,
+                    "resolved_at": statement.excluded.resolved_at,
+                },
+            )
+        )
+        await self.session.commit()
+
+
+def _to_catalog_match(row: CatalogTrackMatch) -> CatalogMatch:
+    return CatalogMatch(
+        lookup_key=row.lookup_key,
+        provider_track_id=row.provider_track_id,
+        match_method=CatalogMatchMethod(row.match_method),
+        confidence=row.confidence,
+        isrc=row.isrc,
+        duration_ms=row.duration_ms,
+        track_name=row.track_name,
+        artist_name=row.artist_name,
+    )

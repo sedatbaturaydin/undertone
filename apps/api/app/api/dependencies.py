@@ -15,6 +15,7 @@ from app.core.security import AuthError, decode_supabase_jwt
 from app.db.session import get_sessionmaker
 from app.repositories.memory import (
     InMemoryArtistMetadataRepository,
+    InMemoryCatalogMatchRepository,
     InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
@@ -23,6 +24,7 @@ from app.repositories.memory import (
 )
 from app.repositories.protocols import (
     ArtistMetadataRepository,
+    CatalogMatchRepository,
     EnrichmentJobRepository,
     GenerationRepository,
     ListeningSnapshotRepository,
@@ -31,6 +33,7 @@ from app.repositories.protocols import (
 )
 from app.repositories.sql import (
     SqlArtistMetadataRepository,
+    SqlCatalogMatchRepository,
     SqlEnrichmentJobRepository,
     SqlGenerationRepository,
     SqlListeningSnapshotRepository,
@@ -59,6 +62,9 @@ _memory_users.bind_snapshots(_memory_snapshots)
 # global cache oldukları için (spec §5).
 _memory_artists = InMemoryArtistMetadataRepository()
 _memory_jobs = InMemoryEnrichmentJobRepository()
+# Katalog cache'i de aynı gerekçeyle global: bağlanmazsa anahtarsız `pnpm api:dev` her
+# export'ta Spotify'a yeniden gider.
+_memory_catalog_matches = InMemoryCatalogMatchRepository()
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -120,6 +126,18 @@ async def get_enrichment_job_repository(
         yield SqlEnrichmentJobRepository(session)
 
 
+async def get_catalog_match_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[CatalogMatchRepository]:
+    if not settings.has_database:
+        yield _memory_catalog_matches
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlCatalogMatchRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 GenerationRepoDep = Annotated[GenerationRepository, Depends(get_generation_repository)]
 StreamingConnectionRepoDep = Annotated[
@@ -130,6 +148,9 @@ ArtistMetadataRepoDep = Annotated[
 ]
 EnrichmentJobRepoDep = Annotated[
     EnrichmentJobRepository, Depends(get_enrichment_job_repository)
+]
+CatalogMatchRepoDep = Annotated[
+    CatalogMatchRepository, Depends(get_catalog_match_repository)
 ]
 
 

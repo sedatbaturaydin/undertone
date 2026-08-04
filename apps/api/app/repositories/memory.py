@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from app.schemas.generation import Generation
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.services.catalog.models import CatalogMatch
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
@@ -341,3 +342,29 @@ class InMemoryEnrichmentJobRepository:
                 continue
             counts[job.status] = counts.get(job.status, 0) + 1
         return counts
+
+
+class InMemoryCatalogMatchRepository:
+    """Katalog çözümleme cache'i.
+
+    `InMemoryUserRepository`'ye **bağlanmıyor**: bu depo kullanıcı kapsamlı değil ve
+    kullanıcı silinince temizlenmemesi gerekiyor. `InMemoryArtistMetadataRepository`
+    ile aynı gerekçe — diğer depoların `bind_*`/`drop_user` deseninin burada karşılığı
+    yok.
+    """
+
+    def __init__(self) -> None:
+        # (provider, lookup_key) → CatalogMatch
+        self._store: dict[tuple[str, str], CatalogMatch] = {}
+
+    async def get_many(self, provider: str, lookup_keys: list[str]) -> dict[str, CatalogMatch]:
+        found: dict[str, CatalogMatch] = {}
+        for key in lookup_keys:
+            match = self._store.get((provider, key))
+            if match is not None:
+                found[key] = match
+        return found
+
+    async def save(self, provider: str, matches: list[CatalogMatch]) -> None:
+        for match in matches:
+            self._store[(provider, match.lookup_key)] = match
