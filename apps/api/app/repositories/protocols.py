@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from app.schemas.generation import Generation
+from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
 from app.services.catalog.models import CatalogMatch
@@ -184,6 +184,28 @@ class EnrichmentJobRepository(Protocol):
     ) -> dict[str, int]:
         """Verilen sanatçılar için durum → sayı. Sıfır olan durumlar yer almaz."""
         ...
+
+
+class PlaylistRepository(Protocol):
+    """Üretilmiş playlist'e kimliğiyle erişim ve export durumu.
+
+    `GenerationRepository`'den ayrı: o arayüz üretim yaşam döngüsünü (oluştur, listele,
+    oku) modelliyor. Sınır tipi olarak yine `app.schemas.generation.Playlist`
+    kullanılıyor — bu dosyanın başındaki geçici istisnanın aynısı, Faz 4'te ikisi
+    birlikte domain modeline geçecek.
+    """
+
+    async def get(self, user_id: str, playlist_id: str) -> Playlist | None:
+        """Sahiplik kontrollü okuma. Başkasının playlist'i `None` döner."""
+        ...
+
+    async def save_resolutions(self, playlist_id: str, resolutions: dict[int, str]) -> None:
+        """`position` → `provider_track_id`. İkinci export anında olsun diye yazılıyor."""
+        ...
+
+    async def set_provider_playlist_id(
+        self, playlist_id: str, provider_playlist_id: str
+    ) -> None: ...
 
 
 class CatalogMatchRepository(Protocol):

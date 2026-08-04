@@ -16,9 +16,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.api.dependencies import (  # noqa: E402
     get_artist_metadata_repository,
+    get_catalog_match_repository,
     get_enrichment_job_repository,
     get_generation_repository,
     get_listening_repository,
+    get_playlist_repository,
     get_streaming_repository,
     get_user_repository,
 )
@@ -26,9 +28,11 @@ from app.core.config import Settings, get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.repositories.memory import (  # noqa: E402
     InMemoryArtistMetadataRepository,
+    InMemoryCatalogMatchRepository,
     InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
+    InMemoryPlaylistRepository,
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
@@ -68,10 +72,25 @@ def metadata_repos() -> MetadataRepos:
     return InMemoryArtistMetadataRepository(), InMemoryEnrichmentJobRepository()
 
 
+CatalogRepos = tuple[InMemoryPlaylistRepository, InMemoryCatalogMatchRepository]
+
+
 @pytest.fixture
-def client(repos: Repos, metadata_repos: MetadataRepos) -> Iterator[TestClient]:
+def catalog_repos(repos: Repos) -> CatalogRepos:
+    """Playlist deposu `repos`'un üretim deposunu görmek zorunda: ayrı bir örnek
+    olsa export "playlist bulunamadı" derdi. Ayrı fixture, `metadata_repos` ile aynı
+    gerekçe — `Repos` demetini genişletmek onu açan mevcut testleri kırardı."""
+    _, generations, _, _ = repos
+    return InMemoryPlaylistRepository(generations), InMemoryCatalogMatchRepository()
+
+
+@pytest.fixture
+def client(
+    repos: Repos, metadata_repos: MetadataRepos, catalog_repos: CatalogRepos
+) -> Iterator[TestClient]:
     users, generations, connections, snapshots = repos
     artists, jobs = metadata_repos
+    playlists, catalog_matches = catalog_repos
     # Endpoint testleri auth modundan bağımsız olmalı: .env'de SUPABASE_URL dolu olduğunda
     # JWKS modu devreye girer, gerçek ağ çağrısı yapar ve testlerin imzasız token'ı
     # reddedilir. Auth modlarının kendisi test_security.py'de ayrıca test ediliyor.
@@ -85,6 +104,8 @@ def client(repos: Repos, metadata_repos: MetadataRepos) -> Iterator[TestClient]:
     app.dependency_overrides[get_listening_repository] = lambda: snapshots
     app.dependency_overrides[get_artist_metadata_repository] = lambda: artists
     app.dependency_overrides[get_enrichment_job_repository] = lambda: jobs
+    app.dependency_overrides[get_playlist_repository] = lambda: playlists
+    app.dependency_overrides[get_catalog_match_repository] = lambda: catalog_matches
     yield TestClient(app)
     app.dependency_overrides.clear()
 

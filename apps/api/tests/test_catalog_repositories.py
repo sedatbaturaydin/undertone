@@ -13,14 +13,25 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.repositories.memory import InMemoryCatalogMatchRepository
-from app.repositories.sql import SqlCatalogMatchRepository, SqlUserRepository
+from app.repositories.memory import (
+    InMemoryCatalogMatchRepository,
+    InMemoryGenerationRepository,
+    InMemoryPlaylistRepository,
+)
+from app.repositories.sql import (
+    SqlCatalogMatchRepository,
+    SqlGenerationRepository,
+    SqlPlaylistRepository,
+    SqlUserRepository,
+)
+from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
 
 USER_A = str(uuid.uuid4())
@@ -193,3 +204,137 @@ async def test_sql_empty_save_makes_no_statement(sql_matches) -> None:
     await matches.save("spotify", [])
 
     assert await matches.get_many("spotify", ["name:a|b"]) == {}
+
+
+# --- Playlist deposu ---------------------------------------------------------------
+
+PLAYLIST_ID = str(uuid.uuid4())
+
+
+def make_generation(generation_id: str | None = None) -> Generation:
+    return Generation(
+        id=generation_id or str(uuid.uuid4()),
+        status=GenerationStatus.completed,
+        prompt="gece yürüyüşü",
+        created_at=datetime.now(UTC),
+        completed_at=datetime.now(UTC),
+        playlist=Playlist(
+            id=PLAYLIST_ID,
+            title="Gece Yürüyüşü",
+            description="test",
+            items=[
+                PlaylistItem(
+                    position=1, track_name="Motion Sickness", artist_name="Phoebe Bridgers"
+                ),
+                PlaylistItem(position=2, track_name="Kyoto", artist_name="Phoebe Bridgers"),
+            ],
+        ),
+    )
+
+
+@pytest.fixture
+def playlists() -> tuple[InMemoryGenerationRepository, InMemoryPlaylistRepository]:
+    generations = InMemoryGenerationRepository()
+    return generations, InMemoryPlaylistRepository(generations)
+
+
+async def test_playlist_is_found_by_id(playlists) -> None:
+    generations, repo = playlists
+    await generations.create(USER_A, make_generation())
+
+    found = await repo.get(USER_A, PLAYLIST_ID)
+
+    assert found is not None
+    assert found.title == "Gece Yürüyüşü"
+    assert len(found.items) == 2
+
+
+async def test_other_users_playlist_is_not_found(playlists) -> None:
+    """404 döndürmek için: varlığı sızdırmamak adına 403 değil None."""
+    generations, repo = playlists
+    await generations.create(USER_A, make_generation())
+
+    assert await repo.get(str(uuid.uuid4()), PLAYLIST_ID) is None
+
+
+async def test_unknown_playlist_is_not_found(playlists) -> None:
+    _, repo = playlists
+
+    assert await repo.get(USER_A, str(uuid.uuid4())) is None
+
+
+async def test_save_resolutions_writes_provider_track_ids(playlists) -> None:
+    generations, repo = playlists
+    await generations.create(USER_A, make_generation())
+
+    await repo.save_resolutions(PLAYLIST_ID, {1: "sp-1", 2: "sp-2"})
+
+    found = await repo.get(USER_A, PLAYLIST_ID)
+    assert found is not None
+    assert [i.provider_track_id for i in found.items] == ["sp-1", "sp-2"]
+
+
+async def test_save_resolutions_leaves_unlisted_positions_alone(playlists) -> None:
+    generations, repo = playlists
+    await generations.create(USER_A, make_generation())
+
+    await repo.save_resolutions(PLAYLIST_ID, {2: "sp-2"})
+
+    found = await repo.get(USER_A, PLAYLIST_ID)
+    assert found is not None
+    assert [i.provider_track_id for i in found.items] == [None, "sp-2"]
+
+
+async def test_set_provider_playlist_id(playlists) -> None:
+    generations, repo = playlists
+    await generations.create(USER_A, make_generation())
+
+    await repo.set_provider_playlist_id(PLAYLIST_ID, "sp-playlist-1")
+
+    found = await repo.get(USER_A, PLAYLIST_ID)
+    assert found is not None
+    assert found.provider_playlist_id == "sp-playlist-1"
+
+
+@pytest.fixture
+async def sql_playlists(
+    _migrated_database: str,
+) -> AsyncIterator[tuple[SqlUserRepository, SqlGenerationRepository, SqlPlaylistRepository]]:
+    engine = create_async_engine(_migrated_database, poolclass=NullPool)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    async with maker() as session:
+        await session.execute(text("TRUNCATE TABLE users CASCADE"))
+        await session.commit()
+        yield (
+            SqlUserRepository(session),
+            SqlGenerationRepository(session),
+            SqlPlaylistRepository(session),
+        )
+    await engine.dispose()
+
+
+@requires_db
+async def test_sql_playlist_roundtrip(sql_playlists) -> None:
+    users, generations, repo = sql_playlists
+    await users.ensure_user(USER_A, "a@example.com")
+    await generations.create(USER_A, make_generation())
+
+    await repo.save_resolutions(PLAYLIST_ID, {1: "sp-1"})
+    await repo.set_provider_playlist_id(PLAYLIST_ID, "sp-playlist-1")
+
+    found = await repo.get(USER_A, PLAYLIST_ID)
+    assert found is not None
+    assert found.provider_playlist_id == "sp-playlist-1"
+    assert [i.provider_track_id for i in found.items] == ["sp-1", None]
+
+
+@requires_db
+async def test_sql_playlist_is_user_scoped(sql_playlists) -> None:
+    users, generations, repo = sql_playlists
+    await users.ensure_user(USER_A, "a@example.com")
+    await generations.create(USER_A, make_generation())
+
+    other = str(uuid.uuid4())
+    await users.ensure_user(other, "b@example.com")
+
+    assert await repo.get(other, PLAYLIST_ID) is None

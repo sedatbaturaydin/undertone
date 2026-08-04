@@ -10,10 +10,11 @@ Süreç ömrüyle sınırlıdır: yeniden başlatmada veri kaybolur.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from app.schemas.generation import Generation
+from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
 from app.services.catalog.models import CatalogMatch
@@ -99,6 +100,15 @@ class InMemoryGenerationRepository:
     async def list_for_user(self, user_id: str) -> list[Generation]:
         items = self._store.get(user_id, {}).values()
         return sorted(items, key=lambda g: g.created_at, reverse=True)
+
+    def iter_all(self) -> Iterator[tuple[str, Generation]]:
+        """(user_id, generation) çiftleri. `InMemoryPlaylistRepository` kullanıyor.
+
+        Public yardımcı: playlist deposunun `_store`'a dışarıdan dokunmasını
+        engelliyor.
+        """
+        for user_id, generations in self._store.items():
+            yield from ((user_id, g) for g in generations.values())
 
     def drop_user(self, user_id: str) -> None:
         self._store.pop(user_id, None)
@@ -342,6 +352,49 @@ class InMemoryEnrichmentJobRepository:
                 continue
             counts[job.status] = counts.get(job.status, 0) + 1
         return counts
+
+
+class InMemoryPlaylistRepository:
+    """Playlist erişimi; üretim deposunun üzerinde duruyor.
+
+    Ayrı bir depo tutmuyor: playlist üretimin parçası ve iki kopya ayrışırdı. Pydantic
+    modelleri değiştirilebilir olduğu için alan ataması doğrudan yazıyor.
+    """
+
+    def __init__(self, generations: InMemoryGenerationRepository) -> None:
+        self._generations = generations
+
+    async def get(self, user_id: str, playlist_id: str) -> Playlist | None:
+        for owner_id, generation in self._generations.iter_all():
+            playlist = generation.playlist
+            if playlist is not None and playlist.id == playlist_id and owner_id == user_id:
+                return playlist
+        return None
+
+    def _find(self, playlist_id: str) -> Playlist | None:
+        """Kullanıcı filtrelemiyor: sahiplik zaten `get` ile doğrulanmış oluyor
+        (endpoint önce okuyor) ve playlist kimliği tahmin edilemez bir UUID."""
+        for _, generation in self._generations.iter_all():
+            playlist = generation.playlist
+            if playlist is not None and playlist.id == playlist_id:
+                return playlist
+        return None
+
+    async def save_resolutions(self, playlist_id: str, resolutions: dict[int, str]) -> None:
+        playlist = self._find(playlist_id)
+        if playlist is None:
+            return
+        for item in playlist.items:
+            provider_track_id = resolutions.get(item.position)
+            if provider_track_id is not None:
+                item.provider_track_id = provider_track_id
+
+    async def set_provider_playlist_id(
+        self, playlist_id: str, provider_playlist_id: str
+    ) -> None:
+        playlist = self._find(playlist_id)
+        if playlist is not None:
+            playlist.provider_playlist_id = provider_playlist_id
 
 
 class InMemoryCatalogMatchRepository:

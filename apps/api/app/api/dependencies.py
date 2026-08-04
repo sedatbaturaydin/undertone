@@ -19,6 +19,7 @@ from app.repositories.memory import (
     InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
+    InMemoryPlaylistRepository,
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
@@ -28,6 +29,7 @@ from app.repositories.protocols import (
     EnrichmentJobRepository,
     GenerationRepository,
     ListeningSnapshotRepository,
+    PlaylistRepository,
     StreamingConnectionRepository,
     UserRepository,
 )
@@ -37,6 +39,7 @@ from app.repositories.sql import (
     SqlEnrichmentJobRepository,
     SqlGenerationRepository,
     SqlListeningSnapshotRepository,
+    SqlPlaylistRepository,
     SqlStreamingConnectionRepository,
     SqlUserRepository,
 )
@@ -65,6 +68,9 @@ _memory_jobs = InMemoryEnrichmentJobRepository()
 # Katalog cache'i de aynı gerekçeyle global: bağlanmazsa anahtarsız `pnpm api:dev` her
 # export'ta Spotify'a yeniden gider.
 _memory_catalog_matches = InMemoryCatalogMatchRepository()
+# Playlist deposu üretim deposunun üzerinde duruyor ve **aynı** örneği görmek zorunda:
+# ayrı bir örnek olsa bellek içi modda export "playlist bulunamadı" derdi.
+_memory_playlists = InMemoryPlaylistRepository(_memory_generations)
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -138,6 +144,16 @@ async def get_catalog_match_repository(
         yield SqlCatalogMatchRepository(session)
 
 
+async def get_playlist_repository(settings: SettingsDep) -> AsyncIterator[PlaylistRepository]:
+    if not settings.has_database:
+        yield _memory_playlists
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlPlaylistRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 GenerationRepoDep = Annotated[GenerationRepository, Depends(get_generation_repository)]
 StreamingConnectionRepoDep = Annotated[
@@ -152,6 +168,7 @@ EnrichmentJobRepoDep = Annotated[
 CatalogMatchRepoDep = Annotated[
     CatalogMatchRepository, Depends(get_catalog_match_repository)
 ]
+PlaylistRepoDep = Annotated[PlaylistRepository, Depends(get_playlist_repository)]
 
 
 def get_token_cipher(settings: SettingsDep) -> TokenCipher | None:

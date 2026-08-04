@@ -48,27 +48,29 @@ def _to_uuid(value: str) -> uuid.UUID:
     return uuid.UUID(value)
 
 
+def _to_playlist(row: GeneratedPlaylist) -> Playlist:
+    return Playlist(
+        id=str(row.id),
+        title=row.title,
+        description=row.description,
+        provider_playlist_id=row.provider_playlist_id,
+        items=[
+            PlaylistItem(
+                position=item.position,
+                track_name=item.track_name,
+                artist_name=item.artist_name,
+                album_name=item.album_name,
+                provider_track_id=item.provider_track_id,
+                relevance_score=item.relevance_score,
+                explanation=item.explanation,
+            )
+            for item in row.items
+        ],
+    )
+
+
 def _to_schema(row: GenerationRequest) -> Generation:
-    playlist: Playlist | None = None
-    if row.playlist is not None:
-        playlist = Playlist(
-            id=str(row.playlist.id),
-            title=row.playlist.title,
-            description=row.playlist.description,
-            provider_playlist_id=row.playlist.provider_playlist_id,
-            items=[
-                PlaylistItem(
-                    position=item.position,
-                    track_name=item.track_name,
-                    artist_name=item.artist_name,
-                    album_name=item.album_name,
-                    provider_track_id=item.provider_track_id,
-                    relevance_score=item.relevance_score,
-                    explanation=item.explanation,
-                )
-                for item in row.playlist.items
-            ],
-        )
+    playlist = _to_playlist(row.playlist) if row.playlist is not None else None
     return Generation(
         id=str(row.id),
         status=GenerationStatus(row.status),
@@ -644,6 +646,57 @@ class SqlEnrichmentJobRepository:
             .group_by(EnrichmentJob.status)
         )
         return {row[0]: row[1] for row in result.all()}
+
+
+class SqlPlaylistRepository:
+    """Playlist erişimi ve export durumu.
+
+    `save_resolutions` ve `set_provider_playlist_id` `user_id` almıyor: sahiplik
+    endpoint'te `get` ile doğrulanıyor ve playlist kimliği tahmin edilemez bir UUID.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get(self, user_id: str, playlist_id: str) -> Playlist | None:
+        try:
+            wanted = _to_uuid(playlist_id)
+        except ValueError:
+            # Geçersiz formatlı id, 404 olarak ele alınır; 500 değil
+            # (`SqlGenerationRepository.get` ile aynı davranış).
+            return None
+        result = await self.session.execute(
+            select(GeneratedPlaylist).where(
+                GeneratedPlaylist.id == wanted,
+                GeneratedPlaylist.user_id == _to_uuid(user_id),
+            )
+        )
+        row = result.scalar_one_or_none()
+        return None if row is None else _to_playlist(row)
+
+    async def save_resolutions(self, playlist_id: str, resolutions: dict[int, str]) -> None:
+        if not resolutions:
+            return
+        for position, provider_track_id in resolutions.items():
+            await self.session.execute(
+                update(GeneratedPlaylistItem)
+                .where(
+                    GeneratedPlaylistItem.playlist_id == _to_uuid(playlist_id),
+                    GeneratedPlaylistItem.position == position,
+                )
+                .values(provider_track_id=provider_track_id)
+            )
+        await self.session.commit()
+
+    async def set_provider_playlist_id(
+        self, playlist_id: str, provider_playlist_id: str
+    ) -> None:
+        await self.session.execute(
+            update(GeneratedPlaylist)
+            .where(GeneratedPlaylist.id == _to_uuid(playlist_id))
+            .values(provider_playlist_id=provider_playlist_id)
+        )
+        await self.session.commit()
 
 
 class SqlCatalogMatchRepository:
