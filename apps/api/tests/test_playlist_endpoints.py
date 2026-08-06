@@ -75,12 +75,17 @@ def make_connection() -> ProviderConnection:
 
 
 def spotify_handler(request: httpx.Request) -> httpx.Response:
-    """Arama bulur, playlist açar, parçaları yazar."""
+    """Arama bulur, playlist açar, parçaları yazar.
+
+    Yollar Şubat 2026 migrasyonuna göre: `/v1/me/playlists` ve `.../items`. Eski
+    adresler (`/v1/users/{id}/playlists`, `.../tracks`) burada bilinçli olarak
+    tanınmıyor — onlara dönülürse test 404 ile patlasın.
+    """
     if request.url.path == "/v1/search":
         return httpx.Response(200, json={"tracks": {"items": [TRACK_JSON]}})
-    if request.url.path.endswith("/playlists") and request.method == "POST":
+    if request.url.path == "/v1/me/playlists" and request.method == "POST":
         return httpx.Response(201, json={"id": "sp-playlist-1"})
-    if request.url.path.endswith("/tracks"):
+    if request.url.path.endswith("/items"):
         return httpx.Response(200, json={"snapshot_id": "snap-1"})
     return httpx.Response(404, json={})
 

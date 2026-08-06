@@ -38,16 +38,21 @@ kalıyor. Yanına iki Protocol geliyor:
 
 class CatalogProvider(Protocol):
     async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
-        """Toplu parça okuma. Yalnızca bulunan kimlikler anahtar olur."""
+        """Parça okuma. Yalnızca bulunan kimlikler anahtar olur.
+
+        Adı "toplu" ama Şubat 2026'dan sonra sağlayıcı tarafında parça başına bir
+        çağrıya dönüşüyor (§2.1); arayüz yine liste alıyor ki maliyet modeli
+        değiştiğinde çağıranlar değişmesin.
+        """
 
     async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]:
         """Katalog araması. Sıralama sağlayıcının verdiği sırayla korunur."""
 
 
 class PlaylistExporter(Protocol):
-    async def create_playlist(
-        self, owner_id: str, title: str, description: str, *, public: bool
-    ) -> str: ...
+    async def create_playlist(self, title: str, description: str, *, public: bool) -> str:
+        """Sahip kimliği parametre değil: sağlayıcı bunu access token'dan çıkarıyor."""
+        ...
 
     async def replace_tracks(self, playlist_id: str, provider_track_ids: list[str]) -> None:
         """Playlist içeriğini verilen listeyle değiştirir (idempotent)."""
@@ -68,8 +73,8 @@ değil. Tek arayüzde birleşince export'un kısıtları okumalara bulaşıyor. 
 
 | Dosya | Sorumluluk |
 |---|---|
-| `app/services/spotify/catalog.py` | `SpotifyCatalogProvider` — `GET /v1/tracks?ids=`, `GET /v1/search` |
-| `app/services/spotify/export.py` | `SpotifyPlaylistExporter` — `POST /v1/users/{id}/playlists`, `PUT /v1/playlists/{id}/tracks` |
+| `app/services/spotify/catalog.py` | `SpotifyCatalogProvider` — `GET /v1/tracks/{id}` (parça başına), `GET /v1/search` |
+| `app/services/spotify/export.py` | `SpotifyPlaylistExporter` — `POST /v1/me/playlists`, `PUT\|POST /v1/playlists/{id}/items` |
 
 `app/services/spotify/client.py` bugün yalnızca `get_json` sunuyor. İki metot ekleniyor:
 `post_json(path, body, expected)` ve `put_json(path, body, expected)`. `http.py`'nin
@@ -80,8 +85,29 @@ deniyor, ve 429 "istek işlenmedi" demek olduğu için POST'u yeniden denemek g�
 filtresini hesaptan uyguluyor; parametre gereksiz ve `streaming_connections`'a ülke kolonu
 eklemekten kurtarıyor.
 
-**Playlist sahibi.** `POST /v1/users/{user_id}/playlists` kullanıcı kimliği istiyor;
-`streaming_connections.provider_user_id` 2A'dan beri dolu, ekstra `/v1/me` çağrısı yok.
+**Playlist sahibi parametre değil.** `POST /v1/me/playlists` sahibi access token'dan
+çıkarıyor, yani `provider_user_id`'ye ihtiyaç yok. (İlk tasarım `/v1/users/{id}/playlists`
+kullanıyordu — o uç kaldırıldı, aşağıya bakın.)
+
+### 2.1 Şubat 2026 migrasyonu — ilk tasarımın dört ucundan üçü yanlıştı
+
+Spec ilk yazıldığında bayat API bilgisiyle yazıldı. Canlı denemede üç uç `403 Forbidden`
+verdi ve Spotify'ın
+[Şubat 2026 migrasyon rehberi](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+sebebi doğruladı:
+
+| İlk tasarım | Durum | Doğrusu |
+|---|---|---|
+| `POST /v1/users/{id}/playlists` | kaldırıldı → 403 | `POST /v1/me/playlists` |
+| `PUT /v1/playlists/{id}/tracks` | yeniden adlandırıldı | `PUT /v1/playlists/{id}/items` |
+| `POST /v1/playlists/{id}/tracks` | yeniden adlandırıldı | `POST /v1/playlists/{id}/items` |
+| `GET /v1/tracks?ids=` (toplu) | kaldırıldı → 403 | parça başına `GET /v1/tracks/{id}` |
+
+**Bunu neden testler yakalamadı:** hepsi `httpx.MockTransport` kullanıyor ve sahte
+sunucu benim yazdığım yolları doğruluyordu. Yani testler Spotify'ın sözleşmesini değil
+**kendi varsayımımı** doğruladı. Ders: dış sağlayıcı sözleşmesi yalnızca canlı çağrıyla
+doğrulanır; bu yüzden Faz 2A'dan beri var olan capability probe'un 2D uçlarını da
+kapsaması gerekiyor (bkz. §10 açık iş).
 
 ## 3. Çözümleme (`app/services/catalog/resolver.py`)
 
@@ -226,9 +252,24 @@ yazma adımları deadline'a dahil değil — yarıda kesilen bir yazma playlist'
 bırakırdı. Süre aşılırsa kalan çözümlemeler iptal edilir, o ana kadar çözülenler
 aktarılır, kalanı `reason="deadline"` ile raporlanır. Asla süresiz bloklamaz.
 
-**Playlist private.** `public=false`. Otomatik üretilmiş bir taslağı kullanıcının herkese
-açık profiline koymak sürpriz olur. İstek gövdesinde `public: bool = False` alanı var,
-yani ileride toggle bedava; iki scope da 2A'da alındı, yeniden onay gerekmiyor.
+**~~Playlist private.~~ — BU KARAR UYGULANAMADI (2026-08-07 canlı denemede çürüdü).**
+
+Niyet `public=false` ile playlist'i gizli açmaktı. Gerçekte:
+
+- create isteğinde `public: false` gönderiliyor, **create yanıtı da `false` diyor**,
+- ama playlist geri okunduğunda `public: true` çıkıyor ve Spotify arayüzünde
+  "Public Playlist" görünüyor,
+- sonradan `PUT /v1/playlists/{id}` ile `public: false` yollamak `200` dönüyor ama
+  **hiçbir şeyi değiştirmiyor**.
+
+Sebep: Spotify Web API'sinde `public` alanı **erişim denetimi değil**, yalnızca
+"kullanıcının profilinde yayınlansın mı" tercihi. Gerçekten gizli playlist oluşturmanın
+ya da erişimi kısıtlamanın API yolu yok; bağlantıyı bilen herkes açabiliyor. Kullanıcı
+ancak Spotify uygulamasından "Gizli yap" diyebiliyor.
+
+**Yerine konan karar:** alan gönderilmeye devam ediyor (belgelenmiş niyet bu ve Spotify
+davranışı düzelirse doğru tarafta kalıyoruz), ama **mobil export sonrası kullanıcıyı
+açıkça uyarıyor**. Sessiz kalmak, veremediğimiz bir gizlilik sözü vermek olurdu.
 
 **Ad ve açıklama.** Playlist adı `generated_playlists.title` — son ek yok. Açıklama
 `generated_playlists.description`'ın önüne `Undertone · ` eklenip 300 karaktere
@@ -263,7 +304,12 @@ yeniden deneniyor.
 - **Hata yutulur:** başarısızlıkta `logger.warning` ve null ISRC'lerle devam. Senkronun
   mevcut `return_exceptions=True` duruşuyla tutarlı; ISRC eksikliği 2C'yi zaten
   düşürmüyor (MusicBrainz'e ad ile gidiyor).
-- **Maliyet:** tipik olarak 1 ek çağrı (50 parça). Kotayı ölçülebilir biçimde etkilemiyor.
+- **Maliyet — ilk tahminden çok daha yüksek.** Tasarımda "50 parça = 1 çağrı" yazıyordu;
+  toplu uç kaldırıldığı için (§2.1) gerçekte **parça başına bir çağrı**. Tipik senkronda
+  ~50 ek istek, `Semaphore(5)` ile ~10 tur. Yine de tutuldu: ISRC 2C'nin kimlik
+  stratejisinin ve Faz 4 skorlamasının girdisi, ve senkron saatte bir çalışıyor
+  (`FRESHNESS_WINDOW`). Maliyet sorun olursa backfill'i arka plan işine taşımak doğru
+  adım — istek yolundan çıkarmak.
 
 ## 6. API
 

@@ -71,13 +71,10 @@ class PlaylistExportService:
         resolver: TrackResolver,
         exporter: PlaylistExporter,
         playlists: PlaylistRepository,
-        *,
-        owner_id: str,
     ) -> None:
         self._resolver = resolver
         self._exporter = exporter
         self._playlists = playlists
-        self._owner_id = owner_id
 
     async def run(self, user_id: str, playlist_id: str, *, public: bool = False) -> ExportOutcome:
         playlist = await self._playlists.get(user_id, playlist_id)
@@ -163,7 +160,7 @@ class PlaylistExportService:
 
         if playlist.provider_playlist_id is None:
             provider_playlist_id = await self._exporter.create_playlist(
-                self._owner_id, playlist.title, description, public=public
+                playlist.title, description, public=public
             )
             await self._playlists.set_provider_playlist_id(playlist_id, provider_playlist_id)
             await self._exporter.replace_tracks(provider_playlist_id, track_ids)
@@ -176,7 +173,7 @@ class PlaylistExportService:
             # açmak ve saklanan kimliği güncellemek.
             logger.info("Hedef playlist sağlayıcıda yok; yenisi açılıyor")
             provider_playlist_id = await self._exporter.create_playlist(
-                self._owner_id, playlist.title, description, public=public
+                playlist.title, description, public=public
             )
             await self._playlists.set_provider_playlist_id(playlist_id, provider_playlist_id)
             await self._exporter.replace_tracks(provider_playlist_id, track_ids)

@@ -25,7 +25,6 @@ from app.services.playlists.export import PlaylistExportService, build_descripti
 
 USER = "11111111-1111-4111-8111-111111111111"
 PLAYLIST_ID = "22222222-2222-4222-8222-222222222222"
-OWNER = "spotify-user-1"
 
 
 def track(provider_id: str, name: str, artist: str = "Phoebe Bridgers") -> ProviderTrack:
@@ -52,16 +51,14 @@ class FakeCatalog:
 
 class FakeExporter:
     def __init__(self, *, missing_on_replace: bool = False) -> None:
-        self.created: list[tuple[str, str, str, bool]] = []
+        self.created: list[tuple[str, str, bool]] = []
         self.replaced: list[tuple[str, list[str]]] = []
         self._missing_on_replace = missing_on_replace
         self._next_id = 0
 
-    async def create_playlist(
-        self, owner_id: str, title: str, description: str, *, public: bool
-    ) -> str:
+    async def create_playlist(self, title: str, description: str, *, public: bool) -> str:
         self._next_id += 1
-        self.created.append((owner_id, title, description, public))
+        self.created.append((title, description, public))
         return f"sp-playlist-{self._next_id}"
 
     async def replace_tracks(self, playlist_id: str, provider_track_ids: list[str]) -> None:
@@ -109,7 +106,7 @@ def make_service(
     exporter: FakeExporter,
 ) -> PlaylistExportService:
     resolver = TrackResolver(catalog, InMemoryCatalogMatchRepository())
-    return PlaylistExportService(resolver, exporter, playlists, owner_id=OWNER)
+    return PlaylistExportService(resolver, exporter, playlists)
 
 
 ALL_FOUND = FakeCatalog(
@@ -131,8 +128,8 @@ async def test_creates_playlist_and_writes_tracks() -> None:
     assert [t.provider_track_id for t in outcome.exported] == ["sp-1", "sp-2"]
     assert outcome.skipped == []
     assert exporter.replaced == [("sp-playlist-1", ["sp-1", "sp-2"])]
-    assert exporter.created[0][0] == OWNER
-    assert exporter.created[0][3] is False
+    assert exporter.created[0][0] == "Gece Yürüyüşü"
+    assert exporter.created[0][2] is False
 
 
 async def test_public_flag_is_forwarded() -> None:
@@ -141,7 +138,7 @@ async def test_public_flag_is_forwarded() -> None:
 
     await make_service(playlists, ALL_FOUND, exporter).run(USER, PLAYLIST_ID, public=True)
 
-    assert exporter.created[0][3] is True
+    assert exporter.created[0][2] is True
 
 
 async def test_resolutions_are_persisted() -> None:

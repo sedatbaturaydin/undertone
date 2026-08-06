@@ -62,6 +62,23 @@ class SpotifyClient:
             raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
         return response.json()
 
+    async def get_json_optional(
+        self, path: str, params: dict[str, str | int]
+    ) -> dict[str, Any] | None:
+        """Yetkili GET; 404'te `None` döner.
+
+        Ayrı metot: "katalogda yok" bir hata değil, cevaptır. `get_json`'ın davranışını
+        değiştirmek 2A/2B'nin tüm çağrılarını etkilerdi.
+        """
+        response = await send_with_retry(
+            self._client, lambda client: client.get(f"{API_BASE_URL}{path}", params=params)
+        )
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return None
+        if response.status_code != httpx.codes.OK:
+            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+        return response.json()
+
     async def _write(
         self,
         method: str,

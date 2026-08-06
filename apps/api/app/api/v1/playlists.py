@@ -112,7 +112,6 @@ async def export_to_spotify(
             transport=SPOTIFY_TRANSPORT,
         ),
         playlists,
-        owner_id=connection.provider_user_id,
     )
 
     try:

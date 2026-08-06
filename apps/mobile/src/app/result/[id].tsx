@@ -108,6 +108,12 @@ export default function ResultScreen() {
             >
               <Text style={styles.exportLink}>{'Spotify’da aç'}</Text>
             </Pressable>
+            {/* Spotify Web API'sinde "public" alanı erişim denetimi değil, yalnızca
+                profilde yayınlanma tercihi — gizli playlist oluşturmanın API yolu yok.
+                Sessiz kalmak kullanıcıyı yanıltırdı. */}
+            <Text style={styles.exportHint}>
+              {'Spotify playlist’i herkese açık oluşturuyor. Gizlemek için Spotify uygulamasında playlist’e uzun bas → “Gizli yap”.'}
+            </Text>
             {exported.skipped.map((skipped) => (
               <Text key={skipped.position} style={styles.exportSkipped}>
                 {`${skipped.track_name} — ${SKIP_REASONS[skipped.reason]}`}

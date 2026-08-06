@@ -4,24 +4,26 @@
 olduğumuzu takip eder. Bir faz tamamlandığında buradaki maddeler kanıtla (dosya yolu, test
 komutu) işaretlenir.
 
-Son güncelleme: 2026-08-04
+Son güncelleme: 2026-08-07
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 2D — katalog doğrulama ve playlist export.** Kod tamamlandı ve
-> otomatik doğrulamalar temiz (378 test, lint/pyright/alembic sıfır hata). Playlist
-> parçaları Spotify katalog kimliğine bağlanıyor, playlist kullanıcının hesabına
-> aktarılıyor, ve 2B'den kalan ISRC boşluğu kapandı.
+> **Biten iş: Faz 2D — katalog doğrulama ve playlist export.** 2026-08-07'de gerçek
+> Spotify hesabıyla uçtan uca doğrulandı: **20/20 parça katalogda eşleşti**, playlist
+> hesapta oluştu, **dört kez arka arkaya aktarıldı ve kopya oluşmadı** (playlist'te hâlâ
+> 20 parça). 379 test geçiyor; lint, pyright ve alembic temiz. Faz 2 kapandı.
 >
-> **⚠️ İki doğrulama boşluğu açık — 2D henüz ✅ değil:**
+> **Canlı deneme üç şeyi ortaya çıkardı** (ayrıntı 2D bölümünde):
 >
-> 1. **Canlı Spotify export'u denenmedi.** Gerçek hesapla bağlan → prompt → aktar akışı
->    çalıştırılmalı. Bu, kullanıcı kimlik bilgileri gerektiriyor. Dev veritabanında aktif
->    Spotify bağlantısı ve üretilmiş playlist yok, `catalog_track_matches` 0 satır — ilk
->    export'un sayıları doğrudan ölçüm olacak. Adımlar: 2D bölümü "Kalan doğrulama".
-> 2. **SQL entegrasyon testleri atlandı.** `TEST_DATABASE_URL` bu makinede ayarlı değil;
->    35 test `skipped`. `catalog_track_matches`'in kullanıcı silinince **silinmediği** ve
->    playlist deposunun kullanıcı kapsamı yalnızca orada doğrulanıyor.
+> 1. **Spotify'ın Şubat 2026 migrasyonu** kullandığımız dört uçtan üçünü kaldırmış ya da
+>    yeniden adlandırmış; hepsi `403` veriyordu. Düzeltildi.
+> 2. **Gizli playlist oluşturmanın API yolu yok.** `public: false` gönderilse de playlist
+>    herkese açık oluşuyor. Kullanıcı artık açıkça uyarılıyor.
+> 3. **Testler bunu yakalayamazdı:** hepsi `MockTransport` ile kendi varsayımlarımızı
+>    doğruluyor. Capability probe'un 2D uçlarını kapsaması açık iş.
+>
+> **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
+> ayarlı değil; 35 test `skipped`).
 >
 > **Sıradaki iş: Faz 3 — prompt analizi.** **Not:** Faz 3 LLM istiyor, `OPENAI_API_KEY`
 > boş ve bütçe kısıtı var — orada yerel model seçeneği değerlendirilmeli.
@@ -31,7 +33,7 @@ Son güncelleme: 2026-08-04
 | Faz | Konu | Durum | Bitiş |
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
-| 2 | Provider ve metadata entegrasyonu | **Kısmen** — 2A, 2B, 2C bitti; 2D'nin kodu bitti, canlı doğrulaması bekliyor | — |
+| 2 | Provider ve metadata entegrasyonu | **Tamamlandı** | 2026-08-07 |
 | 3 | Prompt analizi | Başlanmadı | — |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
@@ -94,7 +96,7 @@ korunuyor, çıkış, hatalı şifrede Türkçe mesaj.
 
 ---
 
-## Faz 2 — Provider ve metadata entegrasyonu ← devam ediyor
+## Faz 2 — Provider ve metadata entegrasyonu ✅ (bitti: 2026-08-07)
 
 Faz kapsamı, risk profilleri farklı olduğu için dört bağımsız alt sisteme ayrıldı;
 her biri kendi spec → plan → uygulama turunu alıyor.
@@ -104,7 +106,7 @@ her biri kendi spec → plan → uygulama turunu alıyor.
 | 2A | Spotify OAuth (PKCE), token yönetimi, capability check, bağlantı ekranı | **Tamamlandı** (2026-08-02) |
 | 2B | `MusicProvider`, top tracks / artists, recently played, `listening_snapshots` | **Tamamlandı** (2026-08-02) |
 | 2C | MusicBrainz kimlik, Wikidata genre, ontology eşlemesi, metadata cache, `enrichment_jobs`, confidence modeli | **Tamamlandı** (2026-08-04) |
-| 2D | Spotify katalog doğrulama ve playlist export | **Kod tamamlandı** (2026-08-04); canlı doğrulama bekliyor |
+| 2D | Spotify katalog doğrulama ve playlist export | **Tamamlandı** (2026-08-07) |
 
 **Hazır olan kararlar:** `MVP.md §8.3-8.4`, `TECH_STACK §7`. Spotify yalnızca
 yetkilendirme, izin verilen kullanıcı sinyalleri, katalog doğrulama ve playlist export
@@ -268,10 +270,15 @@ Grouper → `ambient` → `calm, dreamy`.
   tetikliyor; `MUSICBRAINZ_CONTACT_EMAIL` dolu bir makinede test suite gerçek işçi
   başlatırdı. `conftest.py` bayrağı app import'undan önce kapatıyor.
 
-**Açık kalan boşluk — mobil ekran gerçek cihazda görülmedi.** Zenginleştirme hattı
-gerçek veriyle doğrulandı ama zevk profili ekranı Expo üzerinde gözle kontrol edilmedi;
-veritabanında Spotify bağlantısı yok (2B'nin doğrulama verisi silinmiş). Bağlanıp
-senkron edildiğinde ekran doğrulanmalı.
+**Kapandı (2026-08-07).** 2D'nin canlı denemesinde Spotify yeniden bağlandı ve zevk
+profili ekranı gerçek veriyle Expo üzerinde görüldü.
+
+**Ama bir sunum kusuru ortaya çıktı.** `TasteTag` şeması yalnızca `value` + `weight`
+taşıyor, `source` taşımıyor; ekran hepsini yan yana diziyor. Yani Wikidata'dan
+**gözlenmiş** genre etiketi ile `genre_priors`'tan **türetilmiş** mood etiketi kullanıcıya
+birebir aynı görünüyor — aralarındaki tek fark `DERIVED_WEIGHT_FACTOR = 0.6`'nın
+sıralamaya etkisi. Veri katmanı ayrımı doğru tutuyor, sunum katmanı düşürüyor. Faz 5'te
+`TasteTag`'e `source` eklenip türetilmişler işaretlenmeli.
 
 **2D ve Faz 3'ü etkileyen notlar:**
 
@@ -286,7 +293,7 @@ senkron edildiğinde ekran doğrulanmalı.
   denemede 6 çağrının 2'si). HTTP katmanında tek yeniden deneme var; iş düzeyi backoff
   1/5/25 dakika.
 
-### 2D — Katalog doğrulama ve playlist export (kod bitti: 2026-08-04, canlı doğrulama bekliyor)
+### 2D — Katalog doğrulama ve playlist export ✅ (bitti: 2026-08-07)
 
 | Madde | Nerede |
 |---|---|
@@ -305,44 +312,51 @@ senkron edildiğinde ekran doğrulanmalı.
 Spec ve plan: `docs/superpowers/specs/2026-08-04-faz2d-katalog-export-design.md`,
 `docs/superpowers/plans/2026-08-04-faz2d-katalog-export.md`.
 
-**Otomatik doğrulamalar geçiyor.** 378 test (271'den 107 yeni), `ruff` / `pyright` /
-`alembic check` sıfır hata; mobilde `pnpm lint` ve `pnpm typecheck` temiz. Migration
-0005 dev veritabanında aşağı-yukarı turu yapılarak uygulandı. Sunucu ayağa kaldırılıp
-OpenAPI şemasından iki yeni ucun ve türetilmiş `provider_playlist_url` /
-`resolved_count` alanlarının gerçekten kayıtlı olduğu doğrulandı.
+**Doğrulandı.** 379 test geçiyor (271'den 108 yeni), `ruff` / `pyright` /
+`alembic check` sıfır hata; mobilde `pnpm lint` ve `pnpm typecheck` temiz. Migration 0005
+dev veritabanında aşağı-yukarı turu yapılarak uygulandı.
 
-**Kalan doğrulama (yapılması gerekenler).** Otomatik testler dış davranışı kanıtlamıyor;
-2C'de olduğu gibi gerçek hesapla uçtan uca deneme şart:
+**Gerçek Spotify hesabıyla uçtan uca (2026-08-07):**
 
-1. `pnpm api:dev` ve `pnpm mobile` başlat; giriş yap.
-2. Ayarlar > Entegrasyonlar'dan Spotify'ı bağla (senkron otomatik tetiklenir).
-3. Prompt gönder, sonuç ekranına git, **"Spotify'a aktar"**a bas.
-4. Kaç parça aktarıldı / kaçı atlandı ve sebeplerini not et — bu, spec §10'daki
-   ölçülmemiş "stub playlist katalogda ne kadar bulunur?" sorusunun cevabı.
-5. "Spotify'da aç" bağlantısını izle; playlist'in oluştuğunu ve **private** olduğunu gör.
-6. Düğmeye **ikinci kez** bas ("Spotify'da güncelle"): ikinci bir playlist oluşmadığını ve
-   içeriğin kopyalanmadığını doğrula. `replace_tracks` kararının asıl testi bu.
-7. Playlist'i Spotify'da **sil**, tekrar aktar: yenisinin açıldığını ve hata alınmadığını
-   doğrula (`TargetPlaylistMissing` yolu).
-8. 2C'nin açık boşluğu: zevk profili ekranını gerçek veriyle gözle kontrol et.
-9. SQL kontrolleri:
+- Stub playlist'in **20 parçasının 20'si** katalogda eşleşti, hepsi ad araması yoluyla
+  (`match_method='search'`). Spec §10'daki ölçülmemiş soru böylece cevaplandı: **%100**.
+  Eşiğin (`ACCEPT_THRESHOLD = 0.60`) düşürülmesine gerek kalmadı.
+- Playlist Spotify hesabında oluştu: doğru başlık, `Undertone · ` atıf öneki açıklamada,
+  20 şarkı.
+- **Dört kez arka arkaya aktarıldı; ikinci bir playlist oluşmadı ve parça sayısı 20'de
+  kaldı.** `replace_tracks` kararının asıl testi buydu ve geçti.
+- ISRC backfill, aşağıdaki uç düzeltmesinden sonra çalışıyor.
 
-```sql
-SELECT match_method, count(*), round(avg(confidence)::numeric, 3) AS avg_confidence
-FROM catalog_track_matches GROUP BY match_method ORDER BY count(*) DESC;
+**Uç adresleri yanlıştı — Şubat 2026 migrasyonu.** İlk uygulama bayat API bilgisiyle
+yazılmıştı; canlı denemede üç uç `403 Forbidden` verdi. Spotify'ın
+[Şubat 2026 migrasyon rehberi](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+sebebi doğruladı:
 
-SELECT s.snapshot_type, count(*) AS items,
-       count(*) FILTER (WHERE i.metadata_json->>'isrc' IS NOT NULL) AS with_isrc
-FROM listening_snapshot_items i JOIN listening_snapshots s ON s.id = i.snapshot_id
-WHERE s.snapshot_type IN ('recently_played','top_tracks') GROUP BY s.snapshot_type;
-```
+| İlk hali | Doğrusu |
+|---|---|
+| `POST /v1/users/{id}/playlists` (kaldırıldı) | `POST /v1/me/playlists` |
+| `PUT/POST /v1/playlists/{id}/tracks` | `PUT/POST /v1/playlists/{id}/items` |
+| `GET /v1/tracks?ids=` (kaldırıldı) | parça başına `GET /v1/tracks/{id}` |
 
-2B'de `recently_played` için `with_isrc = 0` idi; artık sıfırdan büyük olmalı.
-`catalog_track_matches` şu an 0 satır, yani ilk export'un sayıları doğrudan ölçüm.
+Yan etkiler: sahip kimliği artık gerekmiyor (`/me` token'dan çıkarıyor) ve ISRC
+backfill'in maliyeti "50 parça = 1 çağrı"dan "parça başına 1 çağrı"ya çıktı.
 
-**Ayrıca `TEST_DATABASE_URL` ile suite bir kez koşturulmalı.** 35 test atlanıyor ve
-`catalog_track_matches`'in kullanıcı silinince silinmediği ile playlist deposunun
-kullanıcı kapsamı yalnızca orada doğrulanıyor.
+**Testler bunu neden yakalayamadı.** 2D'nin tüm Spotify testleri `httpx.MockTransport`
+kullanıyor; sahte sunucu, kodun gittiği yolları doğruluyordu. Yani testler Spotify'ın
+sözleşmesini değil **bizim varsayımımızı** doğruladı ve yeşil kaldı. Ders: dış sağlayıcı
+sözleşmesi yalnızca canlı çağrıyla doğrulanır. Bu yüzden 2A'nın capability probe'unun
+2D uçlarını da kapsaması gerekiyor — açık iş.
+
+**Gizli playlist oluşturulamıyor.** `public: false` gönderiliyor, create yanıtı da
+`false` diyor, ama playlist geri okununca `public: true` ve arayüzde "Public Playlist"
+görünüyor; sonradan `PUT` ile düzeltmek `200` dönüp hiçbir şey değiştirmiyor. Spotify Web
+API'sinde `public` **erişim denetimi değil**, yalnızca "profilde yayınlansın mı"
+tercihi — gerçek gizliliği API'den ayarlamanın yolu yok. Mobil artık export sonrası
+kullanıcıyı açıkça uyarıyor; sessiz kalmak veremediğimiz bir söz vermek olurdu.
+
+**Kalan doğrulama boşluğu.** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL` bu
+makinede ayarlı değil; 35 test `skipped`). `catalog_track_matches`'in kullanıcı silinince
+**silinmediği** ve playlist deposunun kullanıcı kapsamı yalnızca orada doğrulanıyor.
 
 **Tasarım kararları ve gerekçeleri:**
 
@@ -434,7 +448,7 @@ kullanıcı kapsamı yalnızca orada doğrulanıyor.
 **Kapsam:** Provider-soyut LLM gateway ve varsayılan OpenAI entegrasyonu, structured
 output şeması, prompt doğrulama, hatalı çıktı için deterministik fallback.
 
-**Durum:** Başlanmadı. `OPENAI_API_KEY` boş.
+**Durum:** Sıradaki. `OPENAI_API_KEY` boş; yerel model seçeneği değerlendirilmeli.
 
 **Hazır olan kararlar:** `TECH_STACK §6`. Endpoint'ler yalnızca `PromptInterpreter`
 arayüzünü bilir, OpenAI SDK'sına doğrudan bağlanılmaz. Çıktı `PromptIntent` Pydantic
@@ -510,6 +524,13 @@ uğrayana kadar (~12 sn) bekliyor ve **her dış servis çağrısı** bu kadar g
 geliştirme makinesinde durum böyle, o yüzden `PREFER_IPV4_EGRESS=true` ayarlı
 (`app/core/config.py`). 2C'de MusicBrainz ve Wikidata istemcilerine de geçirildi; Faz
 3'te OpenAI (veya yerel model) istemcisine de geçirilmeli. Production'da `false` kalmalı.
+
+**Expo web'i `127.0.0.1` üzerinden aç, `localhost` üzerinden değil.** `makeRedirectUri`
+web'de sayfanın origin'ini kullanıyor (`scheme` yalnızca native'de geçerli), yani
+`localhost:8081`'den açılırsa redirect_uri `http://localhost:8081/spotify-callback`
+oluyor ve Spotify `redirect_uri: Not matching configuration` diyor: kayıtlı olan
+`http://127.0.0.1:8081/spotify-callback` ve Spotify birebir string karşılaştırıyor —
+ayrıca 2024'ten beri redirect URI'de `localhost`'u tamamen reddediyor, loopback IP şart.
 
 **`uv run <script>` bozulabiliyor.** Bu makinede `uv run pytest` bir noktada
 `uv trampoline failed to canonicalize script path` vermeye başladı. Çözüm:

@@ -10,8 +10,19 @@ from pydantic import BaseModel, Field
 
 
 class PlaylistExportRequest(BaseModel):
-    # Varsayılan private: otomatik üretilmiş taslağı kullanıcının herkese açık
-    # profiline koymak sürpriz olur. İki scope da 2A'da alındı, yani bu bir toggle.
+    """`public` **gizlilik garantisi değil.**
+
+    Spotify Web API'sinde bu alan erişim denetimini değil yalnızca "kullanıcının
+    profilinde yayınlansın mı" tercihini temsil ediyor ve canlı denemede `false`
+    gönderildiği halde playlist herkese açık oluştu (create yanıtı `false` dedi, geri
+    okumada `true` çıktı; sonradan `PUT` ile düzeltmek de işe yaramadı). Bağlantıyı
+    bilen herkes playlist'i açabiliyor ve bunu API'den değiştirmenin yolu yok —
+    kullanıcı Spotify uygulamasından "Gizli yap" demeli.
+
+    Alan yine de gönderiliyor: belgelenmiş niyet bu ve Spotify davranışı düzelirse
+    doğru tarafta kalıyoruz. Mobil, export sonrası kullanıcıyı bu konuda uyarıyor.
+    """
+
     public: bool = False
 
 

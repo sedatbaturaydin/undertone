@@ -29,12 +29,18 @@ def make_provider(handler) -> SpotifyCatalogProvider:
     return SpotifyCatalogProvider("BQA-access", transport=httpx.MockTransport(handler))
 
 
-async def test_get_tracks_maps_by_id() -> None:
+async def test_get_tracks_uses_single_track_endpoint() -> None:
+    """Toplu `GET /v1/tracks?ids=` Şubat 2026'da kaldırıldı ve 403 veriyor.
+
+    Canlı denemede doğrulandı: `?ids=` → 403, `/v1/tracks/{id}` → 200. Bu test o
+    sözleşmeyi sabitliyor; `?ids=`e dönüş sessizce üretimde patlardı.
+    """
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/tracks"
-        assert request.url.params["ids"] == "track-1"
+        assert request.url.path == "/v1/tracks/track-1"
+        assert "ids" not in request.url.params
         assert "market" not in request.url.params
-        return httpx.Response(200, json={"tracks": [TRACK_JSON]})
+        return httpx.Response(200, json=TRACK_JSON)
 
     result = await make_provider(handler).get_tracks(["track-1"])
 
@@ -43,29 +49,32 @@ async def test_get_tracks_maps_by_id() -> None:
     assert result["track-1"].artist_names == ["Phoebe Bridgers"]
 
 
-async def test_get_tracks_skips_null_entries() -> None:
-    """Spotify bilinmeyen kimlik için dizide `null` döndürüyor; tüm çağrıyı düşürmemeli."""
+async def test_get_tracks_skips_not_found() -> None:
+    """404 = katalogda yok (parça kaldırılmış); diğer parçaları düşürmemeli."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"tracks": [None, TRACK_JSON]})
+        if request.url.path.endswith("/missing"):
+            return httpx.Response(404, json={"error": {"status": 404}})
+        return httpx.Response(200, json=TRACK_JSON)
 
     result = await make_provider(handler).get_tracks(["missing", "track-1"])
 
     assert set(result) == {"track-1"}
 
 
-async def test_get_tracks_batches_over_fifty() -> None:
-    seen: list[int] = []
+async def test_get_tracks_makes_one_call_per_id() -> None:
+    """Toplu uç kalktığı için N parça = N çağrı; maliyet modeli değişti."""
+    seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        ids = request.url.params["ids"].split(",")
-        seen.append(len(ids))
-        return httpx.Response(200, json={"tracks": [{**TRACK_JSON, "id": i} for i in ids]})
+        track_id = request.url.path.rsplit("/", 1)[-1]
+        seen.append(track_id)
+        return httpx.Response(200, json={**TRACK_JSON, "id": track_id})
 
     ids = [f"track-{i}" for i in range(120)]
     result = await make_provider(handler).get_tracks(ids)
 
-    assert seen == [50, 50, 20]
+    assert sorted(seen) == sorted(ids)
     assert len(result) == 120
 
 
@@ -128,6 +137,16 @@ async def test_search_without_criteria_makes_no_call() -> None:
 async def test_non_200_raises_unavailable() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={})
+
+    with pytest.raises(SpotifyUnavailable):
+        await make_provider(handler).get_tracks(["track-1"])
+
+
+async def test_forbidden_on_track_read_raises_unavailable() -> None:
+    """403 sessizce yutulmamalı: kaldırılmış bir uca gidildiğinin tek sinyali bu."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": {"status": 403, "message": "Forbidden"}})
 
     with pytest.raises(SpotifyUnavailable):
         await make_provider(handler).get_tracks(["track-1"])

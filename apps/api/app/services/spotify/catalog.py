@@ -11,6 +11,8 @@ eklemeyi gerektirir ve karşılığında bir şey vermez.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from app.services.catalog.models import CatalogQuery
@@ -18,8 +20,11 @@ from app.services.music.models import ProviderTrack
 from app.services.spotify.client import SpotifyClient
 from app.services.spotify.normalize import to_track
 
-# Spotify'ın `GET /v1/tracks` uçundaki üst sınır.
-TRACKS_BATCH = 50
+# Toplu `GET /v1/tracks?ids=` Şubat 2026 migrasyonunda **kaldırıldı** ve 403 döndürüyor;
+# Spotify'ın önerdiği karşılığı parça başına `GET /v1/tracks/{id}`. Yani "50 parça = 1
+# çağrı" artık geçerli değil, N parça = N çağrı. Küçük bir eşzamanlı havuzla yapılıyor.
+# Kaynak: developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide
+TRACK_FETCH_CONCURRENCY = 5
 
 # Aday sayısı sabiti burada **yok**: `limit` çağrıdan geliyor ve kaç aday
 # değerlendirileceğine karar veren yer puanlamayı yapan çözümleyici
@@ -61,17 +66,19 @@ class SpotifyCatalogProvider:
         self._client = SpotifyClient(access_token, prefer_ipv4=prefer_ipv4, transport=transport)
 
     async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
-        result: dict[str, ProviderTrack] = {}
-        for start in range(0, len(provider_ids), TRACKS_BATCH):
-            batch = provider_ids[start : start + TRACKS_BATCH]
-            payload = await self._client.get_json("/v1/tracks", {"ids": ",".join(batch)})
-            for item in payload.get("tracks") or []:
-                # Spotify bilinmeyen kimlik için dizide `null` döndürüyor.
-                if not item:
-                    continue
-                track = to_track(item)
-                result[track.provider_id] = track
-        return result
+        if not provider_ids:
+            return {}
+
+        semaphore = asyncio.Semaphore(TRACK_FETCH_CONCURRENCY)
+
+        async def fetch(provider_id: str) -> ProviderTrack | None:
+            async with semaphore:
+                # 404 = katalogda yok (parça kaldırılmış); tüm çağrıyı düşürmemeli.
+                payload = await self._client.get_json_optional(f"/v1/tracks/{provider_id}", {})
+            return to_track(payload) if payload else None
+
+        fetched = await asyncio.gather(*(fetch(i) for i in provider_ids))
+        return {t.provider_id: t for t in fetched if t is not None}
 
     async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]:
         q = build_query(query)

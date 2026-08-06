@@ -1,11 +1,15 @@
 """Spotify playlist yazımı.
 
-Yalnızca izin verilen uçlar: `POST /v1/users/{id}/playlists`,
-`PUT|POST /v1/playlists/{id}/tracks`.
+Uçlar Şubat 2026 migrasyonuna göre: `POST /v1/me/playlists` ve
+`PUT|POST /v1/playlists/{id}/items`.
 
-Playlist sahibi kullanıcı kimliği isteniyor çünkü Spotify'ın playlist oluşturma ucu
-`/v1/me/playlists` değil `/v1/users/{user_id}/playlists`. Kimlik 2A'dan beri
-`streaming_connections.provider_user_id`'de duruyor, ekstra `/v1/me` çağrısı yok.
+**Eski adresler artık 403 döndürüyor.** `POST /v1/users/{user_id}/playlists` kaldırıldı
+(karşılığı `/v1/me/playlists`) ve `.../tracks` uçları `.../items` olarak yeniden
+adlandırıldı. Canlı denemede eski adresler 403, yenileri 201/200 döndürdü. Kaynak:
+developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide
+
+Playlist sahibi kimliği **artık gerekmiyor**: `/v1/me/playlists` sahibi token'dan
+çıkarıyor.
 
 404, sınırda `TargetPlaylistMissing`'e çevriliyor: orkestrasyon Spotify'ı bilmemeli.
 """
@@ -33,11 +37,9 @@ class SpotifyPlaylistExporter:
     ) -> None:
         self._client = SpotifyClient(access_token, prefer_ipv4=prefer_ipv4, transport=transport)
 
-    async def create_playlist(
-        self, owner_id: str, title: str, description: str, *, public: bool
-    ) -> str:
+    async def create_playlist(self, title: str, description: str, *, public: bool) -> str:
         payload = await self._client.post_json(
-            f"/v1/users/{owner_id}/playlists",
+            "/v1/me/playlists",
             {"name": title, "description": description, "public": public},
         )
         return str(payload["id"])
@@ -56,12 +58,10 @@ class SpotifyPlaylistExporter:
         ] or [[]]
 
         try:
-            await self._client.put_json(
-                f"/v1/playlists/{playlist_id}/tracks", {"uris": batches[0]}
-            )
+            await self._client.put_json(f"/v1/playlists/{playlist_id}/items", {"uris": batches[0]})
             for batch in batches[1:]:
                 await self._client.post_json(
-                    f"/v1/playlists/{playlist_id}/tracks", {"uris": batch}
+                    f"/v1/playlists/{playlist_id}/items", {"uris": batch}
                 )
         except SpotifyNotFound as exc:
             raise TargetPlaylistMissing(playlist_id) from exc

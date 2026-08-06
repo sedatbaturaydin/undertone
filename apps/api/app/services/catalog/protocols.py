@@ -31,10 +31,13 @@ class CatalogProvider(Protocol):
 
 
 class PlaylistExporter(Protocol):
-    async def create_playlist(
-        self, owner_id: str, title: str, description: str, *, public: bool
-    ) -> str:
-        """Playlist açar ve sağlayıcı kimliğini döndürür."""
+    async def create_playlist(self, title: str, description: str, *, public: bool) -> str:
+        """Playlist açar ve sağlayıcı kimliğini döndürür.
+
+        Sahip kimliği parametre değil: sağlayıcı bunu access token'dan çıkarıyor. Apple
+        Music eklendiğinde de aynı olacak — "kimin adına" sorusunun cevabı her zaman
+        token.
+        """
         ...
 
     async def replace_tracks(self, playlist_id: str, provider_track_ids: list[str]) -> None:
