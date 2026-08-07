@@ -11,7 +11,7 @@ Son güncelleme: 2026-08-07
 > **Biten iş: Faz 2D — katalog doğrulama ve playlist export.** 2026-08-07'de gerçek
 > Spotify hesabıyla uçtan uca doğrulandı: **20/20 parça katalogda eşleşti**, playlist
 > hesapta oluştu, **dört kez arka arkaya aktarıldı ve kopya oluşmadı** (playlist'te hâlâ
-> 20 parça). 379 test geçiyor; lint, pyright ve alembic temiz. Faz 2 kapandı.
+> 20 parça). 385 test geçiyor; lint, pyright ve alembic temiz. Faz 2 kapandı.
 >
 > **Canlı deneme üç şeyi ortaya çıkardı** (ayrıntı 2D bölümünde):
 >
