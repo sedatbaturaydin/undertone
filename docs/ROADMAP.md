@@ -26,8 +26,9 @@ Son güncelleme: 2026-08-07
 > **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
 > ayarlı değil; 35 test `skipped`).
 >
-> **Sıradaki iş: Faz 3 — prompt analizi.** **Not:** Faz 3 LLM istiyor, `OPENAI_API_KEY`
-> boş ve bütçe kısıtı var — orada yerel model seçeneği değerlendirilmeli.
+> **Sıradaki iş: Faz 3 — prompt analizi.** `OPENAI_API_KEY` yüklendi ve canlı çağrıyla
+> doğrulandı (2026-08-07, $5 ön ödemeli bakiye, auto-recharge kapalı). Yerel model
+> ihtiyacı kalktı: iş başına maliyet ~$0.003, bakiye MVP'ye yeter.
 
 ## Özet
 
@@ -459,7 +460,16 @@ makinede ayarlı değil; 35 test `skipped`). `catalog_track_matches`'in kullanı
 **Kapsam:** Provider-soyut LLM gateway ve varsayılan OpenAI entegrasyonu, structured
 output şeması, prompt doğrulama, hatalı çıktı için deterministik fallback.
 
-**Durum:** Sıradaki. `OPENAI_API_KEY` boş; yerel model seçeneği değerlendirilmeli.
+**Durum:** Sıradaki. `OPENAI_API_KEY` yüklü ve canlı doğrulandı (2026-08-07): key
+geçerli, faturalandırma çalışıyor, $5 ön ödemeli bakiye, auto-recharge kapalı.
+
+**Doğrulamada çıkan bulgu — model seçimini etkiliyor.** Hesapta `gpt-5-mini/nano`,
+`gpt-4.1-mini/nano`, `gpt-4o-mini` erişilebilir. `gpt-5-mini` bir *reasoning* modeli:
+"Sadece 'ok' yaz" isteğine 74 çıktı token'ı harcadı, **64'ü görünmez reasoning**
+(çıktı fiyatından faturalanıyor) — ve `max_completion_tokens` küçükse bütçe reasoning'e
+gidip görünür yanıt **boş** dönebiliyor. Prompt-intent extraction gibi küçük bir görevde
+seçenekler: reasoning'i kısmak (`reasoning_effort`) ya da reasoning'siz `gpt-4.1-mini`.
+Karar Faz 3 tasarımında verilecek; `LLM_MODEL` bilinçli olarak hâlâ boş.
 
 **Hazır olan kararlar:** `TECH_STACK §6`. Endpoint'ler yalnızca `PromptInterpreter`
 arayüzünü bilir, OpenAI SDK'sına doğrudan bağlanılmaz. Çıktı `PromptIntent` Pydantic
