@@ -1,0 +1,8 @@
+{"prompt": "gece yürüyüşü için hüzünlü ama tamamen karanlık olmayan bir şey", "expected_any": ["melancholic", "nostalgic"], "forbidden": ["aggressive", "energetic"]}
+{"prompt": "spor salonunda beni gaza getirecek sert şeyler", "expected_any": ["aggressive", "energetic", "intense"], "forbidden": ["calm", "mellow"]}
+{"prompt": "40 şarkılık, çalışırken arkada dönecek sakin enstrümantal liste", "expected_any": ["calm", "mellow"], "forbidden": ["aggressive"], "expected_length": 40}
+{"prompt": "Phoebe Bridgers gibi ama daha umutlu şeyler", "expected_any": ["hopeful"], "expected_reference_artists": ["Phoebe Bridgers"]}
+{"prompt": "melancholic slowcore for a rainy late night drive", "expected_any": ["melancholic", "slowcore"], "forbidden": ["uplifting"]}
+{"prompt": "upbeat indie pop for a summer road trip with friends", "expected_any": ["uplifting", "energetic"], "forbidden": ["dark", "melancholic"]}
+{"prompt": "something dreamy and ambient to fall asleep to, no metal please", "expected_any": ["dreamy", "calm"], "expected_excluded_genres": ["metal"]}
+{"prompt": "nostalgic 90s alternative rock, nothing too heavy", "expected_any": ["nostalgic"], "forbidden": ["intense"]}

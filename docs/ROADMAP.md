@@ -8,27 +8,21 @@ Son güncelleme: 2026-08-07
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 2D — katalog doğrulama ve playlist export.** 2026-08-07'de gerçek
-> Spotify hesabıyla uçtan uca doğrulandı: **20/20 parça katalogda eşleşti**, playlist
-> hesapta oluştu, **dört kez arka arkaya aktarıldı ve kopya oluşmadı** (playlist'te hâlâ
-> 20 parça). 385 test geçiyor; lint, pyright ve alembic temiz. Faz 2 kapandı.
+> **Biten iş: Faz 3 — prompt analizi.** 2026-08-08'de tamamlandı ve canlı doğrulandı.
+> Kullanıcının serbest metni OpenAI structured output ile 53 etiketlik kontrollü
+> ontology'ye çevriliyor, `parsed_intent_json` doluyor, hata/anahtarsızlıkta
+> deterministik fallback üretimi ayakta tutuyor. **Golden canlı test ilk koşumda
+> 8/8** (4 TR / 4 EN): sıfır fallback, sıfır ontology dışı etiket. Uçtan uca: gerçek
+> Supabase token'ı → API → OpenAI → DB. Ölçülen maliyet: 750 girdi / 113 çıktı token,
+> 2.1 sn, **~$0.0005/üretim**.
 >
-> **Canlı deneme üç şeyi ortaya çıkardı** (ayrıntı 2D bölümünde):
+> **Kalan doğrulama boşluğu (Faz 2'den taşınıyor):** SQL entegrasyon testleri atlanıyor
+> (`TEST_DATABASE_URL` ayarlı değil; 36 test `skipped`).
 >
-> 1. **Spotify'ın Şubat 2026 migrasyonu** kullandığımız dört uçtan üçünü kaldırmış ya da
->    yeniden adlandırmış; hepsi `403` veriyordu. Düzeltildi.
-> 2. **Gizli playlist oluşturmanın API yolu yok.** `public: false` gönderilse de playlist
->    herkese açık oluşuyor. Kullanıcı artık açıkça uyarılıyor.
-> 3. **Testler bunu yakalayamazdı:** hepsi `MockTransport` ile kendi varsayımlarımızı
->    doğruluyor. Capability probe bu yüzden 2D uçlarını da kapsayacak şekilde
->    genişletildi ve canlıda doğrulandı (`track_read` + `playlist_write`).
->
-> **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
-> ayarlı değil; 35 test `skipped`).
->
-> **Sıradaki iş: Faz 3 — prompt analizi.** `OPENAI_API_KEY` yüklendi ve canlı çağrıyla
-> doğrulandı (2026-08-07, $5 ön ödemeli bakiye, auto-recharge kapalı). Yerel model
-> ihtiyacı kalktı: iş başına maliyet ~$0.003, bakiye MVP'ye yeter.
+> **Sıradaki iş: Faz 4 — recommendation engine.** Bütün girdileri hazır:
+> `parsed_intent_json` (Faz 3), zenginleştirilmiş sanatçı metadata'sı (2C),
+> `listening_snapshots` (2B), katalog doğrulama ve export (2D). `DESIGN_NOTES §1`'in
+> altı skor bileşeni tasarım için bekliyor.
 
 ## Özet
 
@@ -36,7 +30,7 @@ Son güncelleme: 2026-08-07
 |---|---|---|---|
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
 | 2 | Provider ve metadata entegrasyonu | **Tamamlandı** | 2026-08-07 |
-| 3 | Prompt analizi | Başlanmadı | — |
+| 3 | Prompt analizi | **Tamamlandı** | 2026-08-08 |
 | 4 | Recommendation engine | Başlanmadı | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
 | 6 | Stabilizasyon | Başlanmadı | — |
@@ -455,29 +449,66 @@ makinede ayarlı değil; 35 test `skipped`). `catalog_track_matches`'in kullanı
 
 ---
 
-## Faz 3 — Prompt analizi
+## Faz 3 — Prompt analizi ✅ (bitti: 2026-08-08)
 
-**Kapsam:** Provider-soyut LLM gateway ve varsayılan OpenAI entegrasyonu, structured
-output şeması, prompt doğrulama, hatalı çıktı için deterministik fallback.
+| Madde | Nerede |
+|---|---|
+| `PromptIntent` şeması (`source`, `IntensityShape` enum) | `app/schemas/intent.py` |
+| LLM gateway arayüzü | `app/services/llm/protocols.py` |
+| Ontology'den strict JSON Schema + savunmalı dönüşüm | `app/services/llm/schema.py` |
+| OpenAI yorumlayıcısı (httpx, retry, fallback) | `app/services/llm/openai.py` |
+| Deterministik fallback | `app/services/llm/fallback.py` |
+| Kullanıcı başına rate limit | `app/core/ratelimit.py` |
+| Endpoint bağlama + intent kalıcılığı | `app/api/v1/generations.py`, `app/repositories/sql.py` |
+| Golden canlı değerlendirme | `tests/golden_prompts.jsonl`, `tests/test_llm_golden.py` |
 
-**Durum:** Sıradaki. `OPENAI_API_KEY` yüklü ve canlı doğrulandı (2026-08-07): key
-geçerli, faturalandırma çalışıyor, $5 ön ödemeli bakiye, auto-recharge kapalı.
+Spec ve plan: `docs/superpowers/specs/2026-08-08-faz3-prompt-analizi-design.md`,
+`docs/superpowers/plans/2026-08-08-faz3-prompt-analizi.md`.
 
-**Doğrulamada çıkan bulgu — model seçimini etkiliyor.** Hesapta `gpt-5-mini/nano`,
-`gpt-4.1-mini/nano`, `gpt-4o-mini` erişilebilir. `gpt-5-mini` bir *reasoning* modeli:
-"Sadece 'ok' yaz" isteğine 74 çıktı token'ı harcadı, **64'ü görünmez reasoning**
-(çıktı fiyatından faturalanıyor) — ve `max_completion_tokens` küçükse bütçe reasoning'e
-gidip görünür yanıt **boş** dönebiliyor. Prompt-intent extraction gibi küçük bir görevde
-seçenekler: reasoning'i kısmak (`reasoning_effort`) ya da reasoning'siz `gpt-4.1-mini`.
-Karar Faz 3 tasarımında verilecek; `LLM_MODEL` bilinçli olarak hâlâ boş.
+**Doğrulandı.** 426 test geçiyor (418 birim/API + 8 golden). Golden canlı test **ilk
+koşumda 8/8** (4 TR / 4 EN, 19.5 sn): schema adherence %100 (sıfır fallback), ontology
+dışı etiket 0, "40 şarkılık" → `playlist_length=40`, "Phoebe Bridgers gibi" →
+`reference_artists`, "no metal please" → `excluded_genres=[metal]`. Uçtan uca gerçek
+zincir: Supabase imzalı token → `POST /generations` → OpenAI → `{calm: 0.9,
+nostalgic: 0.9}` + prompt'taki "12 şarkılık" yakalandı → `parsed_intent_json` DB'de
+`source=openai` ile duruyor. Ölçülen: **750 girdi / 113 çıktı token, 2.1 sn,
+~$0.0005/üretim** — spec §10'un "enum şema girdiyi şişirir mi" riski boş çıktı.
 
-**Hazır olan kararlar:** `TECH_STACK §6`. Endpoint'ler yalnızca `PromptInterpreter`
-arayüzünü bilir, OpenAI SDK'sına doğrudan bağlanılmaz. Çıktı `PromptIntent` Pydantic
-şemasına uymak zorundadır ve `semantic_tags` yalnızca
-`packages/domain-data/music_ontology.v1.json` içindeki değerleri içerebilir.
+**Tasarım kararları ve gerekçeleri:**
 
-**Bağlantı noktası:** `generation_requests.parsed_intent_json` kolonu bu faz için
-hazır bekliyor (şu an null).
+- **Kullanıcı kararları (2026-08-08):** istemci düz **httpx** (yeni bağımlılık yok,
+  tüm dış servislerle aynı desen), model **gpt-4.1-mini** (reasoning'siz: öngörülebilir
+  fatura, boş-yanıt tuzağı yok; `LLM_MODEL` config, geçiş tek satır + golden koşumu).
+- **Bilinmeyen etiket sorunu şemada çözüldü.** Strict mod serbest sözlüğe izin vermiyor;
+  bu kısıt avantaja çevrildi: `semantic_tags` LLM tarafında 53 kanonik etiketlik
+  **enum'lu** `{tag, weight}` dizisi — model ontology dışı etiket üretemiyor. Enum'lar
+  koda gömülü değil, çalışma anında `music_ontology.v2.json`'dan kurulur.
+- **Savunma katmanı yine de var** (alias → at-ve-logla, kıskaçlar, sanatçı listesi
+  temizliği): "model şemaya uydu" varsayımı dış sisteme ait — 2D'nin dersi.
+- **`interpret` hata fırlatmaz.** Sağlayıcı hatası/zaman aşımı/şema ihlali/anahtarsızlık
+  → `source="fallback"` işaretli nötr intent; üretim düşmez (MVP §8.10). `source`
+  alanı TECH_STACK şemasında yoktu — MVP §11'in "LLM parse hata oranı" metriği için
+  eklendi (kasıtlı sapma).
+- **Rate limit LLM çağrısından önce** (korunan şey maliyet): kullanıcı başına dk'da 5,
+  süreç içi kayan pencere; reddedilen istek pencereye yazılmıyor (yoksa spam kullanıcı
+  süresiz kilitlenirdi). Gerçek dağıtık limit Faz 6.
+- **`playlist_length` çakışması:** istekteki değer varsayılan; kullanıcı prompt'ta sayı
+  verdiyse LLM'inki kazanır (strict modda opsiyonellik `integer|null`).
+- **Anahtarsız `pnpm api:dev` çalışmaya devam ediyor:** interpreter dependency'si `None`
+  → doğrudan fallback (Faz 1'den beri süren ilke).
+- **Ham prompt loglanmıyor** (TECH_STACK §6.5); loglanan model, token sayıları, süre.
+  LLM'e giden tek metin kullanıcının kendi prompt'u — dinleme verisinden sanatçı/parça
+  adı gitmiyor (Spotify ToS §IV.2.1.a).
+
+**Faz 4'ü etkileyen notlar:**
+
+- `PromptIntent.intensity_curve.shape` beş değerli enum (`flat`, `gradual_rise`,
+  `gradual_fall`, `peak_middle`, `wave`) — sıralama (sequencing, TECH_STACK §5.7)
+  bunu `intensity_map.v1.json` ile birlikte tüketecek.
+- `semantic_tags` boş fallback intent'te `prompt_similarity` nötr skora düşmeli
+  (MVP §8.6) — skorlama bunu varsaymalı.
+- Uygulama INFO loglarını basmıyor (kök logger yapılandırılmamış); `llm intent`
+  token/süre satırları Faz 6'nın structured logging'iyle görünür olacak.
 
 ---
 
