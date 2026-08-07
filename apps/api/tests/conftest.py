@@ -124,6 +124,20 @@ def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {make_token()}"}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_generation_limiter() -> None:
+    """Modül seviyesi limiter süreç ömürlü; her test temiz pencereyle başlar.
+
+    Testler aynı TEST_USER_ID'yi paylaşıyor — sıfırlanmazsa oturumdaki 6.
+    `POST /generations` (hangisi olursa) 429 alır ve alakasız bir test sıraya
+    bağlı kırılır.
+    """
+    from app.api.v1 import generations as generations_module
+    from app.core.ratelimit import SlidingWindowLimiter
+
+    generations_module._limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
+
+
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 

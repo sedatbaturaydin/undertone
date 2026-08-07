@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # doğrular — code'un başka bir istemciye yönlendirilmesine karşı ikinci savunma.
     spotify_redirect_uris: list[str] = Field(default_factory=list)
 
-    # --- LLM (opsiyonel; Faz 4) ---
+    # --- LLM (Faz 3: prompt analizi) ---
     llm_provider: str = "openai"
     llm_model: str | None = None
     openai_api_key: str | None = None

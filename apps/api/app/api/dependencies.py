@@ -45,6 +45,8 @@ from app.repositories.sql import (
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
+from app.services.llm.openai import OpenAIPromptInterpreter
+from app.services.llm.protocols import PromptInterpreter
 from app.services.spotify.oauth import SpotifyOAuthClient
 from app.services.spotify.tokens import SpotifyTokenManager
 
@@ -169,6 +171,25 @@ CatalogMatchRepoDep = Annotated[
     CatalogMatchRepository, Depends(get_catalog_match_repository)
 ]
 PlaylistRepoDep = Annotated[PlaylistRepository, Depends(get_playlist_repository)]
+
+
+# LLM_MODEL boşken kullanılacak model. Kullanıcı kararı (2026-08-08): reasoning'siz,
+# öngörülebilir fatura. Değiştirmek .env'de tek satır.
+DEFAULT_LLM_MODEL = "gpt-4.1-mini"
+
+
+def get_prompt_interpreter(settings: SettingsDep) -> PromptInterpreter | None:
+    """Anahtar yoksa None; endpoint fallback intent üretir (anahtarsız dev çalışır)."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIPromptInterpreter(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+PromptInterpreterDep = Annotated[PromptInterpreter | None, Depends(get_prompt_interpreter)]
 
 
 def get_token_cipher(settings: SettingsDep) -> TokenCipher | None:
