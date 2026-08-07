@@ -614,3 +614,38 @@ async def test_sql_delete_user_cascades_to_snapshots(sql_snapshots) -> None:
     await users.delete_user(USER_A)
 
     assert await snapshots.last_captured_at(USER_A, "spotify") is None
+
+
+# --- Faz 3: parsed_intent kalıcılığı -------------------------------------------------
+
+
+async def test_parsed_intent_survives_memory_roundtrip(repos) -> None:
+    from app.services.llm.fallback import fallback_intent
+
+    _, generations = repos
+    generation = make_generation()
+    generation.parsed_intent = fallback_intent(25)
+
+    await generations.create(USER_A, generation)
+    found = await generations.get(USER_A, generation.id)
+
+    assert found is not None
+    assert found.parsed_intent is not None
+    assert found.parsed_intent.source.value == "fallback"
+
+
+@requires_db
+async def test_parsed_intent_survives_sql_roundtrip(sql_repos) -> None:
+    """JSONB kolonuna yazılıp Pydantic'e geri yükleniyor — tip kaybı yok."""
+    from app.services.llm.fallback import fallback_intent
+
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, "a@example.com")
+    generation = make_generation()
+    generation.parsed_intent = fallback_intent(30)
+
+    await generations.create(USER_A, generation)
+    found = await generations.get(USER_A, generation.id)
+
+    assert found is not None
+    assert found.parsed_intent == generation.parsed_intent

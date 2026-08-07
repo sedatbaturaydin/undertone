@@ -31,6 +31,7 @@ from app.models import (
 )
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
+from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
 from app.services.metadata.models import (
@@ -78,6 +79,11 @@ def _to_schema(row: GenerationRequest) -> Generation:
         created_at=row.created_at,
         completed_at=row.completed_at,
         playlist=playlist,
+        parsed_intent=(
+            PromptIntent.model_validate(row.parsed_intent_json)
+            if row.parsed_intent_json
+            else None
+        ),
         # Faz 1: üretim hâlâ sahte. Gerçek boru hattı geldiğinde bu alan
         # generation_requests'e kolon olarak taşınacak.
         is_stub=True,
@@ -125,6 +131,11 @@ class SqlGenerationRepository:
             status=generation.status.value,
             created_at=generation.created_at.astimezone(UTC),
             completed_at=generation.completed_at,
+            parsed_intent_json=(
+                generation.parsed_intent.model_dump(mode="json")
+                if generation.parsed_intent is not None
+                else None
+            ),
         )
         if generation.playlist is not None:
             request.playlist = GeneratedPlaylist(

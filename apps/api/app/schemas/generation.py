@@ -11,6 +11,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, computed_field
 
+from app.schemas.intent import PromptIntent
+
 
 class GenerationStatus(StrEnum):
     pending = "pending"
@@ -66,5 +68,8 @@ class Generation(BaseModel):
     created_at: datetime
     completed_at: datetime | None = None
     playlist: Playlist | None = None
+    # Faz 3: LLM'in (ya da fallback'in) çıkardığı intent. Faz 4 bunu okuyacak;
+    # API yanıtında da taşınıyor ki uçtan uca doğrulama tarayıcıdan yapılabilsin.
+    parsed_intent: PromptIntent | None = None
     # Faz 1 uyarısı: sahte veri; gerçek metadata/skorlama Faz 3-5'te gelir.
     is_stub: bool = False
