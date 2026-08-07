@@ -12,7 +12,7 @@ import pytest
 
 from app.services.catalog.models import CatalogQuery
 from app.services.spotify.catalog import SpotifyCatalogProvider
-from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.errors import SpotifyForbidden, SpotifyUnavailable
 
 TRACK_JSON = {
     "id": "track-1",
@@ -142,11 +142,15 @@ async def test_non_200_raises_unavailable() -> None:
         await make_provider(handler).get_tracks(["track-1"])
 
 
-async def test_forbidden_on_track_read_raises_unavailable() -> None:
-    """403 sessizce yutulmamalı: kaldırılmış bir uca gidildiğinin tek sinyali bu."""
+async def test_forbidden_on_track_read_raises_forbidden() -> None:
+    """403 sessizce yutulmamalı: kaldırılmış bir uca gidildiğinin tek sinyali bu.
+
+    `SpotifyForbidden`, `SpotifyUnavailable`'ın alt tipi: özel ele almayan çağıranlar
+    yine 502 yoluna düşer, ele alanlar kalıcı reddi ayırt eder.
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"error": {"status": 403, "message": "Forbidden"}})
 
-    with pytest.raises(SpotifyUnavailable):
+    with pytest.raises(SpotifyForbidden):
         await make_provider(handler).get_tracks(["track-1"])

@@ -33,6 +33,7 @@ from app.services.playlists.errors import NoTracksResolved, PlaylistNotFound
 from app.services.playlists.export import ExportOutcome, PlaylistExportService
 from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.errors import (
+    SpotifyForbidden,
     SpotifyNotConnected,
     SpotifyReauthRequired,
     SpotifyUnavailable,
@@ -123,6 +124,13 @@ async def export_to_spotify(
             # `HTTP_422_UNPROCESSABLE_ENTITY` bu Starlette sürümünde deprecated.
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Playlist'teki hiçbir parça Spotify katalogunda bulunamadı",
+        ) from exc
+    except SpotifyForbidden as exc:
+        # `SpotifyUnavailable`'dan ÖNCE: alt tipi ve kalıcı bir erişim reddi. "Sonra
+        # tekrar dene" demek kullanıcıyı boşuna uğraştırır (2D canlı denemesinin dersi).
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Spotify bu işleme izin vermiyor; uygulamanın API erişimi kısıtlanmış olabilir",
         ) from exc
     except SpotifyUnavailable as exc:
         raise HTTPException(

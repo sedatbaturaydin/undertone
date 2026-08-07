@@ -12,10 +12,17 @@ from typing import Any
 
 import httpx
 
-from app.services.spotify.errors import SpotifyNotFound, SpotifyUnavailable
+from app.services.spotify.errors import SpotifyForbidden, SpotifyNotFound, SpotifyUnavailable
 from app.services.spotify.http import build_client, send_with_retry
 
 API_BASE_URL = "https://api.spotify.com"
+
+
+def _status_error(path: str, status_code: int) -> SpotifyUnavailable:
+    """2xx dışı durumu hataya çevirir; 403 kalıcı erişim sorunu olarak ayrışır."""
+    if status_code == httpx.codes.FORBIDDEN:
+        return SpotifyForbidden(f"Spotify {path} çağrısını reddetti (403)")
+    return SpotifyUnavailable(f"Spotify {path} çağrısı {status_code} döndü")
 
 
 @dataclass(frozen=True)
@@ -59,7 +66,7 @@ class SpotifyClient:
             self._client, lambda client: client.get(f"{API_BASE_URL}{path}", params=params)
         )
         if response.status_code != httpx.codes.OK:
-            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+            raise _status_error(path, response.status_code)
         return response.json()
 
     async def get_json_optional(
@@ -76,7 +83,7 @@ class SpotifyClient:
         if response.status_code == httpx.codes.NOT_FOUND:
             return None
         if response.status_code != httpx.codes.OK:
-            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+            raise _status_error(path, response.status_code)
         return response.json()
 
     async def _write(
@@ -99,7 +106,7 @@ class SpotifyClient:
         if response.status_code == httpx.codes.NOT_FOUND:
             raise SpotifyNotFound(f"Spotify {path} kaynağı bulunamadı")
         if response.status_code not in expected:
-            raise SpotifyUnavailable(f"Spotify {path} çağrısı {response.status_code} döndü")
+            raise _status_error(path, response.status_code)
         # Spotify bazı yazma uçlarında boş gövde döndürüyor; JSON bekleyen çağıran yok.
         if not response.content:
             return {}
@@ -122,6 +129,19 @@ class SpotifyClient:
         expected: tuple[int, ...] = (httpx.codes.OK, httpx.codes.CREATED),
     ) -> dict[str, Any]:
         return await self._write("PUT", path, body, expected)
+
+    async def probe_write(self, path: str, body: dict[str, Any]) -> int:
+        """Yazma ucunun durum kodunu döndürür; ağ hatasında 0.
+
+        Çağıran (capability probe) gövdeyi kasıtlı geçersiz kuruyor, yani buradan asla
+        gerçek bir yazma çıkmıyor — sadece yetkinin reddedilip reddedilmediği ölçülüyor.
+        """
+        try:
+            async with self._client() as client:
+                response = await client.post(f"{API_BASE_URL}{path}", json=body)
+        except httpx.HTTPError:
+            return 0
+        return response.status_code
 
     async def probe(self, path: str, params: dict[str, str | int]) -> int:
         """Endpoint'in durum kodunu döndürür; ağ hatasında 0.

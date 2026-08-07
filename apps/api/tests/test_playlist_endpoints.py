@@ -267,6 +267,36 @@ async def test_export_public_requires_public_scope(
     assert response.status_code == 409
 
 
+async def test_export_forbidden_write_maps_to_403_not_retry(
+    client: TestClient, auth_headers, repos, catalog_repos, monkeypatch
+) -> None:
+    """Kalıcı erişim reddi (Şubat 2026 senaryosu) "sonra tekrar dene" olarak sunulmamalı.
+
+    Arama çalışıyor ama playlist yazma 403 — 2026-08-07 canlı denemesinde yaşananın
+    aynısı. Beklenen: 502 değil 403, çünkü tekrar denemek işe yaramaz.
+    """
+
+    def forbidden_write(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/search":
+            return httpx.Response(200, json={"tracks": {"items": [TRACK_JSON]}})
+        if request.method in ("POST", "PUT"):
+            return httpx.Response(403, json={"error": {"status": 403, "message": "Forbidden"}})
+        return httpx.Response(404, json={})
+
+    patch_spotify(monkeypatch, forbidden_write)
+
+    _, generations, connections, _ = repos
+    await generations.create(TEST_USER_ID, make_generation())
+    await connections.upsert(TEST_USER_ID, make_connection())
+
+    response = client.post(
+        f"/api/v1/playlists/{PLAYLIST_ID}/export/spotify", headers=auth_headers, json={}
+    )
+
+    assert response.status_code == 403
+    assert "izin vermiyor" in response.json()["detail"]
+
+
 async def test_export_upstream_failure_never_silently_succeeds(
     client: TestClient, auth_headers, repos, catalog_repos, monkeypatch
 ) -> None:

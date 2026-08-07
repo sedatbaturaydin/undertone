@@ -20,7 +20,8 @@ Son güncelleme: 2026-08-07
 > 2. **Gizli playlist oluşturmanın API yolu yok.** `public: false` gönderilse de playlist
 >    herkese açık oluşuyor. Kullanıcı artık açıkça uyarılıyor.
 > 3. **Testler bunu yakalayamazdı:** hepsi `MockTransport` ile kendi varsayımlarımızı
->    doğruluyor. Capability probe'un 2D uçlarını kapsaması açık iş.
+>    doğruluyor. Capability probe bu yüzden 2D uçlarını da kapsayacak şekilde
+>    genişletildi ve canlıda doğrulandı (`track_read` + `playlist_write`).
 >
 > **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
 > ayarlı değil; 35 test `skipped`).
@@ -344,8 +345,18 @@ backfill'in maliyeti "50 parça = 1 çağrı"dan "parça başına 1 çağrı"ya 
 **Testler bunu neden yakalayamadı.** 2D'nin tüm Spotify testleri `httpx.MockTransport`
 kullanıyor; sahte sunucu, kodun gittiği yolları doğruluyordu. Yani testler Spotify'ın
 sözleşmesini değil **bizim varsayımımızı** doğruladı ve yeşil kaldı. Ders: dış sağlayıcı
-sözleşmesi yalnızca canlı çağrıyla doğrulanır. Bu yüzden 2A'nın capability probe'unun
-2D uçlarını da kapsaması gerekiyor — açık iş.
+sözleşmesi yalnızca canlı çağrıyla doğrulanır.
+
+**Capability probe bu yüzden genişletildi (kapandı, 2026-08-07).** Probe artık 2D'nin
+dayandığı iki ucu da yokluyor: `track_read` (sabit bir parça kimliğiyle `GET
+/v1/tracks/{id}`; 404 de "erişim var" sayılır çünkü ölçülen şey uca erişim) ve
+`playlist_write`. Yazma ucu yan etkisiz problanıyor: **kasıtlı geçersiz gövde** (`name`
+alanı yok) gönderiliyor — yetki reddedilirse 403, yetki geçilirse 400 "Missing required
+field: name" dönüyor ve hiçbir şey oluşmuyor; canlıda doğrulandı. Böylece bu sınıf erişim
+kaybı artık export anında değil **bağlantı anında** görünür. Ayrıca 403 artık ayrı bir
+hata tipi (`SpotifyForbidden`): kullanıcıya "sonra tekrar dene" yerine "Spotify bu işleme
+izin vermiyor" deniyor, çünkü kalıcı bir reddi geçici gibi sunmak kullanıcıyı boşuna
+uğraştırır.
 
 **Gizli playlist oluşturulamıyor.** `public: false` gönderiliyor, create yanıtı da
 `false` diyor, ama playlist geri okununca `public: true` ve arayüzde "Public Playlist"

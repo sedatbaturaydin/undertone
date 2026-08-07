@@ -106,8 +106,9 @@ sebebi doğruladı:
 **Bunu neden testler yakalamadı:** hepsi `httpx.MockTransport` kullanıyor ve sahte
 sunucu benim yazdığım yolları doğruluyordu. Yani testler Spotify'ın sözleşmesini değil
 **kendi varsayımımı** doğruladı. Ders: dış sağlayıcı sözleşmesi yalnızca canlı çağrıyla
-doğrulanır; bu yüzden Faz 2A'dan beri var olan capability probe'un 2D uçlarını da
-kapsaması gerekiyor (bkz. §10 açık iş).
+doğrulanır. Bu yüzden capability probe 2D uçlarını da kapsayacak şekilde genişletildi:
+`track_read` ve `playlist_write` (kasıtlı geçersiz gövdeyle, yan etkisiz — 400 "yetki
+geçildi" kanıtı, 403 red). Canlıda doğrulandı, 2026-08-07.
 
 ## 3. Çözümleme (`app/services/catalog/resolver.py`)
 

@@ -150,6 +150,8 @@ const SKIP_REASONS: Record<SkipReason, string> = {
 
 function exportErrorMessage(error: Error): string {
   if (error instanceof ApiError) {
+    // 403 kalıcı bir erişim reddi (Spotify uç kısıtı); "tekrar dene" dememek kasıtlı.
+    if (error.status === 403) return 'Spotify bu işleme izin vermiyor. Tekrar denemek işe yaramaz.';
     if (error.status === 409) return 'Spotify hesabını Ayarlar > Entegrasyonlar’dan bağla.';
     if (error.status === 422) return 'Bu playlist’teki hiçbir parça Spotify’da bulunamadı.';
     if (error.status === 502) return 'Spotify şu anda yanıt vermiyor, sonra tekrar dene.';

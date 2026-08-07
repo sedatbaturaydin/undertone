@@ -24,6 +24,17 @@ class SpotifyUnavailable(SpotifyError):
     """Spotify 5xx döndü, zaman aşımına uğradı veya rate limit'te ısrar etti. → 502"""
 
 
+class SpotifyForbidden(SpotifyUnavailable):
+    """Spotify isteği 403 ile reddetti: kalıcı bir erişim sorunu, tekrar denemek boşuna.
+
+    2D canlı denemesinin dersi: Şubat 2026'da kaldırılan uçlar 403 veriyor ve bu
+    `SpotifyUnavailable`'a düşünce kullanıcıya "sonra tekrar dene" deniyordu — yanlış.
+    `SpotifyUnavailable`'dan türemesi kasıtlı: özel olarak ele almayan her çağıran onu
+    yine geçici hata gibi 502'ye düşürür (güvenli varsayılan), ele almak isteyen ise
+    önce bunu yakalar. → 403
+    """
+
+
 class SpotifyNotConnected(SpotifyError):
     """Kullanıcının aktif Spotify bağlantısı yok. → 409"""
 
