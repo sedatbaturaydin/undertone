@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "description": "Parça düzeyi sürüm sinyallerinin sanatçı vektörüne uyguladığı deltalar. Yalnızca music_ontology.v2.json'daki mevcut 53 etikete dokunur; yeni boyut tanımlamaz. Değerler kalibre edilmemiş başlangıç değerleri — Faz 6 golden dataset ile ayarlayacak.",
+  "confidence_penalty": 0.85,
+  "penalty_rationale": "Sinyaller yalnızca ad sezgisinden geliyor ve gürültülü. Vektörü değiştirdiysek ona daha az güveniyoruz.",
+  "modifiers": {
+    "acoustic": {
+      "calm": 0.35,
+      "mellow": 0.30,
+      "intimate": 0.25,
+      "intense": -0.40,
+      "energetic": -0.30
+    },
+    "live": {
+      "energetic": 0.25,
+      "uplifting": 0.20,
+      "focus": -0.30,
+      "study": -0.30,
+      "sleep": -0.35
+    },
+    "remix": {
+      "electronic": 0.35,
+      "driving": 0.30,
+      "party": 0.25
+    },
+    "instrumental": {
+      "focus": 0.25,
+      "study": 0.25
+    },
+    "demo": {
+      "lo_fi": 0.30,
+      "intimate": 0.20
+    }
+  }
+}
