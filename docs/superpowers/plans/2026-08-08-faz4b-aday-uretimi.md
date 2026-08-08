@@ -21,6 +21,10 @@ Spec: `docs/superpowers/specs/2026-08-08-faz4b-aday-uretimi-design.md`
 - **Migration yok.** Bu faz şemaya dokunmuyor.
 - **Türkçe**: kod yorumları, docstring'ler ve kullanıcıya dönen mesajlar Türkçe; kod tanımlayıcıları İngilizce.
 - Doğrulama komutları: `pnpm api:test`, `pnpm -r lint`, `pnpm -r typecheck`.
+- **`ruff format` ÇALIŞTIRMA.** CI yalnızca `ruff check`, `pyright` ve `pytest` koşuyor
+  (`.github/workflows/ci.yml`); biçimlendirme dayatılmıyor ve bu kod tabanı elle
+  sarmalanmış. Düz `ruff format .` 30 dosyayı (4A kaynakları ve migration'lar dahil)
+  yeniden biçimlendiriyor — Task 5 sırasında bir kez oldu ve geri alındı.
 - **`uv run pyright 2>&1 | tail -1` kullanma** — boru hattı çıkış kodunu yutuyor ve 4A'da hatalı commit'e yol açtı. `uv run pyright` çıplak çalıştırılır.
 
 ---
@@ -1960,7 +1964,7 @@ Expected: tüm testler geçiyor
 - [ ] **Step 6: Lint ve tip kontrolü**
 
 ```bash
-cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pyright
+cd apps/api && uv run ruff check . && uv run pyright
 ```
 
 Expected: sıfır hata. (`| tail -1` **kullanma** — çıkış kodunu yutuyor.)
@@ -2096,7 +2100,7 @@ Expected: yeni dört iddia PASS **ve 4A'nın mevcut dokuz iddiası da PASS**.
 - [ ] **Step 3: Full suite + lint + typecheck**
 
 ```bash
-cd apps/api && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run pyright
+cd apps/api && uv run pytest -q && uv run ruff check . && uv run pyright
 ```
 
 Expected: hepsi temiz
