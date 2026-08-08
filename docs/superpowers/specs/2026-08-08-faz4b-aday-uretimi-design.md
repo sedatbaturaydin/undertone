@@ -80,6 +80,7 @@ app/services/generation/                [YENİ paket — I/O ve orkestrasyon]
   pipeline.py                YENİ   uçtan uca akış; stub_generator'ın yerini alır
   errors.py                  YENİ
 
+app/repositories/{protocols,memory,sql}.py  confidence_by_provider_id()  YENİ metot
 app/services/catalog/matching.py        extract_version_signals()  YENİ fonksiyon
 app/services/music/models.py            ProviderTrack + album_type/release_date/explicit
 app/services/spotify/normalize.py       yeni alanları okuma
@@ -104,6 +105,12 @@ POST /generations
           İki tablo gerekli: adaylar Spotify artist id taşıyor, metadata MBID
           anahtarlı. artist_identities aradaki köprü; mbid'i NULL olan satır
           (negatif cache) etiketsiz sanatçı demek, hata değil.
+
+          PLAN YAZARKEN BULUNAN EKSİK: depoda `tags_by_provider_id` var ama
+          confidence'ın karşılığı yok. Confidence'sız `build_profile` her sanatçıya
+          0.0 verir ve `taste` toplamı `weight × tag_weight × confidence` olduğu için
+          zevk vektörü tamamen boşalır — motor sessizce çalışır ama zevki hiç
+          dikkate almaz. `confidence_by_provider_id` eklenmesi zorunlu.
        4. profile.build_profile()                  → UserProfile              [SAF]
        5. candidates.collect(token, profile, intent, budget)
                                                    → RawCandidate[]           [Spotify I/O]
