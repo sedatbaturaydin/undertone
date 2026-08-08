@@ -4,26 +4,32 @@
 olduğumuzu takip eder. Bir faz tamamlandığında buradaki maddeler kanıtla (dosya yolu, test
 komutu) işaretlenir.
 
-Son güncelleme: 2026-08-08
+Son güncelleme: 2026-08-09
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 4A — öneri motoru çekirdeği.** 2026-08-08'de tamamlandı. Beş
-> bileşenli skorlama, MMR çeşitlilik, semantik intensity sıralaması — hepsi saf Python
-> paketi (ağ yok, DB yok, deterministik). **503 test geçiyor**; lint, pyright temiz.
+> **Biten iş: Faz 4B — aday üretimi, parça düzeyi semantik, motor bağlandı.**
+> 2026-08-09'da tamamlandı. `POST /generations` artık Spotify katalog okumalarından
+> (`artists/{id}/albums` → `albums/{id}/tracks`, `search`, kayıtlı şarkılar) gerçek
+> aday üretiyor, adayları parça düzeyinde ayrıştırıyor (sürüm sinyalleri: acoustic,
+> live, remix, instrumental, demo) ve 4A'nın saf motoruna bağlıyor. `stub_generator`
+> silindi. **572 test geçiyor**, 47 skipped; `ruff` ve `pyright` temiz.
 >
-> **Ölçüm üç doküman varsayımını çürüttü** (ayrıntı 4A bölümünde): Spotify `popularity`
-> alanını kaldırmış (`popularity_fit` veri kaynaksız kaldı), Last.fm'in yerine
-> düşünülen co-occurrence grafiği dejenere çıktı, ve `artists/{id}/top-tracks` ucu
-> kaldırılmış (403) — sonuncusu 4B'nin aday üretimini şekillendiriyor.
+> **Bekleyen doğrulama var, atlanmadı — bilinçli olarak ertelendi** (ayrıntı Faz 4B
+> bölümünde): gerçek Spotify hesabıyla uçtan uca doğrulama ve `candidate_config.v1.json`
+> bütçe sabitlerinin ölçüme göre kalibrasyonu, gerçek bir kullanıcı hesabı ve
+> interaktif OAuth gerektirdiği için bu turda yapılmadı.
 >
-> **Sıradaki iş: Faz 4B — aday üretimi ve bağlama.** Spotify katalog okumalarıyla aday
-> üretmek (`artists/{id}/albums` → `albums/{id}/tracks`, `search`, kayıtlı şarkılar),
-> motoru gerçek üretim akışına bağlamak ve `stub_generator`'ı emekliye ayırmak.
-> `CandidateTrack` sözleşmesi 4A'da tanımlandı ve bekliyor.
+> **Sıradaki iş: Faz 4C — taste cluster, profil onayı, correction sinyalleri.**
+> Kullanıcı zevkini saf Python k-means ile kümeleme (kullanıcı kararı: scikit-learn
+> eklenmeyecek), mobilde profil onay ekranı, kullanıcı düzeltme sinyalleri
+> (`user_feedback`'e giden yolun bir parçası) ve MusicBrainz artist relationship
+> uçlarından (`related-artists` 403 olduğu için gerçekten yeni sanatçıya açılan kapı)
+> aday üretimi. Kapsam tasarım belgesi §1.1'de (4B'nin bilerek dışarıda bıraktıkları).
 >
 > **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
-> ayarlı değil; 44 test `skipped`).
+> ayarlı değil; 47 test `skipped`) — Task 7'nin `confidence_by_provider_id` SQL
+> implementasyonu dahil, gerçek Postgres'e karşı hiç çalıştırılmadı.
 
 ## Özet
 
@@ -32,7 +38,7 @@ Son güncelleme: 2026-08-08
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
 | 2 | Provider ve metadata entegrasyonu | **Tamamlandı** | 2026-08-07 |
 | 3 | Prompt analizi | **Tamamlandı** | 2026-08-08 |
-| 4 | Recommendation engine | **Kısmen** — 4A bitti, 4B sıradaki | — |
+| 4 | Recommendation engine | **Tamamlandı** | 2026-08-09 |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
 | 6 | Stabilizasyon | Başlanmadı | — |
 
@@ -520,7 +526,7 @@ nostalgic: 0.9}` + prompt'taki "12 şarkılık" yakalandı → `parsed_intent_js
 
 ---
 
-## Faz 4 — Recommendation engine ← devam ediyor
+## Faz 4 — Recommendation engine ✅ (bitti: 2026-08-09)
 
 Faz, risk profilleri farklı olduğu için ikiye bölündü: 4A saf ve deterministik
 (fixture'larla tam test edilebilir), 4B ağ ve entegrasyon.
@@ -528,7 +534,7 @@ Faz, risk profilleri farklı olduğu için ikiye bölündü: 4A saf ve determini
 | Alt sistem | Konu | Durum |
 |---|---|---|
 | 4A | Kullanıcı profili, beş bileşenli skorlama, MMR çeşitlilik, intensity sıralaması | **Tamamlandı** (2026-08-08) |
-| 4B | Spotify katalog okumalarıyla aday üretimi, üretim akışına bağlama, stub'ın kaldırılması | Sıradaki |
+| 4B | Spotify katalog okumalarıyla aday üretimi, parça düzeyi semantik, üretim akışına bağlama, stub'ın kaldırılması | **Tamamlandı** (2026-08-09) |
 
 Önce 4A yapıldı: motor hangi aday şeklini istediğini söylemeden katalog okumalarını
 yazmak spekülatif olurdu — 2D'de aday okumalarının bilerek ertelenmesinin gerekçesi buydu.
@@ -625,6 +631,113 @@ Sabit parça listesi yerine davranış iddiası kullanıldı: sabit liste ilk ko
 - **`RecommendationRequest.playlist_length`** motorun kullandığı uzunluk;
   `PromptIntent.playlist_length` ayrı bir alan ve 4B ikisini eşitlemeli.
 
+### 4B — Aday üretimi, parça düzeyi semantik ve bağlama ✅ (bitti: 2026-08-09)
+
+| Madde | Nerede |
+|---|---|
+| `ProviderTrack` genişletmesi (`album_type`, `release_date`, `explicit`) | `app/services/music/models.py`, `app/services/spotify/normalize.py` |
+| Sanatçı albümleri / albüm parçaları okuması | `app/services/spotify/catalog.py` (`get_artist_albums`, `get_album_tracks`) |
+| Sürüm sinyali çıkarımı (`extract_version_signals`, genişletilmiş `_VERSION_WORDS`) | `app/services/catalog/matching.py` |
+| Sürüm düzelticileri (sabitler, kodda değil) | `packages/domain-data/track_modifiers.v1.json` |
+| Sanatçı vektöründen parça vektörüne (saf) | `app/services/recommendation/track_semantics.py` |
+| Aday üretimi — kaynak fan-out'u, ağ bütçesi, dedup | `app/services/generation/candidates.py` |
+| Ağ bütçesi sabitleri (kodda değil) | `packages/domain-data/candidate_config.v1.json` |
+| Uçtan uca üretim hattı (I/O orkestrasyonu) | `app/services/generation/pipeline.py` |
+| Hat hataları (`GenerationError`, `NoListeningData`) — Spotify bağlantısı ve yeniden yetkilendirme için ayrı tip **tanımlanmadı**, `SpotifyNotConnected`/`SpotifyReauthRequired` zaten var | `app/services/generation/errors.py` |
+| Sağlayıcı id'sinden sanatçı confidence okuması | `app/repositories/{protocols,memory,sql}.py` (`confidence_by_provider_id`) |
+| Üretim endpoint'i gerçek hatta bağlandı, `stub_generator` silindi | `app/api/v1/generations.py` |
+| Saf katman testleri | `tests/test_recommendation_track_semantics.py`, `tests/test_catalog_matching.py` |
+| Aday üretimi ve hat testleri | `tests/test_generation_candidates.py`, `tests/test_generation_pipeline.py` |
+| Golden dataset genişletmesi (parça düzeyi davranış iddiaları) | `tests/test_recommendation_golden.py` |
+
+Spec ve plan: `docs/superpowers/specs/2026-08-08-faz4b-aday-uretimi-design.md`,
+`docs/superpowers/plans/2026-08-08-faz4b-aday-uretimi.md`. Ledger:
+`.superpowers/sdd/2026-08-08-faz4b-aday-uretimi/progress.md`.
+
+**Doğrulandı.** 572 test geçiyor (503ten 69 yeni), 47 skipped; `ruff check` ve
+`pyright` sıfır hata. 4A'nın 85 testi ve dokuz golden davranış iddiası **değişmeden**
+geçiyor — tasarımın kendi başarı ölçütüydü, parça düzeyi katman eklendiğinde
+kırılsalardı düzelticilerin fazla agresif olduğu anlamına gelirdi.
+
+**Tasarım kararları ve gerekçeleri:**
+
+- **MusicBrainz dump/mirror kurulmadı** (kullanıcı kararı, 2026-08-08). MVP'de
+  Web Service + sıkı cache (2C'nin mimarisi) yeterli — ihtiyaç kullanıcının hesabından
+  gelen sınırlı kayıt kümesi, tüm MusicBrainz kataloğu değil. Ürünün ticarileşme
+  ihtimali olduğu için `mbdump-derived` (tag/genre/rating, CC-BY-NC-SA 3.0) hiç ingest
+  edilmiyor; yalnızca `mbdump` **core** (CC0) kullanılabilir — 2C'nin lisans kararının
+  aynısı, MusicBrainz dump'ları için teyidi.
+- **MusicBrainz parça düzeyi zenginleştirme kapsam dışı bırakıldı.** Ana aday kaynağı
+  `albums/{id}/tracks` **sadeleştirilmiş** track nesnesi döndürüyor — `external_ids`
+  yok, yani **ISRC yok**. ISRC'siz MusicBrainz eşleşmesi ad+süre bulanık eşleştirmesine
+  düşer ve "kanonik veri" avantajı tam orada kaybolur; yeni tablo + iş tipi + worker
+  değişikliği maliyetine karşılık marjinal düzeltme kalır.
+- **Parça düzeyi semantik Spotify türevli ve saf.** Sinyal kaynağı parça/albüm adı
+  sürüm ekleri (`- Acoustic`, `(Live)`, `- Remix`, ...) ve `album_type` — hepsi mevcut
+  yanıtta zaten geliyor, ek ağ maliyeti sıfır. `remaster`, `deluxe`, `radio edit`,
+  `mono`/`stereo` gibi ekler semantik olarak **nötr** sınıfta: kimlik ve dedup için
+  kullanılıyor ama intensity deltası almıyorlar — kalibre edilmemiş gürültü eklemek
+  olurdu.
+- **Era / yayın yılı sinyali kapsam dışı.** `PromptIntent`'te (`app/schemas/intent.py`)
+  yıl veya era alanı yok; tüketicisi olmayan sinyal ölü kod olurdu.
+- **`stub_generator` silindi** (`app/services/playlists/stub_generator.py`).
+  Spotify bağlantısı olmayan kullanıcı artık 409 alıyor (yapılandırma eksikse 503).
+  "Anahtarsız kurulum çalışmaya devam eder" ilkesinden bilinçli sapma: üretim akışının
+  tamamı katalog okumasına dayanıyor, katalogsuz sahte playlist döndürmek çalışıyor
+  görünen bir yalan üretmek olurdu. LLM tarafındaki `fallback_intent` (Faz 3) korunuyor
+  — o gerçekten anahtarsız çalışabilen tek yol.
+- **Migration yok.** Parça düzeyi katman türetilmiş ve istek anında hesaplanıyor,
+  cache'lenmiyor; şema değişmedi.
+
+**Uygulama sırasında bulunan şeyler:**
+
+- **`_VERSION_WORDS` kelime sınırı taşımıyordu.** Plana `demo` eklenince
+  `strip_version_suffix("Imagine Dragons - Demons")` başlığı yok ediyordu (kelime sınırı
+  yok, `demo` "Demons" içinde eşleşiyordu). `with`/`edit` de aynı kusuru zaten
+  taşıyordu — 2D'den beri fark edilmemiş. `\b(?:...)(?!\w)` ile ikisi de düzeltildi (düz
+  `\b...\b` olmuyor: `feat\.?` gibi noktayla biten alternatifleri kırıyor).
+- **`apply_version_modifiers` per-sinyal kırpma yapıyordu** ve sonuç sinyal sırasına
+  duyarlıydı; sinyaller `frozenset`'te tutulduğu için iterasyon sırası kontrol
+  edilemiyor, yani bu test edilemez bir belirsizlikti. **Topla-sonra-kırp**'a çevrildi
+  (tüm deltalar toplanır, sonra `[0,1]`'e kırpılır) — sıra duyarlılığı yapısal olarak
+  ortadan kalktı.
+- **`ArtistMetadataRepository` confidence döndürmüyordu** — yalnızca
+  `tags_by_provider_id` vardı, karşılığı yoktu. Spec bunu gözden kaçırmıştı. Fark
+  edilmeseydi `build_profile` her sanatçıya `confidence=0.0` verecek, zevk vektörü
+  tamamen boşalacak ve `taste_similarity` (0.35 ağırlıklı, en güçlü bileşen) daima 0
+  dönecekti — motor hata vermeden çalışır ama zevki sessizce yok sayardı. Testlerin
+  yakalamayacağı türden bir hataydı; `confidence_by_provider_id` eklendi.
+- **Aday üretiminin ikinci kademe dedup'ı planın örnek kodunda eksikti.** Aynı şarkının
+  remaster/derleme sürümleri tek aday olarak tekilleştirilmeli (tasarım belgesi §5.4)
+  ama plan yalnızca `provider_track_id` dedup'ını gösteriyordu; `name_key` ile ikinci
+  kademe eklendi (çakışmada `album_type='album'` sürümü kazanıyor).
+- **CI `ruff format` dayatmıyor** (yalnızca `ruff check`, `pyright`, `pytest`) ve bu kod
+  tabanı elle sarmalanmış; düz `ruff format .` 30 dosyayı yeniden biçimlendiriyor. Bir
+  fix turunda kazara oldu, geri alındı (`git checkout -- apps/api/`) — 4A kaynakları ve
+  migration'lar dahil kapsam dışı gürültü içeriyordu.
+
+**Bekleyen doğrulama (kapsam bu turda daraltıldı — dürüstçe kaydediliyor):**
+
+- **Gerçek Spotify hesabıyla uçtan uca doğrulama yapılmadı.** Gerçek bir kullanıcı
+  hesabı ve interaktif OAuth gerektiriyor; kullanıcının kendisi yapacak.
+- **`GET /v1/albums?ids=` ucunun Şubat 2026 migrasyonundan sağ çıkıp çıkmadığı
+  ölçülmedi.** Ölçülseydi ve 200 dönseydi, albüm başına çağrı 20'ye bölünüp bütçe
+  belirgin şekilde rahatlardı (tasarım belgesi §5.1). Çıkmadıysa mevcut albüm-listesi
+  yaklaşımı (`albums/{id}/tracks`, sıralı) tek yol olarak kalır.
+- **`candidate_config.v1.json` sabitleri kalibre edilmemiş tahminler:**
+  `max_spotify_calls: 60`, `max_artists: 14`, `albums_per_artist: 3`,
+  `fetch_concurrency`. Gerçek veriyle ölçülüp düzeltilmeli. Sayılar birbirine bağlı:
+  kaynak payları katalog 56 + kayıtlı 1 + arama 3 = 60 ve 56 = 14 × (1+3). Biri
+  değişirse payların da güncellenmesi gerekiyor; `test_generation_candidates.py`
+  bunu bir testle bağlıyor.
+- **`max_artists` 20'den 14'e indi** (nihai incelemede bulunan bütçe tutarsızlığının
+  düzeltmesi). Deep cut çeşitliliğine etkisi gerçek kullanıcı verisiyle ölçülmeli.
+- **SQL entegrasyon testleri hâlâ atlanıyor** (`TEST_DATABASE_URL` yok, 47 test
+  `skipped`). Task 7'nin `confidence_by_provider_id` SQL implementasyonu (`sql.py`)
+  gerçek Postgres'e karşı hiç çalıştırılmadı; statik inceleme sorguyu
+  `tags_by_provider_id` ile yapısal olarak birebir buldu ama bu çalıştırma yerine
+  geçmez.
+
 ---
 
 ## Faz 5 — Mobil kullanıcı deneyimi
@@ -654,6 +767,22 @@ TestFlight ve Android internal testing.
 
 **Hazır olan kararlar:** `TECH_STACK §13` (JSON structured logging, alanlar: request_id,
 user_id, endpoint, generation_id, provider, duration_ms, status_code, error_code).
+
+**Kalibrasyon listesi (kalibre edilmemiş başlangıç değerleri, golden dataset ile
+ayarlanacak):**
+
+- `packages/domain-data/track_modifiers.v1.json` — sürüm sinyali deltaları
+  (`acoustic`, `live`, `remix`, `instrumental`, `demo`) ve `confidence_penalty: 0.85`.
+- `packages/domain-data/candidate_config.v1.json` — `max_spotify_calls: 60`,
+  `max_artists: 14`, `albums_per_artist: 3`, `fetch_concurrency`. Kaynak payları
+  birbirine bağlı (bkz. Faz 4B bekleyen doğrulama).
+- **İsteğin tamamına fail-fast deadline.** Çağrı sayısı 60 ile sınırlı ama *süre*
+  değil: çağrı başına 20 sn timeout + 10 sn retry, `fetch_concurrency=5` ile en kötü
+  durumda teorik üst sınır ~6 dakika. Kısmi sonucu kırpan bir deadline determinizmi
+  bozar; isteği tamamen iptal eden bir deadline bozmaz — doğru çözüm bu.
+- **`send_with_retry` bağlantı havuzu** (`http.py` + `client.py`/`oauth.py`/
+  `provider.py`): şu an çağrı başına yeni `AsyncClient`, yani her çağrıda TCP+TLS
+  el sıkışması. Eşzamanlılık sonrası önemi azaldı ama duruyor.
 
 **Bu faza gelenler:**
 

@@ -26,6 +26,9 @@ def to_track(item: dict[str, Any]) -> ProviderTrack:
         isrc=external_ids.get("isrc"),
         duration_ms=item.get("duration_ms"),
         popularity=item.get("popularity"),
+        album_type=album.get("album_type"),
+        release_date=album.get("release_date"),
+        explicit=bool(item.get("explicit", False)),
     )
 
 

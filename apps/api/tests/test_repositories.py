@@ -72,7 +72,9 @@ def make_generation(prompt: str = "test prompt") -> Generation:
                 )
             ],
         ),
-        is_stub=True,
+        # `is_stub` bilerek verilmiyor: şema varsayılanı `False` ve endpoint de onu
+        # kuruyor. Faz 1'den kalan `True`, SQL deposunun sabit `True` döndürmesini
+        # maskeliyordu.
     )
 
 
@@ -632,6 +634,38 @@ async def test_parsed_intent_survives_memory_roundtrip(repos) -> None:
     assert found is not None
     assert found.parsed_intent is not None
     assert found.parsed_intent.source.value == "fallback"
+
+
+async def test_memory_roundtrip_keeps_is_stub_false(repos) -> None:
+    """Bellek içi depo referansı: SQL deposu bununla aynı değeri döndürmek zorunda."""
+    _, generations = repos
+    generation = make_generation()
+    assert generation.is_stub is False
+
+    await generations.create(USER_A, generation)
+    fetched = await generations.get(USER_A, generation.id)
+
+    assert fetched is not None
+    assert fetched.is_stub is False
+    listed = await generations.list_for_user(USER_A)
+    assert [g.is_stub for g in listed] == [False]
+
+
+@requires_db
+async def test_sql_roundtrip_keeps_is_stub_false(sql_repos) -> None:
+    """`_to_schema` Faz 1'den kalma sabit `True` döndürüyordu: üretimde mobil "sahte"
+    rozeti görüyordu. Testler bellek deposu kullandığı için yeşil kalmıştı."""
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, "a@example.com")
+    generation = make_generation()
+
+    created = await generations.create(USER_A, generation)
+    fetched = await generations.get(USER_A, generation.id)
+    listed = await generations.list_for_user(USER_A)
+
+    assert created.is_stub is False
+    assert fetched is not None and fetched.is_stub is False
+    assert [g.is_stub for g in listed] == [False]
 
 
 @requires_db

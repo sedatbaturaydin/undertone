@@ -84,9 +84,11 @@ def _to_schema(row: GenerationRequest) -> Generation:
             if row.parsed_intent_json
             else None
         ),
-        # Faz 1: üretim hâlâ sahte. Gerçek boru hattı geldiğinde bu alan
-        # generation_requests'e kolon olarak taşınacak.
-        is_stub=True,
+        # 4B'de `stub_generator` silindi: kalıcı hale gelen her üretim gerçek hattan
+        # geçiyor, yani sahte üretim artık üretilemiyor. Kolon eklemek saklanacak bir
+        # değişkenlik olmadığı için gereksiz; sabit `False` bellek içi deponun
+        # döndürdüğüyle aynı (bkz. tests/test_repositories.py davranış eşitliği testi).
+        is_stub=False,
     )
 
 
@@ -499,6 +501,22 @@ class SqlArtistMetadataRepository:
             )
         )
         return {row[0]: [_to_tag(t) for t in row[1]] for row in result.all()}
+
+    async def confidence_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, float]:
+        if not provider_artist_ids:
+            return {}
+        # `tags_by_provider_id` ile birebir aynı join, yalnızca seçilen kolon farklı.
+        result = await self.session.execute(
+            select(ArtistIdentity.provider_artist_id, ArtistMetadataRow.confidence)
+            .join(ArtistMetadataRow, ArtistMetadataRow.mbid == ArtistIdentity.mbid)
+            .where(
+                ArtistIdentity.provider == provider,
+                ArtistIdentity.provider_artist_id.in_(provider_artist_ids),
+            )
+        )
+        return {row[0]: row[1] for row in result.all()}
 
 
 class SqlEnrichmentJobRepository:

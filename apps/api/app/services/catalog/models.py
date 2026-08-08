@@ -34,6 +34,7 @@ class CatalogQuery:
     track_name: str | None = None
     artist_name: str | None = None
     isrc: str | None = None
+    genre: str | None = None
 
 
 @dataclass(frozen=True)

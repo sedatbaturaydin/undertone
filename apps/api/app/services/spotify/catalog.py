@@ -12,11 +12,12 @@ eklemeyi gerektirir ve karşılığında bir şey vermez.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import httpx
 
 from app.services.catalog.models import CatalogQuery
-from app.services.music.models import ProviderTrack
+from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.spotify.client import SpotifyClient
 from app.services.spotify.normalize import to_track
 
@@ -30,6 +31,15 @@ TRACK_FETCH_CONCURRENCY = 5
 # değerlendirileceğine karar veren yer puanlamayı yapan çözümleyici
 # (`catalog/resolver.py`'nin `SEARCH_CANDIDATES`'ı). İki yerde sabit tutmak birinin ölü
 # kalmasıyla sonuçlanırdı.
+
+# `include_groups`: compilation ve appears_on hariç. Compilation'lar aynı kaydın
+# tekrarı, appears_on ise sanatçının kendi işi değil; ikisi de aday havuzunu
+# sulandırırdı (spec §5.4).
+ALBUM_INCLUDE_GROUPS = "album,single"
+
+# Spotify'ın sayfa üst sınırı; sayfalama yapılmıyor çünkü aday havuzu için ilk sayfa
+# fazlasıyla yeterli ve her ek sayfa ağ bütçesinden yiyor.
+PAGE_LIMIT = 50
 
 
 def _sanitize(value: str) -> str:
@@ -52,6 +62,10 @@ def build_query(query: CatalogQuery) -> str:
         parts.append(f'track:"{_sanitize(query.track_name)}"')
     if query.artist_name:
         parts.append(f'artist:"{_sanitize(query.artist_name)}"')
+    if query.genre:
+        # Spotify `genre:` filtresi ontology etiketimizi değil kendi sözlüğünü
+        # kullanıyor; alt çizgiler boşluğa çevriliyor ("indie_folk" → "indie folk").
+        parts.append(f'genre:"{_sanitize(query.genre).replace("_", " ")}"')
     return " ".join(parts)
 
 
@@ -89,3 +103,66 @@ class SpotifyCatalogProvider:
         )
         items = (payload.get("tracks") or {}).get("items") or []
         return [to_track(item) for item in items if item]
+
+    async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
+        """Sanatçının albüm ve single'ları.
+
+        `artists/{id}/top-tracks` Şubat 2026'da kaldırıldığından (403) sanatçı
+        kataloğuna tek yol bu iki adımlı yol.
+        """
+        payload = await self._client.get_json(
+            f"/v1/artists/{artist_id}/albums",
+            {"include_groups": ALBUM_INCLUDE_GROUPS, "limit": limit},
+        )
+        items = payload.get("items") or []
+        return [
+            ProviderAlbum(
+                provider_id=item["id"],
+                name=item["name"],
+                album_type=item.get("album_type"),
+                release_date=item.get("release_date"),
+            )
+            for item in items
+            if item and item.get("id")
+        ]
+
+    async def get_album_tracks(self, album: ProviderAlbum) -> list[ProviderTrack]:
+        """Albümün parçaları.
+
+        Yanıt **sadeleştirilmiş** track nesnesi: `album` ve `external_ids` alanları yok,
+        yani ISRC de yok. Albüm bağlamı bu yüzden dışarıdan dolduruluyor — parça düzeyi
+        semantik katman albüm adına bakıyor (`Live at ...`, `MTV Unplugged`).
+        """
+        payload = await self._client.get_json(
+            f"/v1/albums/{album.provider_id}/tracks", {"limit": PAGE_LIMIT}
+        )
+        items = payload.get("items") or []
+        tracks: list[ProviderTrack] = []
+        for item in items:
+            if not item or not item.get("id"):
+                continue
+            base = to_track(item)
+            tracks.append(
+                replace(
+                    base,
+                    album_name=album.name,
+                    album_type=album.album_type,
+                    release_date=album.release_date,
+                )
+            )
+        return tracks
+
+    async def get_saved_tracks(self, limit: int = PAGE_LIMIT) -> list[ProviderTrack]:
+        """Kullanıcının kayıtlı şarkıları. Yanıt `{items: [{track: {...}}]}` sarmalında.
+
+        `id` kontrolü kardeşlerindekiyle aynı sebeple burada da zorunlu: Liked Songs
+        yerel dosyaları da taşıyor ve onlar `"id": null` ile geliyor. `to_track` bunu
+        `None` bırakıyor, aşağı akışta ise id bir `str` gibi kullanılıyor.
+        """
+        payload = await self._client.get_json("/v1/me/tracks", {"limit": limit})
+        items = payload.get("items") or []
+        return [
+            to_track(i["track"])
+            for i in items
+            if i and i.get("track") and i["track"].get("id")
+        ]

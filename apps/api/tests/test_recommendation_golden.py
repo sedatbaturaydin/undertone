@@ -11,12 +11,15 @@ kimi zenginleştirilmiş kimi etiketsiz, confidence'lar 2C'nin gerçek dağılı
 from __future__ import annotations
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
+from app.services.catalog.matching import extract_version_signals
 from app.services.recommendation.engine import generate_playlist
 from app.services.recommendation.models import (
     CandidateTrack,
     RecommendationRequest,
     UserProfile,
 )
+from app.services.recommendation.sequencing import track_intensity
+from app.services.recommendation.track_semantics import apply_version_modifiers
 
 # (id, sanatçı, etiketler, confidence)
 CATALOG = [
@@ -205,3 +208,102 @@ def test_calm_and_aggressive_prompts_differ() -> None:
     sert = run(make_intent(semantic_tags={"aggressive": 1.0, "intense": 0.9}))
 
     assert sakin != sert
+
+
+# --- 4B: parça düzeyi davranış iddiaları ---
+
+# Aynı sanatçının aynı temel vektöre sahip üç sürümü.
+_BASE_TAGS = {"indie_rock": 1.0, "energetic": 0.7, "melancholic": 0.5}
+
+
+def _variant(track_id: str, name: str, signals: frozenset[str]) -> CandidateTrack:
+    return CandidateTrack(
+        provider_track_id=track_id,
+        name=name,
+        artist_id="varyant",
+        artist_name="Varyant",
+        tags=apply_version_modifiers(_BASE_TAGS, signals),
+        tag_confidence=0.9,
+    )
+
+
+def test_acoustic_and_live_versions_diverge() -> None:
+    """4A'nın bilinen zaafının kapandığının kanıtı: aynı sanatçı, farklı vektör.
+
+    Ölçüm (2026-08-08, topla-sonra-kırp algoritmasıyla): acoustic intensity
+    ~0.472, live intensity ~0.642 — brief'in beklediği yönle (akustik < canlı)
+    tutarlı, sayısal değerler algoritma değişikliğinden sonra ölçülerek doğrulandı.
+    """
+    acoustic = _variant("v-ac", "Parça - Acoustic", frozenset({"acoustic"}))
+    live = _variant("v-live", "Parça - Live", frozenset({"live"}))
+
+    assert acoustic.tags != live.tags
+    assert track_intensity(acoustic) < track_intensity(live)
+
+
+def test_neutral_version_suffix_leaves_vector_untouched() -> None:
+    """Remaster semantik değil: vektör de intensity de değişmemeli (spec §4.3).
+
+    İki kademe ayrı ayrı doğrulanıyor: önce sinyal çıkarımının gerçekten boş
+    küme döndürdüğü (`extract_version_signals`), sonra bunun sonucu olarak
+    vektörün ve intensity'nin değişmediği. Aksi halde `_BASE_TAGS` zaten
+    max-normalize olduğu için (`indie_rock: 1.0`), tabloda karşılığı olmayan
+    farklı bir sinyal geçse de test aynı şekilde geçer ve "remaster semantik
+    değil" iddiasından daha azını kanıtlamış olurdu.
+    """
+    assert extract_version_signals("Parça - Remastered 2011") == frozenset()
+
+    plain = _variant("v-plain", "Parça", frozenset())
+    remastered = _variant(
+        "v-rm",
+        "Parça - Remastered 2011",
+        extract_version_signals("Parça - Remastered 2011"),
+    )
+
+    assert remastered.tags == plain.tags
+    assert track_intensity(remastered) == track_intensity(plain)
+
+
+def test_calm_prompt_prefers_acoustic_over_live() -> None:
+    """Sakin istekte aynı sanatçının akustik sürümü canlı sürümün önüne geçmeli."""
+    calm_intent = PromptIntent(
+        semantic_tags={"calm": 0.9, "mellow": 0.8},
+        intensity_curve=IntensityCurve(start=0.2, end=0.3, shape=IntensityShape.flat),
+        discovery_ratio=0.5,
+        familiarity_ratio=0.5,
+        contexts=[],
+        preferred_genres=[],
+        excluded_genres=[],
+        reference_artists=[],
+        excluded_artists=[],
+        playlist_length=10,
+        source=IntentSource.fallback,
+    )
+    acoustic = _variant("v-ac", "Parça - Acoustic", frozenset({"acoustic"}))
+    live = _variant("v-live", "Parça - Live", frozenset({"live"}))
+
+    result = generate_playlist(
+        RecommendationRequest(
+            user_profile=PROFILE,
+            prompt_intent=calm_intent,
+            candidates=[acoustic, live],
+            playlist_length=2,
+        )
+    )
+    scores = {item.track.provider_track_id: item.score for item in result.tracks}
+
+    assert scores["v-ac"] > scores["v-live"]
+
+
+def test_untagged_track_gains_no_vector_from_version_signal() -> None:
+    """Etiketsiz sanatçıya ad sezgisinden semantik atfedilmiyor."""
+    empty = CandidateTrack(
+        provider_track_id="v-bos",
+        name="Parça - Live",
+        artist_id="bilinmeyen",
+        artist_name="Bilinmeyen",
+        tags=apply_version_modifiers({}, frozenset({"live"})),
+        tag_confidence=0.0,
+    )
+
+    assert empty.tags == {}

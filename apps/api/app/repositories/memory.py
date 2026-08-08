@@ -238,6 +238,21 @@ class InMemoryArtistMetadataRepository:
             result[provider_artist_id] = list(metadata.tags)
         return result
 
+    async def confidence_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, float]:
+        # `tags_by_provider_id` ile birebir aynı arama yolu, yalnızca confidence döner.
+        result: dict[str, float] = {}
+        for provider_artist_id in provider_artist_ids:
+            resolved = self._identities.get((provider, provider_artist_id))
+            if resolved is None or resolved.mbid is None:
+                continue
+            metadata = self._metadata.get(resolved.mbid)
+            if metadata is None:
+                continue
+            result[provider_artist_id] = metadata.confidence
+        return result
+
 
 class InMemoryEnrichmentJobRepository:
     """Zenginleştirme kuyruğunun bellek içi karşılığı.

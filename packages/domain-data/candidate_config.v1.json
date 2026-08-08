@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. scoring_config.v1.json'dan AYRI: onu recommendation/config.py okuyor ve o paket saf; ağ yapılandırmasını oraya koymak saf katmanı I/O'ya bağlardı. Kaynak payları ÖNCEDEN rezerve ediliyor (kayıtlı → arama → katalog); tek sayaç paylaşılsaydı ilk kaynak hepsini yerdi ve arama hiç çalışmazdı. Aritmetik: katalog 56 + kayıtlı 1 + arama 3 = toplam 60 = max_spotify_calls. Katalog payı max_artists(14) × (1 albüm listesi + albums_per_artist(3) albüm parçası) = 56 ile birebir örtüşüyor; bu üç sayıdan biri değişirse artist_catalog_call_share da değişmeli, yoksa sanatçılar sessizce kesilir. Değerler kalibre edilmemiş — uygulama sırasında gerçek veriyle ölçülecek.",
+  "max_spotify_calls": 60,
+  "artist_catalog_call_share": 56,
+  "saved_call_share": 1,
+  "search_call_share": 3,
+  "max_artists": 14,
+  "albums_per_artist": 3,
+  "search_genre_count": 3,
+  "search_limit": 50,
+  "fetch_concurrency": 5
+}

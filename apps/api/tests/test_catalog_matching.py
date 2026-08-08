@@ -12,6 +12,7 @@ import pytest
 from app.services.catalog.matching import (
     ACCEPT_THRESHOLD,
     duration_score,
+    extract_version_signals,
     isrc_key,
     name_key,
     normalize,
@@ -154,4 +155,90 @@ def test_lookup_keys_are_prefixed_and_normalized() -> None:
     assert isrc_key(" usqx91702183 ") == "isrc:USQX91702183"
     assert name_key("Phoebe Bridgers", "Motion Sickness - Remastered") == (
         "name:phoebe bridgers|motion sickness"
+    )
+
+
+# --- 4B: sürüm sinyali çıkarma ---
+
+
+def test_extract_signals_from_dash_suffix() -> None:
+    assert extract_version_signals("Wonderwall - Acoustic Version") == frozenset({"acoustic"})
+
+
+def test_extract_signals_from_parentheses() -> None:
+    assert extract_version_signals("Karma Police (Live)") == frozenset({"live"})
+
+
+def test_extract_signals_ignores_title_words_outside_version_region() -> None:
+    """ "Live and Let Die" canlı kayıt değil; sinyal yalnızca sürüm eki bölgesinde aranır."""
+    assert extract_version_signals("Live and Let Die") == frozenset()
+
+
+def test_extract_signals_from_album_name() -> None:
+    assert extract_version_signals("Layla", "MTV Unplugged") == frozenset({"acoustic"})
+
+
+def test_extract_signals_live_album_requires_locational_form() -> None:
+    assert extract_version_signals("Hey Jude", "Live at Wembley") == frozenset({"live"})
+    assert extract_version_signals("Hey Jude", "Live and Let Die") == frozenset()
+
+
+def test_extract_signals_live_album_with_at_sign_either_spacing() -> None:
+    """`@` sözcük karakteri değil: sondaki `\\b` boşluklu yazımda sinyali düşürüyordu."""
+    assert extract_version_signals("Hey Jude", "Live @ Wembley") == frozenset({"live"})
+    assert extract_version_signals("Hey Jude", "Live @Wembley") == frozenset({"live"})
+
+
+def test_extract_signals_multiple() -> None:
+    assert extract_version_signals("Song (Acoustic) - Live at Home") == frozenset(
+        {"acoustic", "live"}
+    )
+
+
+def test_neutral_version_suffixes_produce_no_signal() -> None:
+    """Remaster, deluxe, radio edit semantik olarak nötr (spec §4.3)."""
+    for title in (
+        "Bohemian Rhapsody - Remastered 2011",
+        "Song (Deluxe Edition)",
+        "Song - Radio Edit",
+        "Song - Mono Version",
+        "Song (Bonus Track)",
+    ):
+        assert extract_version_signals(title) == frozenset(), title
+
+
+def test_extract_signals_remix_and_instrumental_and_demo() -> None:
+    assert extract_version_signals("Song - Extended Mix") == frozenset({"remix"})
+    assert extract_version_signals("Song (Instrumental)") == frozenset({"instrumental"})
+    assert extract_version_signals("Song - Demo") == frozenset({"demo"})
+
+
+def test_strip_version_suffix_behaviour_unchanged() -> None:
+    """2D'nin katalog eşleştirmesi buna dayanıyor; yeni fonksiyon onu değiştirmemeli."""
+    assert strip_version_suffix("Bohemian Rhapsody - Remastered 2011") == "Bohemian Rhapsody"
+    assert strip_version_suffix("(Live)") == "(Live)"
+
+
+def test_strip_version_suffix_respects_word_boundaries() -> None:
+    """Sürüm kelimesi bir başka kelimenin içinde geçiyorsa sürüm eki değildir.
+
+    Kelime sınırı olmadan `demo` "Demons"u, `edit` "Editorial"ı yiyordu ve başlık
+    normalizasyonu sessizce bozuluyordu (2D katalog eşleştirmesi buna dayanıyor).
+    """
+    assert strip_version_suffix("Imagine Dragons - Demons") == "Imagine Dragons - Demons"
+    assert strip_version_suffix("Song (Democracy Now)") == "Song (Democracy Now)"
+    assert strip_version_suffix("The Police - Demolition Man") == "The Police - Demolition Man"
+    assert strip_version_suffix("Song (Editorial Comment)") == "Song (Editorial Comment)"
+
+
+def test_strip_version_suffix_still_strips_feat() -> None:
+    """`feat\\.?` noktayla bitiyor; sınır düzeltmesi onu kırmamalı."""
+    assert strip_version_suffix("Song (feat. Artist)") == "Song"
+    assert strip_version_suffix("Song (featuring Artist)") == "Song"
+
+
+def test_extract_signals_from_album_version_region() -> None:
+    """Albümün parantez bölgesi de taranıyor, sadece adın tamamı değil."""
+    assert extract_version_signals("Song", "Punisher (Instrumental Edition)") == frozenset(
+        {"instrumental"}
     )
