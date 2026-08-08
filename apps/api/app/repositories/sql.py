@@ -84,9 +84,11 @@ def _to_schema(row: GenerationRequest) -> Generation:
             if row.parsed_intent_json
             else None
         ),
-        # Faz 1: üretim hâlâ sahte. Gerçek boru hattı geldiğinde bu alan
-        # generation_requests'e kolon olarak taşınacak.
-        is_stub=True,
+        # 4B'de `stub_generator` silindi: kalıcı hale gelen her üretim gerçek hattan
+        # geçiyor, yani sahte üretim artık üretilemiyor. Kolon eklemek saklanacak bir
+        # değişkenlik olmadığı için gereksiz; sabit `False` bellek içi deponun
+        # döndürdüğüyle aynı (bkz. tests/test_repositories.py davranış eşitliği testi).
+        is_stub=False,
     )
 
 
