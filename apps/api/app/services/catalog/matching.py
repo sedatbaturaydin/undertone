@@ -36,7 +36,8 @@ _TURKISH = str.maketrans({"ı": "i", "İ": "i", "I": "i"})
 
 _VERSION_WORDS = (
     r"remaster(?:ed)?|live|radio edit|single version|album version|mono|stereo|"
-    r"deluxe|bonus track|anniversary|edit|mix|version|feat\.?|featuring|with"
+    r"deluxe|bonus track|anniversary|edit|mix|version|feat\.?|featuring|with|"
+    r"acoustic|unplugged|instrumental|demo"
 )
 # Karakter sınıfının *içeriği*, sınıfın kendisi değil: `[{_DASHES}]` ve `[^{_DASHES}]`
 # olarak iki farklı yerde kullanılıyor, hazır köşeli parantezle gelirse ikincisi bozulur.
@@ -47,6 +48,62 @@ _DASH_SUFFIX = re.compile(
 )
 _PUNCTUATION = re.compile(r"[^\w\s]", re.UNICODE)
 _WHITESPACE = re.compile(r"\s+")
+
+# --- Sürüm sinyali çıkarma (4B) ---
+#
+# `strip_version_suffix` sürüm bilgisini eşleştirme için ATIYOR; parça düzeyi semantik
+# katman aynı bilgiyi ÇIKARMAK istiyor. İki fonksiyon aynı kavramı iki yönde kullanıyor,
+# bu yüzden aynı dosyada duruyorlar; `strip_version_suffix`'in davranışı değişmiyor.
+
+# Parça adında sinyal yalnızca **sürüm eki bölgelerinde** aranır: parantez/köşeli
+# parantez içi ve tire sonrası. Serbest arama yanlış pozitif üretirdi — "Live and Let
+# Die" canlı kayıt değil.
+_VERSION_REGION_PAREN = re.compile(r"[\(\[]([^\)\]]*)[\)\]]")
+_VERSION_REGION_DASH = re.compile(rf"\s+[{_DASHES}]\s+(.*)$")
+
+_SIGNAL_PATTERNS: dict[str, re.Pattern[str]] = {
+    "acoustic": re.compile(r"\b(?:acoustic|unplugged)\b", re.IGNORECASE),
+    "live": re.compile(r"\blive\b", re.IGNORECASE),
+    "remix": re.compile(r"\b(?:remix|club mix|extended mix|dub mix)\b", re.IGNORECASE),
+    "instrumental": re.compile(r"\binstrumental\b", re.IGNORECASE),
+    "demo": re.compile(r"\bdemo\b", re.IGNORECASE),
+}
+
+# Albüm adında sürüm bilgisi parantezsiz yazılıyor ("Live at Wembley", "MTV Unplugged"),
+# o yüzden bölge kısıtı uygulanamıyor. Karşılığında kalıplar dar tutuldu: `live` yer
+# bildiren bir edat istiyor, yoksa "Live and Let Die" albümü canlı kayıt sayılırdı.
+_ALBUM_PATTERNS: dict[str, re.Pattern[str]] = {
+    "live": re.compile(r"\blive\s+(?:at|in|from|@)\b", re.IGNORECASE),
+    "acoustic": re.compile(r"\bunplugged\b", re.IGNORECASE),
+}
+
+
+def _version_regions(title: str) -> str:
+    """Başlığın yalnızca sürüm eki bölgelerini birleştirip döndürür."""
+    regions = _VERSION_REGION_PAREN.findall(title)
+    dash = _VERSION_REGION_DASH.search(title)
+    if dash:
+        regions.append(dash.group(1))
+    return " ".join(regions)
+
+
+def extract_version_signals(track_name: str, album_name: str | None = None) -> frozenset[str]:
+    """Parça ve albüm adından semantik sürüm sinyallerini çıkarır.
+
+    Yalnızca **semantik** sürümler döner. Remaster, deluxe, radio edit, mono/stereo ve
+    bonus track kasıtlı olarak yok: bunlar kimlik/dedup bilgisi, semantik değil, ve
+    onlara intensity deltası vermek kalibre edilmemiş gürültü eklemek olurdu (spec §4.3).
+    """
+    haystack = _version_regions(track_name)
+    if album_name:
+        haystack = f"{haystack} {_version_regions(album_name)}"
+
+    signals = {name for name, pattern in _SIGNAL_PATTERNS.items() if pattern.search(haystack)}
+
+    if album_name:
+        signals |= {name for name, pattern in _ALBUM_PATTERNS.items() if pattern.search(album_name)}
+
+    return frozenset(signals)
 
 
 def strip_version_suffix(title: str) -> str:
@@ -114,9 +171,7 @@ def score_candidate(ref: TrackRef, candidate: ProviderTrack) -> CandidateScore:
 
     eliminated = title_ratio < MIN_TITLE_RATIO or artist_ratio < MIN_ARTIST_RATIO
     score = (
-        TITLE_WEIGHT * title_ratio
-        + ARTIST_WEIGHT * artist_ratio
-        + DURATION_WEIGHT * duration_ratio
+        TITLE_WEIGHT * title_ratio + ARTIST_WEIGHT * artist_ratio + DURATION_WEIGHT * duration_ratio
     )
     return CandidateScore(
         score=0.0 if eliminated else score,
