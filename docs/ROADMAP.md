@@ -643,7 +643,7 @@ Sabit parça listesi yerine davranış iddiası kullanıldı: sabit liste ilk ko
 | Aday üretimi — kaynak fan-out'u, ağ bütçesi, dedup | `app/services/generation/candidates.py` |
 | Ağ bütçesi sabitleri (kodda değil) | `packages/domain-data/candidate_config.v1.json` |
 | Uçtan uca üretim hattı (I/O orkestrasyonu) | `app/services/generation/pipeline.py` |
-| Hat hataları (`StreamingConnectionMissing`, `ProviderAuthExpired`, `NoListeningData`) | `app/services/generation/errors.py` |
+| Hat hataları (`GenerationError`, `NoListeningData`) — Spotify bağlantısı ve yeniden yetkilendirme için ayrı tip **tanımlanmadı**, `SpotifyNotConnected`/`SpotifyReauthRequired` zaten var | `app/services/generation/errors.py` |
 | Sağlayıcı id'sinden sanatçı confidence okuması | `app/repositories/{protocols,memory,sql}.py` (`confidence_by_provider_id`) |
 | Üretim endpoint'i gerçek hatta bağlandı, `stub_generator` silindi | `app/api/v1/generations.py` |
 | Saf katman testleri | `tests/test_recommendation_track_semantics.py`, `tests/test_catalog_matching.py` |
