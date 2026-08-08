@@ -74,8 +74,12 @@ _SIGNAL_PATTERNS: dict[str, re.Pattern[str]] = {
 # Albüm adında sürüm bilgisi parantezsiz yazılıyor ("Live at Wembley", "MTV Unplugged"),
 # o yüzden bölge kısıtı uygulanamıyor. Karşılığında kalıplar dar tutuldu: `live` yer
 # bildiren bir edat istiyor, yoksa "Live and Let Die" albümü canlı kayıt sayılırdı.
+#
+# `\b` yalnızca sözcük seçeneklerine bağlı: `@` sözcük karakteri olmadığından ardındaki
+# sınır boşluk gelince kayboluyordu ve "Live @ Wembley" eşleşmiyordu ("Live @Wembley"
+# eşleşiyordu) — ayracın nasıl yazıldığı sinyali değiştirmemeli.
 _ALBUM_PATTERNS: dict[str, re.Pattern[str]] = {
-    "live": re.compile(r"\blive\s+(?:at|in|from|@)\b", re.IGNORECASE),
+    "live": re.compile(r"\blive\s+(?:(?:at|in|from)\b|@)", re.IGNORECASE),
     "acoustic": re.compile(r"\bunplugged\b", re.IGNORECASE),
 }
 

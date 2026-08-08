@@ -183,6 +183,12 @@ def test_extract_signals_live_album_requires_locational_form() -> None:
     assert extract_version_signals("Hey Jude", "Live and Let Die") == frozenset()
 
 
+def test_extract_signals_live_album_with_at_sign_either_spacing() -> None:
+    """`@` sözcük karakteri değil: sondaki `\\b` boşluklu yazımda sinyali düşürüyordu."""
+    assert extract_version_signals("Hey Jude", "Live @ Wembley") == frozenset({"live"})
+    assert extract_version_signals("Hey Jude", "Live @Wembley") == frozenset({"live"})
+
+
 def test_extract_signals_multiple() -> None:
     assert extract_version_signals("Song (Acoustic) - Live at Home") == frozenset(
         {"acoustic", "live"}
