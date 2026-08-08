@@ -83,7 +83,7 @@ def sequence(
     if not selected:
         return [], counts
 
-    min_gap = scoring_config()["diversity"]["min_artist_gap"]
+    min_gap = int(scoring_config()["diversity"]["min_artist_gap"])
     remaining = list(selected)
     ordered: list[ScoredTrack] = []
     # artist_id -> son yerleştirildiği pozisyon
@@ -96,10 +96,13 @@ def sequence(
             # İkinci anahtar determinizm için (TECH_STACK §5.8).
             return abs(track_intensity(item.track) - target), item.track.provider_track_id
 
+        # Hiç yerleştirilmemiş sanatçı her zaman uygun. Sentinel bir varsayılan
+        # ("-min_gap - 1") yerine açık üyelik kontrolü: hem okunur hem tip güvenli.
         allowed = [
             item
             for item in remaining
-            if position - last_position.get(item.track.artist_id, -min_gap - 1) >= min_gap
+            if item.track.artist_id not in last_position
+            or position - last_position[item.track.artist_id] >= min_gap
         ]
         if allowed:
             chosen = min(allowed, key=distance)
