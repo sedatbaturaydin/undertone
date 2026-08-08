@@ -191,6 +191,29 @@ async def test_tags_for_empty_input(artists) -> None:
     assert await artists.tags_by_provider_id("spotify", []) == {}
 
 
+async def test_confidence_by_provider_id_returns_stored_confidence(artists) -> None:
+    """2C'nin confidence'ı motora bu metotla ulaşıyor."""
+    ref = make_ref()
+    mbid = str(uuid.uuid4())
+    await artists.save_identity(ref, make_resolved(mbid))
+    await artists.save_metadata(make_metadata(mbid))
+
+    result = await artists.confidence_by_provider_id("spotify", ["sp-1", "yok"])
+
+    assert result == {"sp-1": 0.9}, "metadata confidence'ı, kimlik confidence'ı değil"
+
+
+async def test_confidence_by_provider_id_omits_unenriched(artists) -> None:
+    """Kimliği çözülmüş ama metadata'sı yazılmamış sanatçı sonuçta yer almaz."""
+    await artists.save_identity(make_ref("sp-2"), no_match())
+
+    assert await artists.confidence_by_provider_id("spotify", ["sp-2"]) == {}
+
+
+async def test_confidence_by_provider_id_empty_input(artists) -> None:
+    assert await artists.confidence_by_provider_id("spotify", []) == {}
+
+
 # --- Bellek içi: kuyruk -----------------------------------------------------------
 
 
@@ -359,6 +382,29 @@ async def test_sql_save_identity_upserts(sql_metadata) -> None:
 
     tags = await artists.tags_by_provider_id("spotify", ["sp-1"])
     assert [t.value for t in tags["sp-1"]] == ["alternative"]
+
+
+@requires_db
+async def test_sql_confidence_by_provider_id_returns_metadata_confidence(sql_metadata) -> None:
+    """Dönen değer `artist_metadata.confidence`, `artist_identities.confidence` değil."""
+    _, artists, _ = sql_metadata
+    mbid = str(uuid.uuid4())
+
+    await artists.save_identity(make_ref(), make_resolved(mbid))
+    await artists.save_metadata(make_metadata(mbid))
+
+    result = await artists.confidence_by_provider_id("spotify", ["sp-1", "yok"])
+
+    assert result == {"sp-1": 0.9}
+
+
+@requires_db
+async def test_sql_confidence_by_provider_id_omits_unenriched(sql_metadata) -> None:
+    _, artists, _ = sql_metadata
+
+    await artists.save_identity(make_ref("sp-9"), no_match())
+
+    assert await artists.confidence_by_provider_id("spotify", ["sp-9"]) == {}
 
 
 @requires_db

@@ -500,6 +500,22 @@ class SqlArtistMetadataRepository:
         )
         return {row[0]: [_to_tag(t) for t in row[1]] for row in result.all()}
 
+    async def confidence_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, float]:
+        if not provider_artist_ids:
+            return {}
+        # `tags_by_provider_id` ile birebir aynı join, yalnızca seçilen kolon farklı.
+        result = await self.session.execute(
+            select(ArtistIdentity.provider_artist_id, ArtistMetadataRow.confidence)
+            .join(ArtistMetadataRow, ArtistMetadataRow.mbid == ArtistIdentity.mbid)
+            .where(
+                ArtistIdentity.provider == provider,
+                ArtistIdentity.provider_artist_id.in_(provider_artist_ids),
+            )
+        )
+        return {row[0]: row[1] for row in result.all()}
+
 
 class SqlEnrichmentJobRepository:
     def __init__(self, session: AsyncSession) -> None:

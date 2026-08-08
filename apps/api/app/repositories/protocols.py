@@ -139,6 +139,23 @@ class ArtistMetadataRepository(Protocol):
         """
         ...
 
+    async def confidence_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, float]:
+        """Sağlayıcı sanatçı id'sinden metadata confidence'ına.
+
+        `tags_by_provider_id` ile **aynı** join, farklı kolon. Ayrı metot olması kasıtlı:
+        birleşik bir dönüş tipi (tag + confidence tuple'ı) iki çağıranı da ilgilenmediği
+        veriyi taşımaya zorlardı — `listening.py` yalnızca etiket istiyor.
+
+        Dönen değer `artist_metadata.confidence`, `artist_identities.confidence` DEĞİL:
+        motorun ihtiyacı "bu sanatçının etiketleri ne kadar güvenilir", "kimliği ne kadar
+        güvenilir" değil. İkincisi zaten birincinin çarpanı (2C `enrichment.py`).
+
+        Metadata'sı yazılmamış id'ler sonuçta yer almaz.
+        """
+        ...
+
 
 class EnrichmentJobRepository(Protocol):
     """Zenginleştirme kuyruğu (docs/DESIGN_NOTES.md §2.4).
