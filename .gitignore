@@ -42,3 +42,6 @@ supabase/.temp/
 *.db
 /data/
 logs/
+
+# Claude Code worktree'leri (SDD akisi) — asla commit edilmez
+.claude/worktrees/
