@@ -7,10 +7,13 @@ varken Spotify bölge filtresini hesaptan uyguluyor, parametre `streaming_connec
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
 from app.services.catalog.models import CatalogQuery
+from app.services.music.models import ProviderAlbum
 from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.errors import SpotifyForbidden, SpotifyUnavailable
 
@@ -154,3 +157,93 @@ async def test_forbidden_on_track_read_raises_forbidden() -> None:
 
     with pytest.raises(SpotifyForbidden):
         await make_provider(handler).get_tracks(["track-1"])
+
+
+# --- 4B: sanatçı kataloğu okumaları ---
+
+
+def test_get_artist_albums_parses_albums() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/artists/a1/albums"
+        assert request.url.params["include_groups"] == "album,single"
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "al1",
+                        "name": "Punisher",
+                        "album_type": "album",
+                        "release_date": "2020-06-18",
+                    }
+                ]
+            },
+        )
+
+    provider = SpotifyCatalogProvider("token", transport=httpx.MockTransport(handler))
+    albums = asyncio.run(provider.get_artist_albums("a1"))
+
+    assert len(albums) == 1
+    assert albums[0].provider_id == "al1"
+    assert albums[0].album_type == "album"
+    assert albums[0].release_date == "2020-06-18"
+
+
+def test_get_album_tracks_fills_album_context() -> None:
+    """`albums/{id}/tracks` sadeleştirilmiş nesne döndürüyor: albüm alanları yok."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/albums/al1/tracks"
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "t1",
+                        "name": "Kyoto",
+                        "artists": [{"id": "a1", "name": "Phoebe Bridgers"}],
+                        "duration_ms": 183000,
+                        "explicit": False,
+                    }
+                ]
+            },
+        )
+
+    album = ProviderAlbum(
+        provider_id="al1", name="Punisher", album_type="album", release_date="2020-06-18"
+    )
+    provider = SpotifyCatalogProvider("token", transport=httpx.MockTransport(handler))
+    tracks = asyncio.run(provider.get_album_tracks(album))
+
+    assert len(tracks) == 1
+    assert tracks[0].album_name == "Punisher"
+    assert tracks[0].album_type == "album"
+    assert tracks[0].release_date == "2020-06-18"
+    assert tracks[0].isrc is None, "sadeleştirilmiş nesnede ISRC yok (spec §1.1)"
+
+
+def test_get_saved_tracks_unwraps_items() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/me/tracks"
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "track": {
+                            "id": "t9",
+                            "name": "Funeral",
+                            "artists": [{"id": "a1", "name": "Phoebe Bridgers"}],
+                            "album": {"name": "Punisher", "album_type": "album"},
+                            "duration_ms": 200000,
+                        }
+                    },
+                    {"track": None},
+                ]
+            },
+        )
+
+    provider = SpotifyCatalogProvider("token", transport=httpx.MockTransport(handler))
+    tracks = asyncio.run(provider.get_saved_tracks())
+
+    assert [t.provider_id for t in tracks] == ["t9"], "null track atlanmalı"
