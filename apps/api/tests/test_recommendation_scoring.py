@@ -1,0 +1,250 @@
+"""Beş skor bileşeni, sert filtreler ve confidence cezası.
+
+Her bileşen izole sınanıyor: kalibrasyonda (Faz 6) hangisinin kaydığını görebilmek
+için. Çift sayım yasağı (DESIGN_NOTES §1.1) ve etiketsiz parçanın çifte cezası
+(§1.7) özellikle sabitleniyor — ikisi de sessizce bozulabilecek kurallar.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
+from app.services.recommendation.config import scoring_config
+from app.services.recommendation.models import CandidateTrack, UserProfile
+from app.services.recommendation.scoring import (
+    artist_affinity,
+    discovery_fit,
+    filter_reason,
+    prompt_similarity,
+    recency_relevance,
+    score_all,
+    score_track,
+    taste_similarity,
+)
+
+
+def intent(**overrides) -> PromptIntent:
+    base = {
+        "semantic_tags": {"melancholic": 1.0, "calm": 0.5},
+        "intensity_curve": IntensityCurve(start=0.3, end=0.6, shape=IntensityShape.gradual_rise),
+        "discovery_ratio": 0.5,
+        "familiarity_ratio": 0.5,
+        "contexts": [],
+        "preferred_genres": [],
+        "excluded_genres": [],
+        "reference_artists": [],
+        "excluded_artists": [],
+        "playlist_length": 25,
+        "source": IntentSource.openai,
+    }
+    base.update(overrides)
+    return PromptIntent(**base)
+
+
+def track(
+    track_id: str = "t1",
+    artist_id: str = "a1",
+    artist_name: str = "Sanatçı Bir",
+    tags: dict[str, float] | None = None,
+    confidence: float = 1.0,
+) -> CandidateTrack:
+    return CandidateTrack(
+        provider_track_id=track_id,
+        name=f"Parça {track_id}",
+        artist_id=artist_id,
+        artist_name=artist_name,
+        tags={"melancholic": 1.0, "calm": 0.5} if tags is None else tags,
+        tag_confidence=confidence,
+    )
+
+
+PROFILE = UserProfile(
+    taste_vector={"melancholic": 1.0, "calm": 0.4},
+    artist_affinity={"a1": 1.0, "a2": 0.3},
+    artist_tag_vectors={"a1": {"melancholic": 1.0}, "a2": {"aggressive": 1.0}},
+    recent_artist_weight={"a1": 0.9},
+    all_time_artist_weight={"a1": 0.3, "a2": 1.0},
+    known_track_ids=frozenset({"t1"}),
+    known_artist_ids=frozenset({"a1", "a2"}),
+)
+
+
+# --- Sert filtreler ------------------------------------------------------------------
+
+
+def test_excluded_artist_is_filtered_case_and_accent_insensitively() -> None:
+    """2D'nin normalize'ı yeniden kullanılıyor: "SANATÇI BİR" de eşleşmeli."""
+    assert filter_reason(track(), intent(excluded_artists=["SANATÇI BİR"])) == "excluded_artist"
+    assert filter_reason(track(), intent(excluded_artists=["Başka Biri"])) is None
+
+
+def test_excluded_genre_is_filtered() -> None:
+    metal = track(tags={"metal": 1.0, "dark": 0.5})
+
+    assert filter_reason(metal, intent(excluded_genres=["metal"])) == "excluded_genre"
+    assert filter_reason(metal, intent(excluded_genres=["pop"])) is None
+
+
+def test_track_without_tags_passes_genre_filter() -> None:
+    """Etiketi olmayan parça yasaklı genre'a sahip olduğunu kanıtlayamaz; elenmez."""
+    assert filter_reason(track(tags={}), intent(excluded_genres=["metal"])) is None
+
+
+# --- taste_similarity ----------------------------------------------------------------
+
+
+def test_taste_similarity_combines_cosine_and_nearest_artist() -> None:
+    """Kullanıcının listesinde OLMAYAN sanatçı, en yakın sanatçıdan puan alır."""
+    yakin = track(artist_id="yeni", tags={"melancholic": 1.0})
+
+    score = taste_similarity(yakin, PROFILE)
+
+    assert 0.0 < score <= 1.0
+
+
+def test_nearest_artist_component_is_zero_for_known_artist() -> None:
+    """DESIGN_NOTES §1.1 çift sayım yasağı: listedeki sanatçı artist_affinity'nin işi.
+
+    Aynı etiketlere sahip iki parça: biri tanıdık sanatçıdan, biri yabancıdan.
+    Yabancı olan nearest_artist bileşeninden puan alır, tanıdık olan almaz.
+    """
+    tanidik = track(artist_id="a1", tags={"melancholic": 1.0})
+    yabanci = track(artist_id="yeni", tags={"melancholic": 1.0})
+
+    assert taste_similarity(yabanci, PROFILE) > taste_similarity(tanidik, PROFILE)
+
+
+def test_taste_similarity_is_zero_without_tags() -> None:
+    assert taste_similarity(track(tags={}), PROFILE) == 0.0
+
+
+# --- prompt_similarity ---------------------------------------------------------------
+
+
+def test_prompt_similarity_matches_intent_tags() -> None:
+    assert prompt_similarity(track(tags={"melancholic": 1.0}), intent()) > 0.5
+
+
+def test_prompt_similarity_is_neutral_without_tags() -> None:
+    """DESIGN_NOTES §1.7: etiketsiz parça nötr alır, sıfır değil."""
+    neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
+
+    assert prompt_similarity(track(tags={}), intent()) == pytest.approx(neutral)
+
+
+def test_prompt_similarity_is_neutral_when_intent_has_no_tags() -> None:
+    """fallback intent (Faz 3) semantic_tags'i boş bırakıyor."""
+    neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
+
+    assert prompt_similarity(track(), intent(semantic_tags={})) == pytest.approx(neutral)
+
+
+def test_preferred_genres_strengthen_the_prompt_vector() -> None:
+    """Faz 3 bu alanı çıkarıyor; tüketilmezse ölü kalırdı."""
+    slowcore = track(tags={"slowcore": 1.0})
+
+    without = prompt_similarity(slowcore, intent())
+    with_pref = prompt_similarity(slowcore, intent(preferred_genres=["slowcore"]))
+
+    assert with_pref > without
+
+
+# --- artist_affinity / recency / discovery -------------------------------------------
+
+
+def test_artist_affinity_reads_profile() -> None:
+    assert artist_affinity(track(artist_id="a1"), PROFILE) == pytest.approx(1.0)
+    assert artist_affinity(track(artist_id="a2"), PROFILE) == pytest.approx(0.3)
+    assert artist_affinity(track(artist_id="hic"), PROFILE) == 0.0
+
+
+def test_recency_prefers_currently_played_artists() -> None:
+    """a1 son dönemde güçlü (0.9) ama all-time zayıf (0.3) -> yüksek recency."""
+    assert recency_relevance(track(artist_id="a1"), PROFILE) == pytest.approx(1.0)
+
+
+def test_recency_is_low_for_old_favourites() -> None:
+    """a2 yalnızca all-time'da güçlü -> düşük recency."""
+    assert recency_relevance(track(artist_id="a2"), PROFILE) < 0.5
+
+
+def test_recency_is_neutral_for_unknown_artist() -> None:
+    neutral = scoring_config()["metadata"]["neutral_recency"]
+
+    assert recency_relevance(track(artist_id="hic"), PROFILE) == pytest.approx(neutral)
+
+
+@pytest.mark.parametrize(
+    ("track_id", "artist_id", "beklenen_yenilik"),
+    [
+        ("t1", "a1", 0.0),      # parça biliniyor
+        ("yeni", "a1", 0.5),    # parça yeni, sanatçı tanıdık
+        ("yeni", "hic", 1.0),   # ikisi de yeni
+    ],
+)
+def test_discovery_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> None:
+    """discovery_ratio ile yeniliğin farkı ne kadar azsa skor o kadar yüksek."""
+    candidate = track(track_id=track_id, artist_id=artist_id)
+
+    tam_uyum = discovery_fit(candidate, PROFILE, intent(discovery_ratio=beklenen_yenilik))
+    zit = discovery_fit(candidate, PROFILE, intent(discovery_ratio=1.0 - beklenen_yenilik))
+
+    assert tam_uyum == pytest.approx(1.0)
+    if beklenen_yenilik != 0.5:
+        assert zit < tam_uyum
+
+
+# --- Birleştirme ---------------------------------------------------------------------
+
+
+def test_score_track_reports_all_components() -> None:
+    scored = score_track(track(), PROFILE, intent())
+
+    assert set(scored.components) == {
+        "taste_similarity",
+        "prompt_similarity",
+        "artist_affinity",
+        "recency_relevance",
+        "discovery_fit",
+    }
+    assert 0.0 <= scored.score <= 1.0
+
+
+def test_confidence_penalty_applies() -> None:
+    """DESIGN_NOTES §1.7: düşük confidence skoru zayıflatır ama sıfırlamaz."""
+    floor = scoring_config()["metadata"]["confidence_floor"]
+    yuksek = score_track(track(confidence=1.0), PROFILE, intent())
+    dusuk = score_track(track(confidence=0.0), PROFILE, intent())
+
+    assert dusuk.score < yuksek.score
+    assert dusuk.score == pytest.approx(yuksek.score * floor)
+
+
+def test_score_all_filters_and_reports_counts() -> None:
+    candidates = [
+        track("t1", "a1"),
+        track("t2", "a2", artist_name="Yasak Sanatçı"),
+        track("t3", "a3", tags={"metal": 1.0}),
+    ]
+
+    scored, counts = score_all(
+        candidates,
+        PROFILE,
+        intent(excluded_artists=["Yasak Sanatçı"], excluded_genres=["metal"]),
+    )
+
+    assert [s.track.provider_track_id for s in scored] == ["t1"]
+    assert counts["excluded_artist"] == 1
+    assert counts["excluded_genre"] == 1
+
+
+def test_score_all_is_deterministic_and_sorted() -> None:
+    """Eşit skorlarda sıra provider_track_id ile bozulur; iki koşum aynı olmalı."""
+    esit = [track("t9", "hic", tags={}), track("t2", "hic", tags={}), track("t5", "hic", tags={})]
+
+    first, _ = score_all(esit, PROFILE, intent())
+    second, _ = score_all(esit, PROFILE, intent())
+
+    assert [s.track.provider_track_id for s in first] == ["t2", "t5", "t9"]
+    assert [s.score for s in first] == [s.score for s in second]
