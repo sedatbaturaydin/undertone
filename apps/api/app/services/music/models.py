@@ -44,9 +44,31 @@ class ProviderTrack:
     isrc: str | None = None
     duration_ms: int | None = None
     popularity: int | None = None
+    # 4B parça düzeyi semantiği bu üçünü kullanıyor. `albums/{id}/tracks`
+    # sadeleştirilmiş nesne döndürdüğü için albüm alanları orada boş kalır ve
+    # çağıran (`get_album_tracks`) albüm bağlamını dışarıdan doldurur.
+    album_type: str | None = None
+    # Spotify 'YYYY', 'YYYY-MM' veya 'YYYY-MM-DD' döndürüyor; parse edilmiyor çünkü
+    # tüketicisi yok (PromptIntent'te era alanı yok, spec §1.1).
+    release_date: str | None = None
+    explicit: bool = False
 
 
 @dataclass(frozen=True)
 class PlayEvent:
     track: ProviderTrack
     played_at: datetime
+
+
+@dataclass(frozen=True)
+class ProviderAlbum:
+    """Sanatçı kataloğundaki bir albüm.
+
+    `albums/{id}/tracks` yanıtı albüm bilgisi taşımıyor; parçalara albüm bağlamını
+    bu nesneden veriyoruz.
+    """
+
+    provider_id: str
+    name: str
+    album_type: str | None = None
+    release_date: str | None = None
