@@ -242,7 +242,17 @@ def test_acoustic_and_live_versions_diverge() -> None:
 
 
 def test_neutral_version_suffix_leaves_vector_untouched() -> None:
-    """Remaster semantik değil: vektör de intensity de değişmemeli (spec §4.3)."""
+    """Remaster semantik değil: vektör de intensity de değişmemeli (spec §4.3).
+
+    İki kademe ayrı ayrı doğrulanıyor: önce sinyal çıkarımının gerçekten boş
+    küme döndürdüğü (`extract_version_signals`), sonra bunun sonucu olarak
+    vektörün ve intensity'nin değişmediği. Aksi halde `_BASE_TAGS` zaten
+    max-normalize olduğu için (`indie_rock: 1.0`), tabloda karşılığı olmayan
+    farklı bir sinyal geçse de test aynı şekilde geçer ve "remaster semantik
+    değil" iddiasından daha azını kanıtlamış olurdu.
+    """
+    assert extract_version_signals("Parça - Remastered 2011") == frozenset()
+
     plain = _variant("v-plain", "Parça", frozenset())
     remastered = _variant(
         "v-rm",
