@@ -90,6 +90,18 @@ class CallBudget:
 
 @dataclass(frozen=True)
 class CandidateCollection:
+    """Toplama sonucu: nihai aday listesi ve şeffaflık için `stats`.
+
+    `stats`'taki kaynak sayaçları (`from_artist_catalog`, `from_saved`, `from_search`)
+    yalnızca **birinci kademe** kabulü sayar (provider_track_id dedup'ından geçen
+    adaylar); ikinci kademe sürüm dedup'ı (`_dedup_by_version`) bunlardan sonra çalışır
+    ve sayaçlara dokunmaz (bkz. `collect` içindeki ilgili yorum). Bu yüzden kaynak
+    sayılarının toplamı `len(tracks)`'ten büyük olabilir — aradaki fark, kaynaklar
+    arası (ör. `from_search`'ten gelen bir sürümün `from_artist_catalog`'takiyle aynı
+    `name_key`'e çökmesi) sürüm kopyalarının sayısıdır. Havuz boyutunu okuyan bir
+    tüketici bunları toplamak yerine `len(tracks)`'e bakmalı.
+    """
+
     tracks: list[ProviderTrack] = field(default_factory=list)
     # Şeffaflık: kaynak başına sayı, harcanan çağrı, hata sayısı, bütçe durumu.
     stats: dict[str, int | bool] = field(default_factory=dict)
