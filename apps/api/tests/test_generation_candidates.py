@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
-from app.services.generation.candidates import CallBudget, collect
+from app.services.generation.candidates import CallBudget, candidate_config, collect
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
 from app.services.spotify.errors import SpotifyUnavailable
@@ -291,3 +291,235 @@ def test_albums_are_ordered_by_type_before_truncation() -> None:
     assert "t-compilation-1" not in ids, (
         "albums_per_artist=3 kesmesi album_type önceliğine göre olmalı"
     )
+
+
+# --- Kaynak payları: bütçe ilk kaynakta tükenmemeli ---------------------------------
+#
+# Buradaki fixture'lar bilerek **gerçekçi**: 1-2 sanatçılı sahte kataloglarla bütçe hiç
+# zorlanmıyor ve "katalog her şeyi yiyor" hatası testlerden kaçıyordu.
+
+
+class RealisticCatalog:
+    """Gerçekçi profil için sahte katalog: sanatçı başına ayrı albüm ve parça üretir."""
+
+    def __init__(self) -> None:
+        self.artist_calls: list[str] = []
+        self.album_calls: list[str] = []
+        self.saved_calls = 0
+        self.search_queries: list[str | None] = []
+
+    async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+        self.artist_calls.append(artist_id)
+        return [
+            ProviderAlbum(provider_id=f"al-{artist_id}-{i}", name=f"Albüm {i}", album_type="album")
+            for i in range(5)
+        ]
+
+    async def get_album_tracks(self, album: ProviderAlbum):
+        self.album_calls.append(album.provider_id)
+        return [
+            ProviderTrack(
+                provider_id=f"t-{album.provider_id}-{i}",
+                name=f"Parça {album.provider_id}-{i}",
+                artist_names=[album.provider_id],
+                artist_provider_ids=[album.provider_id],
+                album_name=album.name,
+                album_type=album.album_type,
+            )
+            for i in range(10)
+        ]
+
+    async def get_saved_tracks(self, limit: int = 50):
+        self.saved_calls += 1
+        return [
+            ProviderTrack(
+                provider_id=f"t-saved-{i}",
+                name=f"Kayıtlı {i}",
+                artist_names=[f"Kayıtlı Sanatçı {i}"],
+                artist_provider_ids=[f"saved-{i}"],
+            )
+            for i in range(50)
+        ]
+
+    async def search_tracks(self, query, limit: int):
+        self.search_queries.append(query.genre)
+        return [
+            ProviderTrack(
+                provider_id=f"t-search-{query.genre}-{i}",
+                name=f"Aranan {query.genre} {i}",
+                artist_names=[f"Yeni {query.genre} {i}"],
+                artist_provider_ids=[f"new-{query.genre}-{i}"],
+            )
+            for i in range(10)
+        ]
+
+
+def realistic_profile(artist_count: int = 40) -> UserProfile:
+    return UserProfile(
+        # Zevk vektörünün zirvesi bilerek mood/context: `genre:` filtresine yalnızca
+        # ontolojinin genre boyutu gitmeli (bkz. genre süzgeci testi).
+        taste_vector={
+            "melancholic": 1.0,
+            "late_night": 0.95,
+            "indie_rock": 0.9,
+            "shoegaze": 0.8,
+            "dream_pop": 0.7,
+        },
+        artist_affinity={f"a{i:02d}": 1.0 - i / 100 for i in range(artist_count)},
+    )
+
+
+def test_collect_reaches_all_three_sources_with_realistic_profile() -> None:
+    """40 sanatçılı profilde bütçe ilk kaynakta tükenmemeli.
+
+    Eski davranış: `from_artist_catalog=45, from_saved=0, from_search=0`. `me/tracks`
+    hiç okunmadığı için tanıdık aday yoktu ve `search`+`genre:` — `related-artists` 403
+    olduğundan yeni sanatçıya açılan tek kapı — hiç çalışmıyordu.
+    """
+    catalog = RealisticCatalog()
+    budget = CallBudget(60)
+    result = asyncio.run(collect(catalog, realistic_profile(), INTENT, budget=budget))
+
+    assert int(result.stats["from_artist_catalog"]) > 0
+    assert int(result.stats["from_saved"]) > 0, "kayıtlı şarkılar kendi payını almalı"
+    assert int(result.stats["from_search"]) > 0, "arama kendi payını almalı"
+    assert catalog.saved_calls == 1
+    assert len(catalog.search_queries) == 3
+    assert result.stats["budget_exhausted"] is False
+
+
+def test_artist_catalog_share_covers_configured_artist_count() -> None:
+    """Katalog payı `max_artists × (1 + albums_per_artist)`'i karşılamalı.
+
+    Karşılamazsa sanatçılar sessizce kesilir; config'in aritmetiği bu iddiayla bağlı.
+    """
+    config = candidate_config()
+    per_artist = 1 + int(config["albums_per_artist"])
+    assert int(config["artist_catalog_call_share"]) >= int(config["max_artists"]) * per_artist
+    assert (
+        int(config["artist_catalog_call_share"])
+        + int(config["saved_call_share"])
+        + int(config["search_call_share"])
+        == int(config["max_spotify_calls"])
+    )
+
+    catalog = RealisticCatalog()
+    asyncio.run(collect(catalog, realistic_profile(), INTENT, budget=CallBudget(60)))
+
+    assert len(catalog.artist_calls) == int(config["max_artists"])
+    assert len(set(catalog.artist_calls)) == int(config["max_artists"])
+
+
+def test_concurrent_collect_stays_within_budget_and_is_deterministic() -> None:
+    """Eşzamanlılık ne bütçeyi aşmalı ne de çıktı sırasını tamamlanma sırasına bağlamalı."""
+    config = candidate_config()
+    first_catalog = RealisticCatalog()
+    first_budget = CallBudget(60)
+    first = asyncio.run(collect(first_catalog, realistic_profile(), INTENT, budget=first_budget))
+
+    second_catalog = RealisticCatalog()
+    second_budget = CallBudget(60)
+    second = asyncio.run(
+        collect(second_catalog, realistic_profile(), INTENT, budget=second_budget)
+    )
+
+    total_calls = (
+        len(first_catalog.artist_calls)
+        + len(first_catalog.album_calls)
+        + first_catalog.saved_calls
+        + len(first_catalog.search_queries)
+    )
+    assert total_calls == first_budget.spent
+    assert first_budget.spent <= int(config["max_spotify_calls"])
+    assert [t.provider_id for t in first.tracks] == [t.provider_id for t in second.tracks]
+    assert first.stats == second.stats
+
+
+def test_search_uses_only_ontology_genre_tags() -> None:
+    """`genre:` filtresine mood/context etiketi gitmemeli: Spotify sessizce boş döner."""
+    catalog = RealisticCatalog()
+    intent = INTENT.model_copy(update={"preferred_genres": ["melancholic", "indie_folk"]})
+    asyncio.run(collect(catalog, realistic_profile(), intent, budget=CallBudget(60)))
+
+    assert "melancholic" not in catalog.search_queries, "mood etiketi ontolojinin genre'ı değil"
+    assert "late_night" not in catalog.search_queries, "context etiketi genre değil"
+    assert catalog.search_queries == ["indie_folk", "indie_rock", "shoegaze"]
+
+
+def test_track_without_provider_id_is_skipped() -> None:
+    """Yerel dosya (`id: null`) tek başına tüm üretimi düşürmemeli."""
+
+    class LocalFileCatalog(FakeCatalog):
+        async def get_saved_tracks(self, limit: int = 50):
+            self.calls.append("saved")
+            return [
+                ProviderTrack(
+                    provider_id=None,  # type: ignore[arg-type]
+                    name="Yerel Dosya",
+                    artist_names=["Bilinmeyen"],
+                    artist_provider_ids=[],
+                ),
+                ProviderTrack(
+                    provider_id="t-saved",
+                    name="Kayıtlı",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a2"],
+                ),
+            ]
+
+    result = asyncio.run(collect(LocalFileCatalog(), PROFILE, INTENT, budget=CallBudget(60)))
+    ids = [t.provider_id for t in result.tracks]
+
+    assert "t-saved" in ids
+    assert None not in ids
+
+
+# --- İkinci kademe dedup: nötr sürüm birleşir, semantik sürüm ayrışır ----------------
+
+
+def _versions_catalog(first: str, second: str):
+    class VersionsCatalog(FakeCatalog):
+        async def get_saved_tracks(self, limit: int = 50):
+            self.calls.append("saved")
+            return [
+                ProviderTrack(
+                    provider_id="t-first",
+                    name=first,
+                    artist_names=["Radiohead"],
+                    artist_provider_ids=["a1"],
+                    album_type="album",
+                ),
+                ProviderTrack(
+                    provider_id="t-second",
+                    name=second,
+                    artist_names=["Radiohead"],
+                    artist_provider_ids=["a1"],
+                    album_type="single",
+                ),
+            ]
+
+    return VersionsCatalog()
+
+
+def test_neutral_version_suffix_still_dedups_to_one() -> None:
+    """"Creep" ile "Creep - Remastered 2011" aynı aday: ikisi de boş sürüm sinyali."""
+    catalog = _versions_catalog("Creep", "Creep - Remastered 2011")
+    result = asyncio.run(collect(catalog, PROFILE, INTENT, budget=CallBudget(60)))
+    ids = {t.provider_id for t in result.tracks}
+
+    assert "t-first" in ids
+    assert "t-second" not in ids
+
+
+def test_semantic_version_stays_a_separate_candidate() -> None:
+    """"Creep" ile "Creep - Acoustic" AYRI adaylar.
+
+    Eski davranış: `name_key` semantik eki de attığı için akustik sürüm puanlamaya
+    girmeden düşüyordu ve kazanan yalnızca `album_type` rütbesiyle seçiliyordu —
+    "sakin akustik bir şeyler" promptu tam da bu yüzden akustik sürümü kaybediyordu.
+    """
+    catalog = _versions_catalog("Creep", "Creep - Acoustic")
+    result = asyncio.run(collect(catalog, PROFILE, INTENT, budget=CallBudget(60)))
+    ids = {t.provider_id for t in result.tracks}
+
+    assert {"t-first", "t-second"} <= ids
