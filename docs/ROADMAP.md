@@ -4,25 +4,26 @@
 olduğumuzu takip eder. Bir faz tamamlandığında buradaki maddeler kanıtla (dosya yolu, test
 komutu) işaretlenir.
 
-Son güncelleme: 2026-08-07
+Son güncelleme: 2026-08-08
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 3 — prompt analizi.** 2026-08-08'de tamamlandı ve canlı doğrulandı.
-> Kullanıcının serbest metni OpenAI structured output ile 53 etiketlik kontrollü
-> ontology'ye çevriliyor, `parsed_intent_json` doluyor, hata/anahtarsızlıkta
-> deterministik fallback üretimi ayakta tutuyor. **Golden canlı test ilk koşumda
-> 8/8** (4 TR / 4 EN): sıfır fallback, sıfır ontology dışı etiket. Uçtan uca: gerçek
-> Supabase token'ı → API → OpenAI → DB. Ölçülen maliyet: 750 girdi / 113 çıktı token,
-> 2.1 sn, **~$0.0005/üretim**.
+> **Biten iş: Faz 4A — öneri motoru çekirdeği.** 2026-08-08'de tamamlandı. Beş
+> bileşenli skorlama, MMR çeşitlilik, semantik intensity sıralaması — hepsi saf Python
+> paketi (ağ yok, DB yok, deterministik). **503 test geçiyor**; lint, pyright temiz.
 >
-> **Kalan doğrulama boşluğu (Faz 2'den taşınıyor):** SQL entegrasyon testleri atlanıyor
-> (`TEST_DATABASE_URL` ayarlı değil; 36 test `skipped`).
+> **Ölçüm üç doküman varsayımını çürüttü** (ayrıntı 4A bölümünde): Spotify `popularity`
+> alanını kaldırmış (`popularity_fit` veri kaynaksız kaldı), Last.fm'in yerine
+> düşünülen co-occurrence grafiği dejenere çıktı, ve `artists/{id}/top-tracks` ucu
+> kaldırılmış (403) — sonuncusu 4B'nin aday üretimini şekillendiriyor.
 >
-> **Sıradaki iş: Faz 4 — recommendation engine.** Bütün girdileri hazır:
-> `parsed_intent_json` (Faz 3), zenginleştirilmiş sanatçı metadata'sı (2C),
-> `listening_snapshots` (2B), katalog doğrulama ve export (2D). `DESIGN_NOTES §1`'in
-> altı skor bileşeni tasarım için bekliyor.
+> **Sıradaki iş: Faz 4B — aday üretimi ve bağlama.** Spotify katalog okumalarıyla aday
+> üretmek (`artists/{id}/albums` → `albums/{id}/tracks`, `search`, kayıtlı şarkılar),
+> motoru gerçek üretim akışına bağlamak ve `stub_generator`'ı emekliye ayırmak.
+> `CandidateTrack` sözleşmesi 4A'da tanımlandı ve bekliyor.
+>
+> **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
+> ayarlı değil; 44 test `skipped`).
 
 ## Özet
 
@@ -31,7 +32,7 @@ Son güncelleme: 2026-08-07
 | 1 | Temel altyapı | **Tamamlandı** | 2026-08-02 |
 | 2 | Provider ve metadata entegrasyonu | **Tamamlandı** | 2026-08-07 |
 | 3 | Prompt analizi | **Tamamlandı** | 2026-08-08 |
-| 4 | Recommendation engine | Başlanmadı | — |
+| 4 | Recommendation engine | **Kısmen** — 4A bitti, 4B sıradaki | — |
 | 5 | Mobil kullanıcı deneyimi | Kısmen (Faz 1 iskeletiyle) | — |
 | 6 | Stabilizasyon | Başlanmadı | — |
 
@@ -276,6 +277,13 @@ birebir aynı görünüyor — aralarındaki tek fark `DERIVED_WEIGHT_FACTOR = 0
 sıralamaya etkisi. Veri katmanı ayrımı doğru tutuyor, sunum katmanı düşürüyor. Faz 5'te
 `TasteTag`'e `source` eklenip türetilmişler işaretlenmeli.
 
+**Sonradan ortaya çıkan boşluk (2026-08-08).** Spotify artist nesnesinden `genres`
+alanını kaldırdı (`/artists/{id}` ve `/me/top/artists`, ikisinde de yok). Yani
+`ArtistRef.provider_genres` artık hep boş geliyor ve onunla beslenen confidence çapraz
+kontrolü (`enrichment_jobs.genres_hint`) **sessizce ölü**. Zararsız — çapraz kontrol
+yokluğu cezalandırmıyor, sadece devre dışı kalıyor — ama Faz 6'da ya kaldırılmalı ya
+başka bir sinyalle beslenmeli.
+
 **2D ve Faz 3'ü etkileyen notlar:**
 
 - **`music_ontology.v2.json` Faz 3'ün prompt çıktı uzayını da belirliyor.**
@@ -512,21 +520,110 @@ nostalgic: 0.9}` + prompt'taki "12 şarkılık" yakalandı → `parsed_intent_js
 
 ---
 
-## Faz 4 — Recommendation engine
+## Faz 4 — Recommendation engine ← devam ediyor
 
-**Kapsam:** Kullanıcı profili, aday üretimi, skorlama, MMR çeşitlilik filtresi, playlist
-sıralama, unit testler.
+Faz, risk profilleri farklı olduğu için ikiye bölündü: 4A saf ve deterministik
+(fixture'larla tam test edilebilir), 4B ağ ve entegrasyon.
 
-**Durum:** Başlanmadı. `app/services/playlists/stub_generator.py` sabit bir katalogdan
-sahte playlist döndürüyor.
+| Alt sistem | Konu | Durum |
+|---|---|---|
+| 4A | Kullanıcı profili, beş bileşenli skorlama, MMR çeşitlilik, intensity sıralaması | **Tamamlandı** (2026-08-08) |
+| 4B | Spotify katalog okumalarıyla aday üretimi, üretim akışına bağlama, stub'ın kaldırılması | Sıradaki |
 
-**Hazır olan kararlar:** `MVP.md §8.5-8.9` ve `docs/DESIGN_NOTES.md` (altı skor
-bileşeninin tam tanımı). Engine, FastAPI'den bağımsız saf Python paketi olmalı: HTTP
-bilmez, DB'ye bağlı olmaz, input alır output döndürür.
+Önce 4A yapıldı: motor hangi aday şeklini istediğini söylemeden katalog okumalarını
+yazmak spekülatif olurdu — 2D'de aday okumalarının bilerek ertelenmesinin gerekçesi buydu.
 
-**Bu fazda değişecek:** `app/repositories/protocols.py` şu an sınır tipi olarak API
-şeması `Generation`'ı kullanıyor — gerçek domain modeli geldiğinde repository imzaları o
-modele geçecek (`TECH_STACK §15.6`). `Generation.is_stub` alanı da kolona taşınacak.
+### 4A — Öneri motoru çekirdeği ✅ (bitti: 2026-08-08)
+
+| Madde | Nerede |
+|---|---|
+| Sağlayıcıdan bağımsız modeller | `app/services/recommendation/models.py` |
+| Ağırlıklar ve eşikler (kodda sabit değil) | `packages/domain-data/scoring_config.v1.json`, `config.py` |
+| Kosinüs ve normalizasyon | `app/services/recommendation/vectors.py` |
+| Snapshot'lardan kullanıcı profili | `app/services/recommendation/profile.py` |
+| Beş bileşen, sert filtreler, confidence cezası | `app/services/recommendation/scoring.py` |
+| MMR seçimi + sanatçı kotası | `app/services/recommendation/diversity.py` |
+| Intensity eğrisi + sanatçı aralığı | `app/services/recommendation/sequencing.py` |
+| Giriş noktası | `app/services/recommendation/engine.py` |
+| Golden dataset | `tests/test_recommendation_golden.py` |
+
+Spec ve plan: `docs/superpowers/specs/2026-08-08-faz4a-oneri-motoru-cekirdegi-design.md`,
+`docs/superpowers/plans/2026-08-08-faz4a-oneri-motoru-cekirdegi.md`.
+
+**Doğrulandı.** 503 test geçiyor (418'den 85 yeni); `ruff` ve `pyright` sıfır hata.
+Golden dataset (20 aday, gerçek veriden esinlenmiş dağılım) dokuz **davranış iddiası**
+ile geçiyor: sakin istekte metal listeye girmiyor, sert istekte ambient başa gelmiyor,
+sert filtreler hiç sızdırmıyor, sanatçı kotası tutuyor, etiketsiz parçalar listeyi
+domine etmiyor, iki zıt prompt farklı liste veriyor, aynı girdi bit bit aynı çıktı.
+Sabit parça listesi yerine davranış iddiası kullanıldı: sabit liste ilk koşumda kendi
+çıktısına göre yazılırsa hiçbir şey kanıtlamaz.
+
+**Ölçümle çürütülen üç varsayım.** `DESIGN_NOTES §1` yazıldığından beri:
+
+| Varsayım | Gerçek (ölçüm 2026-08-08) |
+|---|---|
+| `popularity_fit` Spotify `popularity` alanını kullanır | **Alan kaldırılmış** — `/me/top/tracks` ve `/tracks/{id}` yanıtlarında yok |
+| `similar_artist_proximity` Last.fm grafiğinden gelir | Last.fm 2C'de elendi; yerine düşünülen co-occurrence grafiği **dejenere** çıktı |
+| Aday üretimi `artists/{id}/top-tracks` ile | Uç **kaldırılmış** (403). 4B'nin sorunu |
+
+**Tasarım kararları ve gerekçeleri:**
+
+- **`popularity_fit` kaldırıldı**, payı `prompt_similarity`'ye verildi (0.25 → 0.30):
+  veri kaynağı olmayan bir bileşen için uydurma vekil skor gürültü olurdu; kullanıcının
+  açıkça yazdığı istek, kaldırılan pasif sinyalden değerli.
+- **`similar_artist_proximity` yerine `nearest_artist_similarity`.** İlk fikir kullanıcının
+  kendi verisinden co-occurrence grafiği kurmaktı; tasarım sırasında **dejenere** olduğu
+  görüldü — kullanıcının top sanatçıları zaten aynı snapshot'ta birlikte geçtiği için graf
+  neredeyse tam bağlı, ve asıl amaç olan "listede **olmayan** adayı sevdiklerine
+  yakınlığından ödüllendirmek" hiç çalışmıyor (kenarı olmayan adayın skoru daima 0).
+  Yerine adayın sanatçı vektörü ile kullanıcının top sanatçıları arasındaki **en yüksek**
+  kosinüs: `tag_cosine` adayı ortalamayla, bu en yakın tek sanatçıyla karşılaştırıyor.
+- **Yeni bağımlılık yok** (kullanıcı kararı): NumPy/pandas/scikit-learn/SciPy eklenmedi,
+  `TECH_STACK §5.2`'den kasıtlı sapma. 53 boyutlu seyrek vektörlerde düz Python yeterli.
+- **Ağırlıklar dosyada, kodda değil** (`scoring_config.v1.json`) — `DESIGN_NOTES §1.7`
+  kalibrasyonu şart koşuyor ve sabit değerler Faz 6'da ayarlanamaz olurdu.
+- **`max_tracks_per_artist` seçim, `min_artist_gap` sıralama kısıtı** — ayrı modüllerde.
+  Biri kümeyi, diğeri diziyi kısıtlıyor; karıştırmak yaygın hata.
+- **Sert filtreler puanlamadan önce.** `intent.excluded_artists`/`excluded_genres` adayı
+  eliyor, düşük skorla geçirmiyor; `preferred_genres` prompt vektörünü güçlendiriyor.
+  Faz 3 bu alanları çıkarıyordu, tüketilmezse ölü kalırlardı.
+- **Motor istisna fırlatmıyor.** Boş aday, tümü filtrelenmiş, yetersiz aday, etiketsiz
+  aday, `fallback` intent — hepsi sonuç + `metadata` sebep kodu döndürüyor (MVP §8.10).
+- **`intensity_map` ontology'nin 28/53 etiketini kapsıyor** (ölçüldü). Kapsanmayanlar
+  (`dark`, `dream_pop`, `art_rock`, `blues`, `country`, `classical` ve tüm `context`
+  etiketleri) nötr 0.5 alıyor. Haritayı genişletmek 4A kapsamında değil: ölçmeden etiket
+  ağırlığı uydurmak kalibre edilmemiş sabit eklemek olurdu.
+
+**Uygulama sırasında bulunan üç şey:**
+
+- **Plan yazılırken bir test kurgusu yanlıştı.** `test_artist_gap_is_respected` beraberlik
+  bozma sırasını hesaba katmıyordu; tüm parçalar aynı intensity'de olduğu için sıra
+  `provider_track_id`'ye göre belirleniyor ve kimlikler sona düşünce test kısıtın
+  *gevşediği* bir kurguyu "kısıt çalışıyor" diye sınayacaktı.
+- **`dict.get()` içindeki hesaplanmış sentinel pyright'ı kırdı** (`int | None`). Sentinel
+  numarası (`-min_gap - 1`) zaten okunabilirliği düşürüyordu; açık üyelik kontrolüne
+  geçildi. Not: `uv run pyright 2>&1 | tail -1` boru hattı çıkış kodunu yutuyor — `&&`
+  zincirinde bu yüzden hata görülmeden commit atılabildi, sonraki commit'te düzeltildi.
+- **Bir golden iddiası yanlış şeye bakıyordu.** "discovery_ratio=1.0'da bilinen parça ilk
+  üçe girmemeli" iddiası iki hata içeriyordu: sonuç listesi skor sırası değil intensity
+  dizilimi, ve `discovery_fit` ağırlığı 0.10 — diğer dördünü tutan tanıdık parçanın zayıf
+  bir yeni parçayı geçmesi tasarım gereği. Doğru iddiaya çevrildi ve ölçüldü: tanıdık–yeni
+  skor farkı `discovery_ratio` 0→1 olunca **+0.394'ten +0.205'e** iniyor.
+
+**Faz 4B'yi etkileyen notlar:**
+
+- **`CandidateTrack` sözleşmesi hazır:** `tags` ve `tag_confidence` 2C'nin
+  `artist_metadata`'sından, gerisi Spotify katalog okumalarından gelecek. Etiketler
+  **sanatçı düzeyinde** (2C'nin sınırı) — aynı sanatçının sakin ve sert parçası aynı
+  vektörü taşıyor.
+- **Aday kaynakları ölçüldü (2026-08-08):** `artists/{id}/top-tracks` → **403
+  (kaldırıldı)**; `artists/{id}/albums` → 200 ve `albums/{id}/tracks` → 200 (sanatçı
+  kataloğuna iki adımlı yol); `me/tracks` (kayıtlı şarkılar) → 200; `search` `genre:` ve
+  `year:` filtreleriyle → 200; `related-artists` → 403 (zaten MVP dışı).
+- **`build_profile` girdisi:** snapshot listesi + `tags_by_artist` + `confidence_by_artist`.
+  İkincisini 4B `artist_metadata` deposundan okuyacak.
+- **`RecommendationRequest.playlist_length`** motorun kullandığı uzunluk;
+  `PromptIntent.playlist_length` ayrı bir alan ve 4B ikisini eşitlemeli.
 
 ---
 

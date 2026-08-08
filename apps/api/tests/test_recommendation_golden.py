@@ -1,0 +1,207 @@
+"""Golden dataset: skor modelinde kasıtsız kaymayı yakalar (TECH_STACK §5.8).
+
+20 aday ve farklı prompt intent'leri sabit; beklentiler **davranış iddiaları** olarak
+yazıldı, sabit parça listesi olarak değil. Sabit listeler ilk koşumda kendi çıktısına
+göre yazılırsa hiçbir şey kanıtlamaz.
+
+Aday kümesi gerçek veriden esinlenmiş: sakin/indie uçtan sert/metal uca yayılmış,
+kimi zenginleştirilmiş kimi etiketsiz, confidence'lar 2C'nin gerçek dağılımına yakın.
+"""
+
+from __future__ import annotations
+
+from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
+from app.services.recommendation.engine import generate_playlist
+from app.services.recommendation.models import (
+    CandidateTrack,
+    RecommendationRequest,
+    UserProfile,
+)
+
+# (id, sanatçı, etiketler, confidence)
+CATALOG = [
+    ("sakin1", "grouper", {"ambient": 1.0, "calm": 0.9, "dreamy": 0.6}, 0.9),
+    ("sakin2", "grouper", {"ambient": 1.0, "calm": 0.9, "dreamy": 0.6}, 0.9),
+    ("sakin3", "mazzy", {"dream_pop": 1.0, "calm": 0.7, "melancholic": 0.8}, 0.85),
+    ("indie1", "bridgers", {"indie_folk": 1.0, "melancholic": 0.9, "mellow": 0.7}, 0.95),
+    ("indie2", "bridgers", {"indie_folk": 1.0, "melancholic": 0.9, "mellow": 0.7}, 0.95),
+    ("indie3", "dacus", {"indie_rock": 1.0, "melancholic": 0.6}, 0.8),
+    ("indie4", "mitski", {"indie_rock": 1.0, "intimate": 0.8, "nostalgic": 0.5}, 0.75),
+    ("slow1", "duster", {"slowcore": 1.0, "melancholic": 0.7, "mellow": 0.8}, 0.7),
+    ("pop1", "haim", {"pop": 1.0, "uplifting": 0.7, "driving": 0.6}, 0.6),
+    ("pop2", "carly", {"pop": 1.0, "uplifting": 0.9, "energetic": 0.8}, 0.6),
+    ("rock1", "radiohead", {"art_rock": 1.0, "alternative": 0.8, "tense": 0.7}, 0.9),
+    ("rock2", "duman", {"grunge": 1.0, "aggressive": 0.8, "intense": 0.7}, 0.8),
+    ("metal1", "gojira", {"metal": 1.0, "aggressive": 1.0, "intense": 1.0}, 0.85),
+    ("metal2", "gojira", {"metal": 1.0, "aggressive": 1.0, "intense": 1.0}, 0.85),
+    ("elek1", "burial", {"electronic": 1.0, "dark": 0.8, "driving": 0.6}, 0.7),
+    ("elek2", "fourtet", {"electronic": 1.0, "driving": 0.7}, 0.65),
+    ("hip1", "kendrick", {"hip_hop": 1.0, "intense": 0.6}, 0.8),
+    ("bos1", "bilinmeyen1", {}, 0.0),
+    ("bos2", "bilinmeyen2", {}, 0.0),
+    ("bos3", "bilinmeyen3", {}, 0.0),
+]
+
+CANDIDATES = [
+    CandidateTrack(
+        provider_track_id=track_id,
+        name=f"Parça {track_id}",
+        artist_id=artist,
+        artist_name=artist,
+        tags=tags,
+        tag_confidence=confidence,
+    )
+    for track_id, artist, tags, confidence in CATALOG
+]
+
+ARTIST_BY_TRACK = {track_id: artist for track_id, artist, _, _ in CATALOG}
+
+# Kullanıcı: indie/melankolik ağırlıklı, bridgers'ı çok dinlemiş.
+PROFILE = UserProfile(
+    taste_vector={"indie_folk": 1.0, "melancholic": 0.9, "mellow": 0.6, "indie_rock": 0.5},
+    artist_affinity={"bridgers": 1.0, "dacus": 0.6, "mitski": 0.4},
+    artist_tag_vectors={
+        "bridgers": {"indie_folk": 1.0, "melancholic": 0.9, "mellow": 0.7},
+        "dacus": {"indie_rock": 1.0, "melancholic": 0.6},
+        "mitski": {"indie_rock": 1.0, "intimate": 0.8, "nostalgic": 0.5},
+    },
+    recent_artist_weight={"bridgers": 1.0, "dacus": 0.5},
+    all_time_artist_weight={"bridgers": 0.8, "mitski": 1.0},
+    known_track_ids=frozenset({"indie1", "indie3"}),
+    known_artist_ids=frozenset({"bridgers", "dacus", "mitski"}),
+)
+
+
+def make_intent(**overrides) -> PromptIntent:
+    # `playlist_length` burada 25: `PromptIntent` şeması 10-50 arası doğruluyor ve
+    # motor uzunluğu buradan DEĞİL `RecommendationRequest.playlist_length`'ten okuyor
+    # (4B ikisini eşitleyecek). Testlerin kısa liste istemesi bu yüzden `run(length=)`
+    # ile yapılıyor.
+    base = {
+        "semantic_tags": {},
+        "intensity_curve": IntensityCurve(start=0.3, end=0.6, shape=IntensityShape.gradual_rise),
+        "discovery_ratio": 0.3,
+        "familiarity_ratio": 0.7,
+        "contexts": [],
+        "preferred_genres": [],
+        "excluded_genres": [],
+        "reference_artists": [],
+        "excluded_artists": [],
+        "playlist_length": 25,
+        "source": IntentSource.openai,
+    }
+    base.update(overrides)
+    return PromptIntent(**base)
+
+
+def run(intent: PromptIntent, length: int = 8) -> list[str]:
+    result = generate_playlist(
+        RecommendationRequest(
+            user_profile=PROFILE,
+            prompt_intent=intent,
+            candidates=CANDIDATES,
+            playlist_length=length,
+        )
+    )
+    return [s.track.provider_track_id for s in result.tracks]
+
+
+def test_calm_prompt_prefers_calm_catalog() -> None:
+    """Sakin istek: metal ve enerjik pop listeye girmemeli."""
+    picked = run(make_intent(semantic_tags={"calm": 1.0, "ambient": 0.8, "dreamy": 0.6}))
+
+    assert "metal1" not in picked
+    assert "metal2" not in picked
+    assert {"sakin1", "sakin2", "sakin3"} & set(picked)
+
+
+def test_aggressive_prompt_prefers_intense_catalog() -> None:
+    """Sert istek: ambient listenin başına gelmemeli."""
+    picked = run(
+        make_intent(
+            semantic_tags={"aggressive": 1.0, "intense": 0.9},
+            intensity_curve=IntensityCurve(
+                start=0.7, end=0.95, shape=IntensityShape.gradual_rise
+            ),
+        )
+    )
+
+    assert {"metal1", "rock2"} & set(picked)
+    assert "sakin1" not in picked[:3]
+
+
+def test_discovery_ratio_shifts_the_balance_toward_novel_tracks() -> None:
+    """`discovery_ratio` tanıdık ile yeni arasındaki dengeyi ölçülebilir biçimde kaydırmalı.
+
+    İlk yazılan iddia "discovery_ratio=1.0'da bilinen parçalar ilk üçe girmemeli"ydi ve
+    yanlış şeye bakıyordu:
+
+    1. Sonuç listesi **skor sırası değil**, intensity eğrisine göre dizilim — bir parça
+       ilk üçe skorundan değil yoğunluk uyumundan gelebiliyor.
+    2. `discovery_fit` ağırlığı 0.10 (DESIGN_NOTES §1.5). Diğer dört bileşeni tutan
+       tanıdık bir parçanın, zayıf eşleşen yeni bir parçayı geçmesi **tasarım gereği**;
+       aksi 0.10'luk bir bileşene 1.0 gücü vermek olurdu.
+
+    Doğru iddia: oran değiştiğinde tanıdık ile yeni arasındaki skor farkı daralmalı.
+    Ölçüm (2026-08-08): +0.394 → +0.205.
+    """
+    from app.services.recommendation.scoring import score_track
+
+    bilinen = next(c for c in CANDIDATES if c.provider_track_id == "indie1")
+    yeni = next(c for c in CANDIDATES if c.provider_track_id == "slow1")
+
+    tanidik_istek = make_intent(semantic_tags={"melancholic": 1.0}, discovery_ratio=0.0)
+    kesif_istegi = make_intent(semantic_tags={"melancholic": 1.0}, discovery_ratio=1.0)
+
+    bilinen_tanidik = score_track(bilinen, PROFILE, tanidik_istek).score
+    bilinen_kesif = score_track(bilinen, PROFILE, kesif_istegi).score
+    yeni_tanidik = score_track(yeni, PROFILE, tanidik_istek).score
+    yeni_kesif = score_track(yeni, PROFILE, kesif_istegi).score
+
+    assert bilinen_kesif < bilinen_tanidik, "keşif isteğinde bilinen parça ceza almalı"
+    assert yeni_kesif > yeni_tanidik, "keşif isteğinde yeni parça ödül almalı"
+    assert (bilinen_kesif - yeni_kesif) < (bilinen_tanidik - yeni_tanidik)
+
+
+def test_excluded_genre_never_appears() -> None:
+    picked = run(make_intent(semantic_tags={"aggressive": 1.0}, excluded_genres=["metal"]))
+
+    assert "metal1" not in picked and "metal2" not in picked
+
+
+def test_excluded_artist_never_appears() -> None:
+    picked = run(make_intent(semantic_tags={"melancholic": 1.0}, excluded_artists=["bridgers"]))
+
+    assert "indie1" not in picked and "indie2" not in picked
+
+
+def test_artist_quota_holds_on_real_shaped_data() -> None:
+    picked = run(make_intent(semantic_tags={"melancholic": 1.0}), length=20)
+
+    for artist in ("grouper", "bridgers", "gojira"):
+        count = sum(1 for track_id in picked if ARTIST_BY_TRACK[track_id] == artist)
+        assert count <= 2, f"{artist} kotayı aştı"
+
+
+def test_untagged_tracks_do_not_dominate() -> None:
+    """Etiketsiz parçalar nötr prompt_similarity alıyor ama confidence cezası yiyor;
+    zengin metadata'lı iyi eşleşmelerin önüne geçmemeliler."""
+    picked = run(make_intent(semantic_tags={"melancholic": 1.0}), length=5)
+
+    bos = {"bos1", "bos2", "bos3"}
+    assert len(bos & set(picked)) <= 1
+
+
+def test_golden_output_is_stable() -> None:
+    """Aynı girdi iki kez -> bit bit aynı çıktı."""
+    intent = make_intent(semantic_tags={"melancholic": 1.0, "mellow": 0.5})
+
+    assert run(intent) == run(intent)
+
+
+def test_calm_and_aggressive_prompts_differ() -> None:
+    """İki zıt istek aynı listeyi vermemeli — verirse prompt sinyali çalışmıyordur."""
+    sakin = run(make_intent(semantic_tags={"calm": 1.0, "ambient": 0.9}))
+    sert = run(make_intent(semantic_tags={"aggressive": 1.0, "intense": 0.9}))
+
+    assert sakin != sert
