@@ -13,7 +13,7 @@ Son güncelleme: 2026-08-09
 > (`artists/{id}/albums` → `albums/{id}/tracks`, `search`, kayıtlı şarkılar) gerçek
 > aday üretiyor, adayları parça düzeyinde ayrıştırıyor (sürüm sinyalleri: acoustic,
 > live, remix, instrumental, demo) ve 4A'nın saf motoruna bağlıyor. `stub_generator`
-> silindi. **561 test geçiyor**, 46 skipped; `ruff` ve `pyright` temiz.
+> silindi. **572 test geçiyor**, 47 skipped; `ruff` ve `pyright` temiz.
 >
 > **Bekleyen doğrulama var, atlanmadı — bilinçli olarak ertelendi** (ayrıntı Faz 4B
 > bölümünde): gerçek Spotify hesabıyla uçtan uca doğrulama ve `candidate_config.v1.json`
@@ -28,7 +28,7 @@ Son güncelleme: 2026-08-09
 > aday üretimi. Kapsam tasarım belgesi §1.1'de (4B'nin bilerek dışarıda bıraktıkları).
 >
 > **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
-> ayarlı değil; 46 test `skipped`) — Task 7'nin `confidence_by_provider_id` SQL
+> ayarlı değil; 47 test `skipped`) — Task 7'nin `confidence_by_provider_id` SQL
 > implementasyonu dahil, gerçek Postgres'e karşı hiç çalıştırılmadı.
 
 ## Özet
@@ -654,7 +654,7 @@ Spec ve plan: `docs/superpowers/specs/2026-08-08-faz4b-aday-uretimi-design.md`,
 `docs/superpowers/plans/2026-08-08-faz4b-aday-uretimi.md`. Ledger:
 `.superpowers/sdd/2026-08-08-faz4b-aday-uretimi/progress.md`.
 
-**Doğrulandı.** 561 test geçiyor (503'ten 58 yeni), 46 skipped; `ruff check` ve
+**Doğrulandı.** 572 test geçiyor (503ten 69 yeni), 47 skipped; `ruff check` ve
 `pyright` sıfır hata. 4A'nın 85 testi ve dokuz golden davranış iddiası **değişmeden**
 geçiyor — tasarımın kendi başarı ölçütüydü, parça düzeyi katman eklendiğinde
 kırılsalardı düzelticilerin fazla agresif olduğu anlamına gelirdi.
@@ -725,12 +725,14 @@ kırılsalardı düzelticilerin fazla agresif olduğu anlamına gelirdi.
   belirgin şekilde rahatlardı (tasarım belgesi §5.1). Çıkmadıysa mevcut albüm-listesi
   yaklaşımı (`albums/{id}/tracks`, sıralı) tek yol olarak kalır.
 - **`candidate_config.v1.json` sabitleri kalibre edilmemiş tahminler:**
-  `max_spotify_calls: 60`, `max_artists: 20`, `albums_per_artist: 3`. Gerçek veriyle
-  ölçülüp düzeltilmeli — süre 15 sn'yi aşarsa ilk ikisi düşürülür, `candidate_count`
-  150'nin altında kalırsa üçüncüsü artırılır.
-- **`target_candidate_pool: 400` alanı hiçbir yerde okunmuyor** — ölü config; ya erken
-  çıkış koşulu olarak kullanılmalı ya kaldırılmalı.
-- **SQL entegrasyon testleri hâlâ atlanıyor** (`TEST_DATABASE_URL` yok, 46 test
+  `max_spotify_calls: 60`, `max_artists: 14`, `albums_per_artist: 3`,
+  `fetch_concurrency`. Gerçek veriyle ölçülüp düzeltilmeli. Sayılar birbirine bağlı:
+  kaynak payları katalog 56 + kayıtlı 1 + arama 3 = 60 ve 56 = 14 × (1+3). Biri
+  değişirse payların da güncellenmesi gerekiyor; `test_generation_candidates.py`
+  bunu bir testle bağlıyor.
+- **`max_artists` 20'den 14'e indi** (nihai incelemede bulunan bütçe tutarsızlığının
+  düzeltmesi). Deep cut çeşitliliğine etkisi gerçek kullanıcı verisiyle ölçülmeli.
+- **SQL entegrasyon testleri hâlâ atlanıyor** (`TEST_DATABASE_URL` yok, 47 test
   `skipped`). Task 7'nin `confidence_by_provider_id` SQL implementasyonu (`sql.py`)
   gerçek Postgres'e karşı hiç çalıştırılmadı; statik inceleme sorguyu
   `tags_by_provider_id` ile yapısal olarak birebir buldu ama bu çalıştırma yerine
@@ -772,8 +774,15 @@ ayarlanacak):**
 - `packages/domain-data/track_modifiers.v1.json` — sürüm sinyali deltaları
   (`acoustic`, `live`, `remix`, `instrumental`, `demo`) ve `confidence_penalty: 0.85`.
 - `packages/domain-data/candidate_config.v1.json` — `max_spotify_calls: 60`,
-  `max_artists: 20`, `albums_per_artist: 3` (ve kullanılmayan `target_candidate_pool`
-  alanının akıbeti: kullanılacak ya da kaldırılacak).
+  `max_artists: 14`, `albums_per_artist: 3`, `fetch_concurrency`. Kaynak payları
+  birbirine bağlı (bkz. Faz 4B bekleyen doğrulama).
+- **İsteğin tamamına fail-fast deadline.** Çağrı sayısı 60 ile sınırlı ama *süre*
+  değil: çağrı başına 20 sn timeout + 10 sn retry, `fetch_concurrency=5` ile en kötü
+  durumda teorik üst sınır ~6 dakika. Kısmi sonucu kırpan bir deadline determinizmi
+  bozar; isteği tamamen iptal eden bir deadline bozmaz — doğru çözüm bu.
+- **`send_with_retry` bağlantı havuzu** (`http.py` + `client.py`/`oauth.py`/
+  `provider.py`): şu an çağrı başına yeni `AsyncClient`, yani her çağrıda TCP+TLS
+  el sıkışması. Eşzamanlılık sonrası önemi azaldı ama duruyor.
 
 **Bu faza gelenler:**
 
