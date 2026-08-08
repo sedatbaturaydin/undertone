@@ -161,3 +161,133 @@ def test_no_artists_still_returns_saved_and_search() -> None:
     result = asyncio.run(collect(FakeCatalog(), empty_profile, INTENT, budget=CallBudget(60)))
 
     assert result.tracks, "sanatçı yoksa da kayıtlı + arama adayları gelmeli"
+
+
+def test_album_version_beats_compilation_version() -> None:
+    """Aynı şarkının albüm ve derleme sürümü tek adaya iner; albüm kazanır."""
+
+    class VersionCatalog(FakeCatalog):
+        async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+            self.calls.append(f"albums:{artist_id}")
+            return [
+                ProviderAlbum(provider_id="comp-1", name="Greatest Hits", album_type="compilation"),
+                ProviderAlbum(provider_id="alb-1", name="Original Album", album_type="album"),
+            ]
+
+        async def get_album_tracks(self, album: ProviderAlbum):
+            self.calls.append(f"tracks:{album.provider_id}")
+            return [
+                ProviderTrack(
+                    provider_id=f"t-{album.provider_id}",
+                    name="Şarkı",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_name=album.name,
+                    album_type=album.album_type,
+                )
+            ]
+
+    profile = UserProfile(artist_affinity={"a1": 1.0})
+    result = asyncio.run(collect(VersionCatalog(), profile, INTENT, budget=CallBudget(60)))
+
+    ids = {t.provider_id for t in result.tracks}
+    assert "t-alb-1" in ids
+    assert "t-comp-1" not in ids
+
+
+def test_remaster_and_original_dedup_to_one() -> None:
+    """`name_key` sürüm ekini attığı için "Song" ile "Song - Remastered 2011" aynı aday."""
+
+    class RemasterCatalog(FakeCatalog):
+        async def get_saved_tracks(self, limit: int = 50):
+            self.calls.append("saved")
+            return [
+                ProviderTrack(
+                    provider_id="t-original",
+                    name="Song",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_type="album",
+                ),
+                ProviderTrack(
+                    provider_id="t-remaster",
+                    name="Song - Remastered 2011",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_type="compilation",
+                ),
+            ]
+
+    result = asyncio.run(collect(RemasterCatalog(), PROFILE, INTENT, budget=CallBudget(60)))
+    ids = {t.provider_id for t in result.tracks}
+
+    assert "t-original" in ids
+    assert "t-remaster" not in ids
+
+
+def test_version_dedup_tie_breaks_on_provider_id() -> None:
+    """Rütbe eşitse determinizm için provider_track_id küçük olan kazanır."""
+
+    class TieCatalog(FakeCatalog):
+        async def get_saved_tracks(self, limit: int = 50):
+            self.calls.append("saved")
+            return [
+                ProviderTrack(
+                    provider_id="t-zzz",
+                    name="Song",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_type="album",
+                ),
+                ProviderTrack(
+                    provider_id="t-aaa",
+                    name="Song",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_type="album",
+                ),
+            ]
+
+    result = asyncio.run(collect(TieCatalog(), PROFILE, INTENT, budget=CallBudget(60)))
+    ids = {t.provider_id for t in result.tracks}
+
+    assert "t-aaa" in ids
+    assert "t-zzz" not in ids
+
+
+def test_albums_are_ordered_by_type_before_truncation() -> None:
+    """`albums_per_artist` kesmesi ham sırayı değil, album_type önceliğini izler."""
+
+    class ManyAlbumsCatalog(FakeCatalog):
+        async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+            self.calls.append(f"albums:{artist_id}")
+            return [
+                ProviderAlbum(provider_id="single-1", name="Single", album_type="single"),
+                ProviderAlbum(provider_id="compilation-1", name="Comp", album_type="compilation"),
+                ProviderAlbum(provider_id="album-1", name="Album One", album_type="album"),
+                ProviderAlbum(provider_id="album-2", name="Album Two", album_type="album"),
+            ]
+
+        async def get_album_tracks(self, album: ProviderAlbum):
+            self.calls.append(f"tracks:{album.provider_id}")
+            return [
+                ProviderTrack(
+                    provider_id=f"t-{album.provider_id}",
+                    name=f"Parça {album.provider_id}",
+                    artist_names=["Sanatçı"],
+                    artist_provider_ids=["a1"],
+                    album_name=album.name,
+                    album_type=album.album_type,
+                )
+            ]
+
+    profile = UserProfile(artist_affinity={"a1": 1.0})
+    result = asyncio.run(collect(ManyAlbumsCatalog(), profile, INTENT, budget=CallBudget(60)))
+
+    ids = {t.provider_id for t in result.tracks}
+    assert "t-album-1" in ids
+    assert "t-album-2" in ids
+    assert "t-single-1" in ids
+    assert "t-compilation-1" not in ids, (
+        "albums_per_artist=3 kesmesi album_type önceliğine göre olmalı"
+    )

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.schemas.intent import PromptIntent
+from app.services.catalog.matching import name_key
 from app.services.catalog.models import CatalogQuery
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
@@ -94,6 +95,41 @@ class CandidateCollection:
     stats: dict[str, int | bool] = field(default_factory=dict)
 
 
+def _version_rank(album_type: str | None) -> int:
+    """Sürüm rütbesi: aynı şarkının hangi sürümü hem albüm kesmesinde hem dedup'ta kazanır.
+
+    Tek fonksiyon iki yerden kullanılıyor (`_ordered_albums` ve `_dedup_by_version`) ki
+    ikisi ayrışmasın: albüm kesmesi zaten en iyi sürümü tutmazsa, dedup'ın hangi sürümü
+    seçtiğinin önemi kalmaz — spec §5.4'ün "albüm kazanır" kuralı iki noktada da geçerli.
+    Küçük değer kazanır; compilation ve single genelde aynı kaydın tekrarı.
+    """
+    return {"album": 0, "single": 1, "compilation": 2}.get(album_type or "", 3)
+
+
+def _ordered_albums(albums: list[ProviderAlbum]) -> list[ProviderAlbum]:
+    """Albümleri rütbeye göre sıralar: kesme (`albums_per_artist`) ham sırayı değil bunu izler."""
+    return sorted(albums, key=lambda a: (_version_rank(a.album_type), a.provider_id))
+
+
+def _dedup_by_version(tracks: list[ProviderTrack]) -> list[ProviderTrack]:
+    """İkinci kademe tekilleştirme: aynı şarkının farklı sürümlerini `name_key`'e indirger.
+
+    Birinci kademe (`provider_track_id`) yalnızca birebir aynı Spotify kaydını yakalar;
+    remaster ile orijinal, ya da derleme albümündeki tekrar, farklı `provider_track_id`
+    taşıdığından oradan kaçar (spec §5.4). Gruplama sırası önemsiz: kazanan her grupta
+    `(rütbe, provider_track_id)` ile belirleniyor, dolayısıyla girdi sırasından bağımsız
+    deterministik.
+    """
+    groups: dict[str, list[ProviderTrack]] = {}
+    for track in tracks:
+        artist_name = track.artist_names[0] if track.artist_names else ""
+        groups.setdefault(name_key(artist_name, track.name), []).append(track)
+    return [
+        min(group, key=lambda t: (_version_rank(t.album_type), t.provider_id))
+        for group in groups.values()
+    ]
+
+
 def _top_artist_ids(profile: UserProfile, limit: int) -> list[str]:
     """Affinity'si en yüksek sanatçılar. Beraberlikte id: determinizm zorunlu."""
     ranked = sorted(profile.artist_affinity.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -151,7 +187,7 @@ async def collect(
             logger.info("Sanatçı albümleri alınamadı: artist=%s hata=%s", artist_id, exc)
             stats["source_errors"] = int(stats["source_errors"]) + 1
             continue
-        for album in albums[: int(config["albums_per_artist"])]:
+        for album in _ordered_albums(albums)[: int(config["albums_per_artist"])]:
             if not budget.take():
                 break
             try:
@@ -185,7 +221,9 @@ async def collect(
     stats["spotify_calls"] = budget.spent
     stats["budget_exhausted"] = budget.exhausted
 
-    # Sıralama determinizm için: dict ekleme sırası kaynak sırasını yansıtıyor ama
+    # İkinci kademe dedup sayaçlara dokunmuyor: stats "kaynaktan kabul edilen" adedini
+    # tutuyor, bir adayın daha iyi sürümle değişmesi kaynağın verimini değiştirmiyor.
+    # Sıralama determinizm için: dict/dict-grup sırası kaynak sırasını yansıtıyor ama
     # açık sıralama, ileride kaynak sırası değişse de çıktıyı öngörülebilir tutar.
-    tracks = sorted(collected.values(), key=lambda t: t.provider_id)
+    tracks = sorted(_dedup_by_version(list(collected.values())), key=lambda t: t.provider_id)
     return CandidateCollection(tracks=tracks, stats=stats)
