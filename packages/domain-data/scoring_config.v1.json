@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "Öneri motorunun ağırlıkları ve eşikleri. Kodda sabit DEĞİL: DESIGN_NOTES §1.7 bu değerlerin golden dataset üzerinde kalibre edilmesini şart koşuyor.",
+  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1.",
+  "weights": {
+    "taste_similarity": 0.35,
+    "prompt_similarity": 0.30,
+    "artist_affinity": 0.15,
+    "recency_relevance": 0.10,
+    "discovery_fit": 0.10
+  },
+  "taste": {
+    "tag_cosine_weight": 0.65,
+    "nearest_artist_weight": 0.35
+  },
+  "metadata": {
+    "confidence_floor": 0.70,
+    "neutral_prompt_similarity": 0.50,
+    "neutral_recency": 0.50
+  },
+  "prompt": {
+    "preferred_genre_weight": 0.5
+  },
+  "diversity": {
+    "mmr_lambda": 0.72,
+    "max_tracks_per_artist": 2,
+    "min_artist_gap": 4
+  },
+  "sequencing": {
+    "wave_amplitude": 0.2
+  },
+  "epsilon": 1e-9
+}
