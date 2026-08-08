@@ -1,8 +1,97 @@
+"""Playlist üretimi endpoint'i: gerçek üretim hattına bağlı (Faz 4B).
+
+Spotify ve katalog ağa çıkmıyor: `spotify_ready` fixture'ı token yöneticisini
+dependency override ile, katalog sağlayıcısını da `generations` modülünde monkeypatch
+ile sahteliyor. Hattın kalite mantığı zaten `test_generation_pipeline.py`'de test
+edildi; burada yalnızca endpoint'in kablolaması ve hata çevirisi doğrulanıyor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+import pytest
 from fastapi.testclient import TestClient
 
+from app.api.dependencies import get_spotify_token_manager
+from app.api.v1 import generations as generations_module
+from app.main import app
+from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
+from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
+from tests.conftest import TEST_USER_ID
 
-def test_create_generation_returns_stub_playlist(
-    client: TestClient, auth_headers: dict[str, str]
+# `test_generation_pipeline.FakeCatalog` ile aynı yüzey (CatalogReader Protocol):
+# hattın kalite mantığı orada test edildi, burada sadece kablolama doğrulanıyor.
+
+
+class FakeCatalog:
+    async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
+        return [ProviderAlbum(provider_id="al1", name="Albüm", album_type="album")]
+
+    async def get_album_tracks(self, album: ProviderAlbum) -> list[ProviderTrack]:
+        return [
+            ProviderTrack(
+                provider_id=f"t{i}",
+                name=f"Parça {i}",
+                artist_names=["Sanatçı"],
+                artist_provider_ids=["a1"],
+                album_name=album.name,
+                album_type=album.album_type,
+            )
+            for i in range(5)
+        ]
+
+    async def get_saved_tracks(self, limit: int = 50) -> list[ProviderTrack]:
+        return []
+
+    async def search_tracks(self, query, limit: int) -> list[ProviderTrack]:
+        return []
+
+
+class FakeTokenManager:
+    async def get_access_token(self, user_id: str) -> str:
+        return "fake-access-token"
+
+
+class FailingTokenManager:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def get_access_token(self, user_id: str) -> str:
+        raise self._error
+
+
+_PROFILE_SNAPSHOT = Snapshot(
+    snapshot_type=SnapshotType.top_artists,
+    time_range=TimeRange.medium_term,
+    captured_at=datetime(2026, 8, 8, tzinfo=UTC),
+    items=[
+        SnapshotItem(
+            rank=1, weight=1.0, provider_artist_id="a1", item_metadata={"name": "Sanatçı"}
+        )
+    ],
+)
+
+
+@pytest.fixture
+def spotify_ready(monkeypatch: pytest.MonkeyPatch, repos) -> Iterator[None]:
+    """Spotify bağlı, katalog sahte, dinleme verisi mevcut: gerçek hat uçtan uca çalışır."""
+    _, _, _, snapshots = repos
+    asyncio.run(snapshots.replace(TEST_USER_ID, "spotify", [_PROFILE_SNAPSHOT]))
+
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FakeTokenManager()
+    monkeypatch.setattr(
+        generations_module, "SpotifyCatalogProvider", lambda access_token, **kw: FakeCatalog()
+    )
+    yield
+    app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+
+def test_create_generation_returns_real_playlist(
+    client: TestClient, auth_headers: dict[str, str], spotify_ready: None
 ) -> None:
     resp = client.post(
         "/api/v1/generations",
@@ -12,13 +101,17 @@ def test_create_generation_returns_stub_playlist(
     assert resp.status_code == 201
     body = resp.json()
     assert body["status"] == "completed"
-    assert body["is_stub"] is True
+    assert body["is_stub"] is False
     assert body["playlist"] is not None
-    assert len(body["playlist"]["items"]) == 15
+    assert len(body["playlist"]["items"]) > 0
     assert body["playlist"]["items"][0]["position"] == 1
+    # Gerçek hat her zaman bir sağlayıcı parça kimliği taşır; stub bunu None bırakırdı.
+    assert body["playlist"]["items"][0]["provider_track_id"] is not None
 
 
-def test_generation_roundtrip(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_generation_roundtrip(
+    client: TestClient, auth_headers: dict[str, str], spotify_ready: None
+) -> None:
     created = client.post(
         "/api/v1/generations",
         headers=auth_headers,
@@ -45,10 +138,86 @@ def test_prompt_validation(client: TestClient, auth_headers: dict[str, str]) -> 
     assert resp.status_code == 422
 
 
+# --- Spotify/hat hataları: servis katmanı fırlatır, endpoint 409/503'e çevirir --------
+
+
+def test_create_generation_without_spotify_configured_returns_503(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """`client` fixture'ı Spotify anahtarı vermiyor: tokens dependency'si None döner."""
+    response = client.post(
+        "/api/v1/generations",
+        json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 503
+    assert "Spotify" in response.json()["detail"]
+
+
+def test_create_generation_without_spotify_connection_returns_409(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """Katalog yoksa sahte playlist döndürmüyoruz: hesap bağlı değilse açık hata."""
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FailingTokenManager(
+        SpotifyNotConnected("bağlı değil")
+    )
+    try:
+        response = client.post(
+            "/api/v1/generations",
+            json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+            headers=auth_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+    assert response.status_code == 409
+    assert "Spotify" in response.json()["detail"]
+
+
+def test_create_generation_reauth_required_returns_409(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FailingTokenManager(
+        SpotifyReauthRequired("izin sona erdi")
+    )
+    try:
+        response = client.post(
+            "/api/v1/generations",
+            json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+            headers=auth_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+    assert response.status_code == 409
+    assert "yeniden bağla" in response.json()["detail"]
+
+
+def test_create_generation_without_listening_data_returns_409(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """Hesap bağlı ama hiç senkron yapılmamış: `NoListeningData` 409'a çevrilir."""
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FakeTokenManager()
+    try:
+        response = client.post(
+            "/api/v1/generations",
+            json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+            headers=auth_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+    assert response.status_code == 409
+    assert "senkron" in response.json()["detail"]
+
+
 # --- Faz 3: intent ve rate limit ---------------------------------------------------
 
 
-def test_generation_without_key_gets_fallback_intent(client, auth_headers) -> None:
+def test_generation_without_key_gets_fallback_intent(
+    client, auth_headers, spotify_ready: None
+) -> None:
     """Anahtarsız `pnpm api:dev` çalışmaya devam eder (Faz 1'den beri süren ilke):
     interpreter None -> fallback intent, üretim yine 201."""
     response = client.post(
@@ -62,7 +231,9 @@ def test_generation_without_key_gets_fallback_intent(client, auth_headers) -> No
     assert intent["playlist_length"] == 25
 
 
-def test_generation_with_interpreter_stores_llm_intent(client, auth_headers) -> None:
+def test_generation_with_interpreter_stores_llm_intent(
+    client, auth_headers, spotify_ready: None
+) -> None:
     from app.api.dependencies import get_prompt_interpreter
     from app.main import app
     from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
@@ -97,11 +268,16 @@ def test_generation_with_interpreter_stores_llm_intent(client, auth_headers) -> 
     body = response.json()
     assert body["parsed_intent"]["source"] == "openai"
     assert body["parsed_intent"]["semantic_tags"] == {"melancholic": 0.9}
-    # Intent'in uzunluğu stub'a da geçiyor (kullanıcı prompt'ta sayı verdiyse kazanır).
-    assert len(body["playlist"]["items"]) == 12
+    # Intent'in uzunluğu hatta da geçiyor (kullanıcı prompt'ta sayı verdiyse kazanır).
+    # Sanatçı kotası (`max_tracks_per_artist`) tek sahte sanatçıyla üst sınırı düşürebilir,
+    # bu yüzden eşitlik değil üst sınır kontrol ediliyor — stub'ın garantilediği "tam N"
+    # gerçek hatta yok (spec §5.4'ün çeşitlilik kısıtı).
+    assert 0 < len(body["playlist"]["items"]) <= 12
 
 
-def test_sixth_generation_in_a_minute_is_rate_limited(client, auth_headers) -> None:
+def test_sixth_generation_in_a_minute_is_rate_limited(
+    client, auth_headers, spotify_ready: None
+) -> None:
     """LLM çağrısından ÖNCE kesilir: korunan şey maliyet."""
     for _ in range(5):
         ok = client.post(

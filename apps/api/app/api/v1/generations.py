@@ -1,7 +1,9 @@
 """Playlist üretimi endpoint'leri.
 
-Faz 3: prompt önce intent'e çevriliyor (`parsed_intent_json` doluyor); playlist
-üretimi stub kalıyor, intent'i Faz 4'ün öneri motoru tüketecek.
+Faz 4B: prompt önce intent'e çevriliyor, sonra intent gerçek üretim hattına
+(`app/services/generation/pipeline.py`) veriliyor. Hata çevirisi burada yapılıyor:
+servis katmanı `HTTPException` fırlatmaz, `SpotifyNotConnected`, `SpotifyReauthRequired`
+ve `NoListeningData` bu dosyada duruma çevrilir (`integrations.py` ile aynı ilke).
 
 Rate limit LLM çağrısından ÖNCE: korunan şey maliyet (TECH_STACK §6.5). Limiter
 süreç içi ve modül seviyesinde — istekler arasında yaşamalı; dev-mode tek süreç
@@ -11,18 +13,46 @@ için yeterli, gerçek dağıtık limit Faz 6'nın işi.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.dependencies import CurrentUser, GenerationRepoDep, PromptInterpreterDep
+from app.api.dependencies import (
+    ArtistMetadataRepoDep,
+    CurrentUser,
+    GenerationRepoDep,
+    ListeningSnapshotRepoDep,
+    PromptInterpreterDep,
+    SettingsDep,
+    SpotifyTokenManagerDep,
+)
 from app.core.ratelimit import SlidingWindowLimiter
-from app.schemas.generation import Generation, GenerationCreate
+from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
+from app.schemas.listening import SnapshotType
+from app.services.generation.errors import NoListeningData
+from app.services.generation.pipeline import run as run_pipeline
 from app.services.llm.fallback import fallback_intent
-from app.services.playlists.stub_generator import generate_stub
+from app.services.metadata.collect import collect_artist_refs
+from app.services.music.models import TimeRange
+from app.services.spotify.catalog import SpotifyCatalogProvider
+from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
 
 router = APIRouter(prefix="/generations", tags=["generations"])
 
 _limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
+
+PROVIDER = "spotify"
+
+# Profil bu üç snapshot'tan kuruluyor; `listening.py` de aynı üçlüyü okuyor.
+_PROFILE_SNAPSHOTS = (
+    (SnapshotType.top_artists, TimeRange.short_term),
+    (SnapshotType.top_artists, TimeRange.medium_term),
+    (SnapshotType.top_artists, TimeRange.long_term),
+    (SnapshotType.top_tracks, TimeRange.short_term),
+    (SnapshotType.top_tracks, TimeRange.medium_term),
+    (SnapshotType.top_tracks, TimeRange.long_term),
+    (SnapshotType.recently_played, None),
+)
 
 
 @router.post("", response_model=Generation, status_code=status.HTTP_201_CREATED)
@@ -31,6 +61,10 @@ async def create_generation(
     user: CurrentUser,
     generations: GenerationRepoDep,
     interpreter: PromptInterpreterDep,
+    tokens: SpotifyTokenManagerDep,
+    snapshots: ListeningSnapshotRepoDep,
+    artists_repo: ArtistMetadataRepoDep,
+    settings: SettingsDep,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -46,10 +80,68 @@ async def create_generation(
             payload.prompt, playlist_length=payload.playlist_length
         )
 
+    if tokens is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
+        )
+
+    try:
+        access_token = await tokens.get_access_token(user.id)
+    except SpotifyNotConnected as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
+        ) from exc
+    except SpotifyReauthRequired as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Spotify izni sona ermiş: hesabı yeniden bağla",
+        ) from exc
+
+    stored = [
+        snapshot
+        for snapshot in [
+            await snapshots.get(user.id, PROVIDER, snapshot_type, time_range)
+            for snapshot_type, time_range in _PROFILE_SNAPSHOTS
+        ]
+        if snapshot is not None
+    ]
+
+    refs = collect_artist_refs(stored, PROVIDER)
+    artist_ids = [ref.provider_artist_id for ref in refs]
+    tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
+    confidence_by_artist = await artists_repo.confidence_by_provider_id(PROVIDER, artist_ids)
+
+    catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
+    try:
+        pipeline_result = await run_pipeline(
+            catalog, stored, tags_by_artist, confidence_by_artist, intent
+        )
+    except NoListeningData as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+        ) from exc
+
     generation_id = str(uuid.uuid4())
-    # Kullanıcı prompt'ta açıkça sayı verdiyse intent'inki kazanır (spec §4).
-    generation = generate_stub(generation_id, payload.prompt, intent.playlist_length)
-    generation.parsed_intent = intent
+    now = datetime.now(UTC)
+    generation = Generation(
+        id=generation_id,
+        status=GenerationStatus.completed,
+        prompt=payload.prompt,
+        created_at=now,
+        completed_at=now,
+        playlist=Playlist(
+            # UUID zorunlu: generated_playlists.id bir UUID kolonu. uuid5 deterministik.
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
+            title=payload.prompt[:60],
+            description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
+            items=pipeline_result.playlist_items,
+        ),
+        parsed_intent=intent,
+        is_stub=False,
+    )
     return await generations.create(user.id, generation)
 
 
