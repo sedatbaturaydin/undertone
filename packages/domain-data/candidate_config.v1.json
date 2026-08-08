@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. scoring_config.v1.json'dan AYRI: onu recommendation/config.py okuyor ve o paket saf; ağ yapılandırmasını oraya koymak saf katmanı I/O'ya bağlardı. Değerler kalibre edilmemiş — uygulama sırasında gerçek veriyle ölçülecek.",
+  "max_spotify_calls": 60,
+  "max_artists": 20,
+  "albums_per_artist": 3,
+  "target_candidate_pool": 400,
+  "search_genre_count": 3,
+  "search_limit": 50
+}

@@ -14,7 +14,7 @@ import pytest
 
 from app.services.catalog.models import CatalogQuery
 from app.services.music.models import ProviderAlbum
-from app.services.spotify.catalog import SpotifyCatalogProvider
+from app.services.spotify.catalog import SpotifyCatalogProvider, build_query
 from app.services.spotify.errors import SpotifyForbidden, SpotifyUnavailable
 
 TRACK_JSON = {
@@ -247,3 +247,7 @@ def test_get_saved_tracks_unwraps_items() -> None:
     tracks = asyncio.run(provider.get_saved_tracks())
 
     assert [t.provider_id for t in tracks] == ["t9"], "null track atlanmalı"
+
+
+def test_build_query_with_genre() -> None:
+    assert build_query(CatalogQuery(genre="indie_folk")) == 'genre:"indie folk"'

@@ -62,6 +62,10 @@ def build_query(query: CatalogQuery) -> str:
         parts.append(f'track:"{_sanitize(query.track_name)}"')
     if query.artist_name:
         parts.append(f'artist:"{_sanitize(query.artist_name)}"')
+    if query.genre:
+        # Spotify `genre:` filtresi ontology etiketimizi değil kendi sözlüğünü
+        # kullanıyor; alt çizgiler boşluğa çevriliyor ("indie_folk" → "indie folk").
+        parts.append(f'genre:"{_sanitize(query.genre).replace("_", " ")}"')
     return " ".join(parts)
 
 
