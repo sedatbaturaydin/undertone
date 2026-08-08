@@ -249,5 +249,45 @@ def test_get_saved_tracks_unwraps_items() -> None:
     assert [t.provider_id for t in tracks] == ["t9"], "null track atlanmalı"
 
 
+def test_get_saved_tracks_skips_local_files() -> None:
+    """Liked Songs'taki yerel dosyalar `"id": null` ile geliyor.
+
+    `to_track` bunu `None` bırakıyordu (KeyError değil), aday toplamanın sıralama
+    anahtarı ise `str` bekliyor: tek yerel dosya üretimi 500'e düşürüyordu.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "track": {
+                            "id": None,
+                            "name": "Yerel Dosya",
+                            "artists": [{"id": None, "name": "Bilinmeyen"}],
+                            "album": {"name": ""},
+                            "duration_ms": 1000,
+                        }
+                    },
+                    {
+                        "track": {
+                            "id": "t9",
+                            "name": "Funeral",
+                            "artists": [{"id": "a1", "name": "Phoebe Bridgers"}],
+                            "album": {"name": "Punisher", "album_type": "album"},
+                            "duration_ms": 200000,
+                        }
+                    },
+                ]
+            },
+        )
+
+    provider = SpotifyCatalogProvider("token", transport=httpx.MockTransport(handler))
+    tracks = asyncio.run(provider.get_saved_tracks())
+
+    assert [t.provider_id for t in tracks] == ["t9"]
+
+
 def test_build_query_with_genre() -> None:
     assert build_query(CatalogQuery(genre="indie_folk")) == 'genre:"indie folk"'

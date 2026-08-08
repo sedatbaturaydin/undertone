@@ -153,7 +153,16 @@ class SpotifyCatalogProvider:
         return tracks
 
     async def get_saved_tracks(self, limit: int = PAGE_LIMIT) -> list[ProviderTrack]:
-        """Kullanıcının kayıtlı şarkıları. Yanıt `{items: [{track: {...}}]}` sarmalında."""
+        """Kullanıcının kayıtlı şarkıları. Yanıt `{items: [{track: {...}}]}` sarmalında.
+
+        `id` kontrolü kardeşlerindekiyle aynı sebeple burada da zorunlu: Liked Songs
+        yerel dosyaları da taşıyor ve onlar `"id": null` ile geliyor. `to_track` bunu
+        `None` bırakıyor, aşağı akışta ise id bir `str` gibi kullanılıyor.
+        """
         payload = await self._client.get_json("/v1/me/tracks", {"limit": limit})
         items = payload.get("items") or []
-        return [to_track(i["track"]) for i in items if i and i.get("track")]
+        return [
+            to_track(i["track"])
+            for i in items
+            if i and i.get("track") and i["track"].get("id")
+        ]
