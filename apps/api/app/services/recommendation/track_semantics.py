@@ -61,7 +61,14 @@ def apply_version_modifiers(tags: dict[str, float], signals: frozenset[str]) -> 
 def confidence_penalty(signals: frozenset[str]) -> float:
     """Sürüm düzelticisi uygulandıysa güven cezası, uygulanmadıysa 1.0.
 
-    Tabloda karşılığı olmayan sinyal vektörü değiştirmez, dolayısıyla ceza üretmez.
+    Sinyalleri kontrol eder, etiketleri görmez. Etiketsiz bir sanatçıda vektör
+    değişmese de sinyal tablodan bulunursa ceza yine döner: zararsız olmasının
+    sebebi çağıranın etiket ve güven sözlüklerini aynı join'den alması — etiket
+    yoksa confidence de 0 (0 × 0.85 = 0). Bu varsayım bozulursa etiketsiz
+    sanatçılar haksız yere cezalandırılır.
+
+    Tabloda karşılığı olmayan sinyal vektörü değiştirmez, dolayısıyla ceza
+    üretmez.
     """
     config = _config()
     if any(signal in config["modifiers"] for signal in signals):

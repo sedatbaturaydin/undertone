@@ -52,12 +52,29 @@ def test_values_stay_in_unit_range() -> None:
     assert all(0.0 <= value <= 1.0 for value in result.values())
 
 
-def test_multiple_signals_are_order_independent() -> None:
-    """Determinizm: sinyal kümesinin iterasyon sırası sonucu değiştirmemeli."""
-    a = apply_version_modifiers(ARTIST_VECTOR, frozenset({"acoustic", "demo"}))
-    b = apply_version_modifiers(ARTIST_VECTOR, frozenset({"demo", "acoustic"}))
+def test_clipping_makes_signal_order_matter_so_sorted_is_load_bearing() -> None:
+    """sorted(signals) süs değil: kırpma toplamayı sıraya duyarlı yapıyor.
 
-    assert a == b
+    Deltalar [0,1] aralığına kırpılır. energetic=0.9'a acoustic (-0.30) ve
+    live (+0.25) uygulandığında sıra anahtardır:
+    - acoustic→live:  0.9 - 0.30 = 0.60,  0.60 + 0.25 = 0.85
+    - live→acoustic:  0.9 + 0.25 = 1.15 → kırp 1.0,  1.0 - 0.30 = 0.70
+
+    Normalizasyondan sonra diğer etiketler (calm gibi) farklı değerlere sahip olur.
+    sorted() kaldırılırsa ve frozenset order değişirse, sonuç değişir.
+    """
+    base = {"energetic": 0.9}
+    result = apply_version_modifiers(base, frozenset({"acoustic", "live"}))
+
+    # Sorumlu iteration order (sorted alphabetically: acoustic, live):
+    # acoustic: energetic 0.9 - 0.30 = 0.60
+    # live:     energetic 0.60 + 0.25 = 0.85
+    # Sonra calm ve mellow ekleniyor. normalize: max=0.85 → bölme
+    # calm: 0.35 / 0.85 ≈ 0.41
+    assert "calm" in result
+    assert result["energetic"] == 1.0, "energetic normalize edilmiş olmalı"
+    # calm = 0.35 / 0.85 ≈ 0.41176... Testin açık yapması için 0.40 ile 0.43 arasını kontrol et
+    assert 0.40 < result["calm"] < 0.43, f"calm value {result['calm']} suggests wrong signal order"
 
 
 def test_zeroed_tags_are_dropped() -> None:
