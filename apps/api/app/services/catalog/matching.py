@@ -42,9 +42,11 @@ _VERSION_WORDS = (
 # Karakter sınıfının *içeriği*, sınıfın kendisi değil: `[{_DASHES}]` ve `[^{_DASHES}]`
 # olarak iki farklı yerde kullanılıyor, hazır köşeli parantezle gelirse ikincisi bozulur.
 _DASHES = r"\-–—"
-_PAREN_SUFFIX = re.compile(rf"[\(\[][^\)\]]*(?:{_VERSION_WORDS})[^\)\]]*[\)\]]", re.IGNORECASE)
+_PAREN_SUFFIX = re.compile(
+    rf"[\(\[][^\)\]]*\b(?:{_VERSION_WORDS})(?!\w)[^\)\]]*[\)\]]", re.IGNORECASE
+)
 _DASH_SUFFIX = re.compile(
-    rf"\s+[{_DASHES}]\s+[^{_DASHES}]*(?:{_VERSION_WORDS})[^{_DASHES}]*$", re.IGNORECASE
+    rf"\s+[{_DASHES}]\s+[^{_DASHES}]*\b(?:{_VERSION_WORDS})(?!\w)[^{_DASHES}]*$", re.IGNORECASE
 )
 _PUNCTUATION = re.compile(r"[^\w\s]", re.UNICODE)
 _WHITESPACE = re.compile(r"\s+")

@@ -211,3 +211,28 @@ def test_strip_version_suffix_behaviour_unchanged() -> None:
     """2D'nin katalog eşleştirmesi buna dayanıyor; yeni fonksiyon onu değiştirmemeli."""
     assert strip_version_suffix("Bohemian Rhapsody - Remastered 2011") == "Bohemian Rhapsody"
     assert strip_version_suffix("(Live)") == "(Live)"
+
+
+def test_strip_version_suffix_respects_word_boundaries() -> None:
+    """Sürüm kelimesi bir başka kelimenin içinde geçiyorsa sürüm eki değildir.
+
+    Kelime sınırı olmadan `demo` "Demons"u, `edit` "Editorial"ı yiyordu ve başlık
+    normalizasyonu sessizce bozuluyordu (2D katalog eşleştirmesi buna dayanıyor).
+    """
+    assert strip_version_suffix("Imagine Dragons - Demons") == "Imagine Dragons - Demons"
+    assert strip_version_suffix("Song (Democracy Now)") == "Song (Democracy Now)"
+    assert strip_version_suffix("The Police - Demolition Man") == "The Police - Demolition Man"
+    assert strip_version_suffix("Song (Editorial Comment)") == "Song (Editorial Comment)"
+
+
+def test_strip_version_suffix_still_strips_feat() -> None:
+    """`feat\\.?` noktayla bitiyor; sınır düzeltmesi onu kırmamalı."""
+    assert strip_version_suffix("Song (feat. Artist)") == "Song"
+    assert strip_version_suffix("Song (featuring Artist)") == "Song"
+
+
+def test_extract_signals_from_album_version_region() -> None:
+    """Albümün parantez bölgesi de taranıyor, sadece adın tamamı değil."""
+    assert extract_version_signals("Song", "Punisher (Instrumental Edition)") == frozenset(
+        {"instrumental"}
+    )
