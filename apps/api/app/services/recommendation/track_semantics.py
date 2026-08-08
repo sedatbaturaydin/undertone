@@ -36,8 +36,9 @@ def _config() -> dict:
 def apply_version_modifiers(tags: dict[str, float], signals: frozenset[str]) -> dict[str, float]:
     """Sanatçı vektörünün sürüm sinyalleriyle düzeltilmiş kopyasını döndürür.
 
-    Girdi değiştirilmez. Deltalar toplanır, [0,1]'e kırpılır, sıfıra inen etiketler
-    düşürülür ve sonuç yeniden normalize edilir.
+    Girdi değiştirilmez. Deltalar toplanır, sonra [0,1]'e kırpılır, sıfıra inen
+    etiketler düşürülür ve sonuç yeniden normalize edilir. Deltalar önce toplanıp
+    sonra tek seferde kırpıldığı için sinyal uygulama sırası sonucu etkilemez.
 
     **Etiketsiz vektör etiketsiz kalır.** Düzelticiler var olan bir vektörü düzeltir;
     ad sezgisinden yoktan vektör üretmek, zenginleştirilmemiş bir sanatçıya sahte
@@ -47,13 +48,19 @@ def apply_version_modifiers(tags: dict[str, float], signals: frozenset[str]) -> 
         return dict(tags)
 
     table = _config()["modifiers"]
-    result = dict(tags)
 
-    # `sorted`: küme iterasyonu sıralı değil, deltalar kırpma yüzünden sıraya duyarlı
-    # olabilir ve determinizm zorunlu (TECH_STACK §5.8).
-    for signal in sorted(signals):
+    # Deltalar önce toplanıyor, kırpma en sonda bir kez: ara kırpma sonucu sinyal
+    # uygulama sırasına duyarlı yapardı (acoustic+live aynı etikete ters yönde
+    # dokunuyor) ve `frozenset` sırası dışarıdan kontrol edilemediği için bu
+    # test edilemez bir belirsizlik olurdu.
+    deltas: dict[str, float] = {}
+    for signal in signals:
         for tag, delta in table.get(signal, {}).items():
-            result[tag] = max(0.0, min(1.0, result.get(tag, 0.0) + delta))
+            deltas[tag] = deltas.get(tag, 0.0) + delta
+
+    result = dict(tags)
+    for tag, delta in deltas.items():
+        result[tag] = max(0.0, min(1.0, result.get(tag, 0.0) + delta))
 
     return normalize_vector({tag: value for tag, value in result.items() if value > 0.0})
 
