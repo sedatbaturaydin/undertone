@@ -1,0 +1,46 @@
+"""Öneri motorunun giriş noktası (TECH_STACK §5.3).
+
+Dört adım: filtrele+puanla → çeşitlendir → dizi → raporla. Her adım ayrı modülde;
+burası yalnızca sırayı ve `metadata`'yı kuruyor.
+
+İSTİSNA FIRLATMAZ: her sınır durumu bir sonuç ve sebep kodu döndürür (spec §6).
+Üretim akışı motor yüzünden düşmemeli (MVP §8.10).
+"""
+
+from __future__ import annotations
+
+from app.services.recommendation.diversity import select_diverse
+from app.services.recommendation.models import RecommendationRequest, RecommendationResult
+from app.services.recommendation.scoring import score_all
+from app.services.recommendation.sequencing import sequence
+
+
+def generate_playlist(request: RecommendationRequest) -> RecommendationResult:
+    metadata: dict[str, object] = {"candidate_count": len(request.candidates)}
+
+    if not request.candidates:
+        metadata["reason"] = "no_candidates"
+        return RecommendationResult(tracks=[], metadata=metadata)
+
+    scored, filtered = score_all(request.candidates, request.user_profile, request.prompt_intent)
+    metadata["filtered"] = filtered
+
+    if not scored:
+        metadata["reason"] = "all_filtered"
+        return RecommendationResult(tracks=[], metadata=metadata)
+
+    selected, diversity_counts = select_diverse(scored, request.playlist_length)
+    metadata.update(diversity_counts)
+
+    ordered, sequencing_counts = sequence(selected, request.prompt_intent.intensity_curve)
+    metadata.update(sequencing_counts)
+
+    if len(ordered) < request.playlist_length:
+        # Sessizce kısa liste döndürmek, çağıranın "neden 3 parça geldi?" sorusunu
+        # cevapsız bırakırdı.
+        metadata["short_by"] = request.playlist_length - len(ordered)
+
+    confidences = [item.track.tag_confidence for item in ordered]
+    metadata["average_confidence"] = sum(confidences) / len(confidences) if confidences else 0.0
+
+    return RecommendationResult(tracks=ordered, metadata=metadata)
