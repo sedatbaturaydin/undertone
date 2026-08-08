@@ -1,0 +1,146 @@
+"""Üretim hattı: snapshot'tan playlist'e.
+
+Ağ ve orkestrasyon burada; kalite mantığının tamamı saf katmanlarda
+(`recommendation/`). Bu ayrım kasıtlı — hattın karar verme kısmı ağsız test edilebilir.
+
+Sıra: profil → aday toplama → parça düzeyi vektör → motor → PlaylistItem.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from app.schemas.generation import PlaylistItem
+from app.schemas.intent import PromptIntent
+from app.schemas.listening import Snapshot
+from app.services.catalog.matching import extract_version_signals
+from app.services.generation.candidates import (
+    CallBudget,
+    CatalogReader,
+    candidate_config,
+    collect,
+)
+from app.services.generation.errors import NoListeningData
+from app.services.metadata.models import Tag
+from app.services.music.models import ProviderTrack
+from app.services.recommendation.engine import generate_playlist
+from app.services.recommendation.models import (
+    CandidateTrack,
+    RecommendationRequest,
+    ScoredTrack,
+)
+from app.services.recommendation.profile import build_profile
+from app.services.recommendation.track_semantics import (
+    apply_version_modifiers,
+    confidence_penalty,
+)
+
+# Açıklamada gösterilecek bileşen sayısı. Beşinin tamamı kullanıcıya gürültü;
+# en güçlü ikisi "neden bu parça" sorusunu cevaplıyor.
+EXPLANATION_COMPONENTS = 2
+
+_COMPONENT_LABELS = {
+    "taste_similarity": "zevkine yakın",
+    "prompt_similarity": "isteğine uygun",
+    "artist_affinity": "dinlediğin sanatçı",
+    "recency_relevance": "son dönemde dinlediğin",
+    "discovery_fit": "keşif dengesine uygun",
+}
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    playlist_items: list[PlaylistItem] = field(default_factory=list)
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+def _to_candidate(
+    track: ProviderTrack,
+    tags_by_artist: dict[str, list[Tag]],
+    confidence_by_artist: dict[str, float],
+) -> CandidateTrack:
+    """Sağlayıcı parçasını motorun aday tipine çevirir; parça düzeyi düzeltmeyi uygular."""
+    artist_id = track.artist_provider_ids[0] if track.artist_provider_ids else ""
+    artist_name = track.artist_names[0] if track.artist_names else ""
+
+    artist_tags = {tag.value: tag.weight for tag in tags_by_artist.get(artist_id, [])}
+    signals = extract_version_signals(track.name, track.album_name)
+
+    return CandidateTrack(
+        provider_track_id=track.provider_id,
+        name=track.name,
+        artist_id=artist_id,
+        artist_name=artist_name,
+        album_name=track.album_name,
+        duration_ms=track.duration_ms,
+        isrc=track.isrc,
+        tags=apply_version_modifiers(artist_tags, signals),
+        tag_confidence=(
+            confidence_by_artist.get(artist_id, 0.0) * confidence_penalty(signals)
+        ),
+    )
+
+
+def _explain(scored: ScoredTrack) -> str:
+    """Skorun en güçlü iki bileşeninden Türkçe açıklama."""
+    ranked = sorted(scored.components.items(), key=lambda kv: (-kv[1], kv[0]))
+    labels = [
+        _COMPONENT_LABELS[name]
+        for name, value in ranked[:EXPLANATION_COMPONENTS]
+        if value > 0.0 and name in _COMPONENT_LABELS
+    ]
+    return ", ".join(labels).capitalize() if labels else "Havuzdaki en uygun aday"
+
+
+async def run(
+    catalog: CatalogReader,
+    snapshots: list[Snapshot],
+    tags_by_artist: dict[str, list[Tag]],
+    confidence_by_artist: dict[str, float],
+    intent: PromptIntent,
+) -> PipelineResult:
+    """Uçtan uca üretim.
+
+    Yalnızca `NoListeningData` fırlatır: kullanıcının düzeltebileceği tek durum bu.
+    Diğer her şey sonuç + `metadata` sebep kodu (4A'nın motor ilkesinin hat düzeyindeki
+    karşılığı).
+    """
+    if not snapshots:
+        raise NoListeningData("Dinleme verisi yok: önce Spotify senkronu yapılmalı")
+
+    profile = build_profile(snapshots, tags_by_artist, confidence_by_artist)
+
+    budget = CallBudget(int(candidate_config()["max_spotify_calls"]))
+    collection = await collect(catalog, profile, intent, budget=budget)
+
+    candidates = [
+        _to_candidate(track, tags_by_artist, confidence_by_artist)
+        for track in collection.tracks
+    ]
+
+    result = generate_playlist(
+        RecommendationRequest(
+            user_profile=profile,
+            prompt_intent=intent,
+            candidates=candidates,
+            # 4A notu: motorun uzunluğu ile intent'inki eşitlenmeli.
+            playlist_length=intent.playlist_length,
+        )
+    )
+
+    items = [
+        PlaylistItem(
+            position=index + 1,
+            track_name=scored.track.name,
+            artist_name=scored.track.artist_name,
+            album_name=scored.track.album_name,
+            provider_track_id=scored.track.provider_track_id,
+            relevance_score=round(scored.score, 4),
+            explanation=_explain(scored),
+        )
+        for index, scored in enumerate(result.tracks)
+    ]
+
+    metadata: dict[str, object] = dict(result.metadata)
+    metadata.update(collection.stats)
+    return PipelineResult(playlist_items=items, metadata=metadata)
