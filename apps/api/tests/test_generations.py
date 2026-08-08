@@ -9,6 +9,7 @@ edildi; burada yalnızca endpoint'in kablolaması ve hata çevirisi doğrulanıy
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -27,17 +28,28 @@ from tests.conftest import TEST_USER_ID
 # hattın kalite mantığı orada test edildi, burada sadece kablolama doğrulanıyor.
 
 
+# Sanatçı sayısı `max_tracks_per_artist` (2) ile birlikte playlist'in matematiksel
+# tavanını belirliyor: 10 sanatçı × 2 = 20. Tavan istenen uzunlukların (12, 15)
+# ÜSTÜNDE olmak zorunda — tek sanatçılı sahte katalogla tavan 2'ye iniyor ve
+# "playlist_length motora ulaştı mı" sorusunu hiçbir iddia doğrulayamıyordu.
+ARTIST_COUNT = 10
+PLAYLIST_CEILING = ARTIST_COUNT * 2
+
+
 class FakeCatalog:
     async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
-        return [ProviderAlbum(provider_id="al1", name="Albüm", album_type="album")]
+        return [
+            ProviderAlbum(provider_id=f"al-{artist_id}", name="Albüm", album_type="album")
+        ]
 
     async def get_album_tracks(self, album: ProviderAlbum) -> list[ProviderTrack]:
+        artist_id = album.provider_id.removeprefix("al-")
         return [
             ProviderTrack(
-                provider_id=f"t{i}",
-                name=f"Parça {i}",
-                artist_names=["Sanatçı"],
-                artist_provider_ids=["a1"],
+                provider_id=f"t-{artist_id}-{i}",
+                name=f"Parça {artist_id}-{i}",
+                artist_names=[f"Sanatçı {artist_id}"],
+                artist_provider_ids=[artist_id],
                 album_name=album.name,
                 album_type=album.album_type,
             )
@@ -70,8 +82,12 @@ _PROFILE_SNAPSHOT = Snapshot(
     captured_at=datetime(2026, 8, 8, tzinfo=UTC),
     items=[
         SnapshotItem(
-            rank=1, weight=1.0, provider_artist_id="a1", item_metadata={"name": "Sanatçı"}
+            rank=i + 1,
+            weight=1.0 - i / (ARTIST_COUNT * 2),
+            provider_artist_id=f"a{i + 1}",
+            item_metadata={"name": f"Sanatçı a{i + 1}"},
         )
+        for i in range(ARTIST_COUNT)
     ],
 )
 
@@ -103,7 +119,9 @@ def test_create_generation_returns_real_playlist(
     assert body["status"] == "completed"
     assert body["is_stub"] is False
     assert body["playlist"] is not None
-    assert len(body["playlist"]["items"]) > 0
+    # Kesin eşitlik: istenen 15, sahte kataloğun tavanı 20. "> 0" iddiası
+    # `playlist_length` motora hiç geçmese de geçerdi.
+    assert len(body["playlist"]["items"]) == 15
     assert body["playlist"]["items"][0]["position"] == 1
     # Gerçek hat her zaman bir sağlayıcı parça kimliği taşır; stub bunu None bırakırdı.
     assert body["playlist"]["items"][0]["provider_track_id"] is not None
@@ -269,10 +287,33 @@ def test_generation_with_interpreter_stores_llm_intent(
     assert body["parsed_intent"]["source"] == "openai"
     assert body["parsed_intent"]["semantic_tags"] == {"melancholic": 0.9}
     # Intent'in uzunluğu hatta da geçiyor (kullanıcı prompt'ta sayı verdiyse kazanır).
-    # Sanatçı kotası (`max_tracks_per_artist`) tek sahte sanatçıyla üst sınırı düşürebilir,
-    # bu yüzden eşitlik değil üst sınır kontrol ediliyor — stub'ın garantilediği "tam N"
-    # gerçek hatta yok (spec §5.4'ün çeşitlilik kısıtı).
-    assert 0 < len(body["playlist"]["items"]) <= 12
+    # Havuzun tavanı 20 olduğundan 12 gerçekten intent'ten geliyor: fallback (25) ya da
+    # geçmeyen bir uzunluk 20 verirdi.
+    assert len(body["playlist"]["items"]) == 12
+    assert PLAYLIST_CEILING > 12, "tavan istenen uzunluğun üstünde olmalı, yoksa iddia boş"
+
+
+def test_pipeline_metadata_is_logged_without_personal_data(
+    client, auth_headers, spotify_ready: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Hattın teşhis verisinin tek tüketicisi log satırı; API şeması değişmiyor.
+
+    Prompt metni loga girmemeli: `metadata` beyaz listeden geçiyor.
+    """
+    prompt = "gizli kalması gereken prompt metni"
+    with caplog.at_level(logging.INFO, logger="app.api.v1.generations"):
+        response = client.post(
+            "/api/v1/generations", headers=auth_headers, json={"prompt": prompt}
+        )
+
+    assert response.status_code == 201
+    lines = [r.getMessage() for r in caplog.records if "Üretim tamamlandı" in r.getMessage()]
+    assert len(lines) == 1
+    assert response.json()["id"] in lines[0]
+    for key in ("spotify_calls", "budget_exhausted", "from_artist_catalog", "candidate_count"):
+        assert key in lines[0]
+    assert prompt not in lines[0]
+    assert TEST_USER_ID not in lines[0]
 
 
 def test_sixth_generation_in_a_minute_is_rate_limited(

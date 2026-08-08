@@ -12,6 +12,7 @@ için yeterli, gerçek dağıtık limit Faz 6'nın işi.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -37,11 +38,45 @@ from app.services.music.models import TimeRange
 from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/generations", tags=["generations"])
 
 _limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
 
 PROVIDER = "spotify"
+
+# Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
+# değil: hat ileride bir alan eklerse (prompt parçası, sanatçı adı, kullanıcı kimliği)
+# sessizce kişisel veri loglanmasın. API şemasına alan eklenmiyor — mobil sözleşmesi
+# değişmeden, sessiz aday açlığının teşhis edilebilir olması yeterli.
+_LOGGED_METADATA_KEYS = (
+    "candidate_count",
+    "filtered",
+    "artist_quota_skipped",
+    "artist_gap_relaxed",
+    "short_by",
+    "average_confidence",
+    "reason",
+    "from_artist_catalog",
+    "from_saved",
+    "from_search",
+    "source_errors",
+    "spotify_calls",
+    "budget_exhausted",
+)
+
+# `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir
+# sebep kodu ("no_candidates", "all_filtered"), kullanıcı metni değil.
+_LOGGED_METADATA_TYPES = (bool, int, float, str)
+
+
+def _loggable_metadata(metadata: dict[str, object]) -> dict[str, object]:
+    return {
+        key: metadata[key]
+        for key in _LOGGED_METADATA_KEYS
+        if key in metadata and isinstance(metadata[key], _LOGGED_METADATA_TYPES)
+    }
 
 # Profil bu üç snapshot'tan kuruluyor; `listening.py` de aynı üçlüyü okuyor.
 _PROFILE_SNAPSHOTS = (
@@ -113,6 +148,7 @@ async def create_generation(
     tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
     confidence_by_artist = await artists_repo.confidence_by_provider_id(PROVIDER, artist_ids)
 
+    generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
     try:
         pipeline_result = await run_pipeline(
@@ -124,7 +160,15 @@ async def create_generation(
             detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
         ) from exc
 
-    generation_id = str(uuid.uuid4())
+    # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
+    # kırılımı ve kısa liste sebebi loga yazılmazsa "sessizce az aday" canlıda hiçbir
+    # sinyal üretmeden aylarca sürebilir.
+    logger.info(
+        "Üretim tamamlandı: generation_id=%s metadata=%s",
+        generation_id,
+        _loggable_metadata(pipeline_result.metadata),
+    )
+
     now = datetime.now(UTC)
     generation = Generation(
         id=generation_id,
