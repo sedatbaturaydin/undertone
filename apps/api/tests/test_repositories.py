@@ -8,6 +8,7 @@ SQL testleri `TEST_DATABASE_URL` ayarlı değilse atlanır; CI bu değişkeni ve
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -649,6 +650,26 @@ async def test_memory_roundtrip_keeps_is_stub_false(repos) -> None:
     assert fetched.is_stub is False
     listed = await generations.list_for_user(USER_A)
     assert [g.is_stub for g in listed] == [False]
+
+
+@requires_db
+async def test_migrations_do_not_disable_application_loggers(_migrated_database: str) -> None:
+    """Alembic'in `fileConfig`'i varsayılanda mevcut logger'ları devre dışı bırakıyor.
+
+    `alembic.ini` yalnızca root/sqlalchemy/alembic'i tanımlıyor; `disable_existing_loggers`
+    varsayılan True ile çalıştırılırsa listede olmayan HER logger susuyor — `app.*` dahil.
+    Süreç içinde migration çalıştıran her bağlamı vuruyor.
+
+    Bu test yalnızca CI'da anlamlı (yerelde `TEST_DATABASE_URL` yok, fixture hiç
+    çalışmıyor) ve CI 2026-08-09'da kusuru tam da bu yolla yakaladı: SQL testleri
+    Alembic'i çağırdıktan sonra endpoint'in log satırı hiç görünmedi.
+    """
+    name = "app.api.v1.generations"
+    # Vakum iddia koruması: logger fixture'dan ÖNCE var olmalı, yoksa `getLogger`
+    # tertemiz (etkin) bir tane üretir ve test hiçbir şey kanıtlamaz.
+    assert name in logging.Logger.manager.loggerDict
+
+    assert logging.getLogger(name).disabled is False
 
 
 @requires_db

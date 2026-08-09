@@ -22,7 +22,13 @@ from app.models import *  # noqa: F401,F403  (Base.metadata'yı doldurur)
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # `disable_existing_loggers=False` ŞART. fileConfig'in varsayılanı True ve
+    # alembic.ini yalnızca root/sqlalchemy/alembic logger'larını tanımlıyor: varsayılanla
+    # çalıştırıldığında o üçü dışındaki HER logger susuyor — `app.*` dahil. Bu, süreç
+    # içinde migration çalıştıran her bağlamı vuruyor (entegrasyon test fixture'ı ve
+    # başlangıçta migrate eden bir dağıtım). CI 2026-08-09'da tam bunu yakaladı:
+    # SQL testleri Alembic'i çağırdıktan sonra endpoint'in log satırı hiç görünmedi.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
