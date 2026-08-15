@@ -49,6 +49,10 @@ class GenerationRepository(Protocol):
         """En yeniden eskiye sıralı döner."""
         ...
 
+    async def delete(self, user_id: str, generation_id: str) -> bool:
+        """Üretimi ve bağlı playlist'i siler. Kayıt yoksa ya da başkasınınsa False."""
+        ...
+
 
 class StreamingConnectionRepository(Protocol):
     async def upsert(self, user_id: str, connection: ProviderConnection) -> ProviderConnection:

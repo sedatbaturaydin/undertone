@@ -125,6 +125,27 @@ async def test_list_returns_newest_first(repos) -> None:
     assert [g.prompt for g in listed] == ["ikinci", "ilk"]
 
 
+async def test_delete_removes_generation(repos) -> None:
+    _, generations = repos
+    generation = make_generation()
+    await generations.create(USER_A, generation)
+
+    assert await generations.delete(USER_A, generation.id) is True
+    assert await generations.get(USER_A, generation.id) is None
+    assert await generations.list_for_user(USER_A) == []
+
+
+async def test_delete_foreign_or_missing_returns_false(repos) -> None:
+    """Başkasının kaydı ile hiç olmayan kayıt aynı sonucu verir: False, kayıt durur."""
+    _, generations = repos
+    generation = make_generation()
+    await generations.create(USER_A, generation)
+
+    assert await generations.delete(USER_B, generation.id) is False
+    assert await generations.delete(USER_A, str(uuid.uuid4())) is False
+    assert await generations.get(USER_A, generation.id) is not None
+
+
 async def test_ensure_user_is_idempotent(repos) -> None:
     users, _ = repos
     await users.ensure_user(USER_A, "a@example.com")
@@ -459,6 +480,31 @@ async def test_sql_delete_user_cascades(sql_repos) -> None:
     assert await users.delete_user(USER_A) is True
     assert await generations.list_for_user(USER_A) == []
     assert await users.delete_user(USER_A) is False
+
+
+@requires_db
+async def test_sql_delete_removes_generation_and_cascade(sql_repos) -> None:
+    """Silme, cascade ile playlist item'larını da götürür (FK'ler 0001'de)."""
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, None)
+    generation = await generations.create(USER_A, make_generation())
+
+    assert await generations.delete(USER_A, generation.id) is True
+    assert await generations.get(USER_A, generation.id) is None
+    result = await generations.session.execute(text("SELECT count(*) FROM generated_playlist_items"))
+    assert result.scalar_one() == 0
+
+
+@requires_db
+async def test_sql_delete_foreign_or_missing_returns_false(sql_repos) -> None:
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, None)
+    await users.ensure_user(USER_B, None)
+    generation = await generations.create(USER_A, make_generation())
+
+    assert await generations.delete(USER_B, generation.id) is False
+    assert await generations.delete(USER_A, "gecersiz-id") is False
+    assert await generations.get(USER_A, generation.id) is not None
 
 
 @requires_db

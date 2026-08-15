@@ -102,6 +102,9 @@ class InMemoryGenerationRepository:
         items = self._store.get(user_id, {}).values()
         return sorted(items, key=lambda g: g.created_at, reverse=True)
 
+    async def delete(self, user_id: str, generation_id: str) -> bool:
+        return self._store.get(user_id, {}).pop(generation_id, None) is not None
+
     def iter_all(self) -> Iterator[tuple[str, Generation]]:
         """(user_id, generation) çiftleri. `InMemoryPlaylistRepository` kullanıyor.
 

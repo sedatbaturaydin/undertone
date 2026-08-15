@@ -189,6 +189,22 @@ class SqlGenerationRepository:
         )
         return [_to_schema(row) for row in result.scalars().all()]
 
+    async def delete(self, user_id: str, generation_id: str) -> bool:
+        try:
+            request_id = _to_uuid(generation_id)
+        except ValueError:
+            # Geçersiz formatlı id "yok" demektir; 500 değil (get ile aynı savunma).
+            return False
+        # generated_playlists ve item'lar FK ondelete=CASCADE ile gider (migration 0001).
+        result = await self.session.execute(
+            delete(GenerationRequest).where(
+                GenerationRequest.id == request_id,
+                GenerationRequest.user_id == _to_uuid(user_id),
+            )
+        )
+        await self.session.commit()
+        return cast(CursorResult[Any], result).rowcount > 0
+
 
 def _to_connection_schema(row: StreamingConnection) -> ProviderConnection:
     return ProviderConnection(
