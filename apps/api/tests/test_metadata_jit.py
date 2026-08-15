@@ -59,3 +59,19 @@ async def test_timeout_returns_empty(monkeypatch) -> None:
     resolved = await jit_enrich(refs(1), InMemoryArtistMetadataRepository(), lookup=lookup)
 
     assert resolved == set()
+
+
+class BrokenRepo(InMemoryArtistMetadataRepository):
+    """`save_identity`'si her çağrıda yazım hatası (ör. geçici DB kopması) fırlatır."""
+
+    async def save_identity(self, ref, resolved) -> None:
+        raise RuntimeError("geçici DB hatası")
+
+
+async def test_unexpected_repo_error_returns_empty_and_does_not_raise() -> None:
+    repo = BrokenRepo()
+    lookup = FakeLookup({"sid-0": SpotifyLookupResult(mbid="m0", genres=["jazz"])})
+
+    resolved = await jit_enrich(refs(1), repo, lookup=lookup)
+
+    assert resolved == set()

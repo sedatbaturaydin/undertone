@@ -29,7 +29,8 @@ async def jit_enrich(
     *,
     lookup: SpotifyLookupProvider | None,
 ) -> set[str]:
-    """Çözülen provider_artist_id kümesi. Her hata yolu boş küme + INFO log."""
+    """Çözülen provider_artist_id kümesi. Her hata yolu boş küme + log (zaman aşımı
+    INFO, beklenmeyen hata WARNING)."""
     trimmed = refs[:JIT_MAX_ARTISTS]
     if lookup is None or not trimmed:
         return set()
@@ -41,4 +42,9 @@ async def jit_enrich(
         # Zaman aşımında yarım yazım olabilir (kimlik yazılmış, metadata yazılmamış);
         # zararsız — save_* idempotent, worker aynı sanatçıyı sonra tamamlar.
         logger.info("JIT zenginleştirme zaman bütçesini aştı: %s sanatçı", len(trimmed))
+        return set()
+    except Exception as exc:  # üretim asla düşmemeli (spec §4.4)
+        # Repo/beklenmeyen hata (ör. geçici DB hatası): `asyncio.CancelledError`
+        # BaseException olduğundan buraya düşmez, iptal normal şekilde yükselir.
+        logger.warning("JIT zenginleştirme beklenmedik hatayla düştü: %s", exc)
         return set()
