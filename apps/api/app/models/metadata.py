@@ -61,7 +61,8 @@ class ArtistIdentity(Base):
     __table_args__ = (
         CheckConstraint("provider IN ('spotify')", name="provider_valid"),
         CheckConstraint(
-            "match_method IN ('exact', 'scored', 'none')", name="match_method_valid"
+            "match_method IN ('exact', 'scored', 'none', 'spotify_id')",
+            name="match_method_valid",
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="confidence_range"),
         # Eşleşme yoksa MBID de olmamalı, varsa olmalı: iki alan birlikte anlam taşıyor.
