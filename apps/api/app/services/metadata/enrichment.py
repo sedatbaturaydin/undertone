@@ -10,6 +10,7 @@ Bu modül HTTP bilmez, kuyruk yönetmez; sağlayıcı Protocol'lerini ve depoyu 
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -50,6 +51,11 @@ def backoff_seconds(attempts: int) -> int:
 class EnrichmentResult:
     enriched: int = 0
     unresolved: int = 0
+
+
+# Task 4'te worker tarafından enjekte edilecek: bir grup ArtistRef alır, çözülen
+# provider_artist_id'lerin kümesini döner (enrich_via_spotify semantiği).
+FastPath = Callable[[list[ArtistRef]], Awaitable[set[str]]]
 
 
 @dataclass(frozen=True)
@@ -173,6 +179,7 @@ async def run_round(
     *,
     batch_size: int,
     now: datetime | None = None,
+    fast_path: FastPath | None = None,
 ) -> RoundResult:
     """Kuyruktan bir tur iş alır ve işler.
 
@@ -180,14 +187,16 @@ async def run_round(
     turdaki diğerlerini düşürmemeli (`MVP §8.10`). Wikidata batch'inin kazancı böylece
     tur başına değil iş başına kalıyor — kimlik çağrıları zaten 1 istek/sn ile sıralı
     olduğu için baskın maliyet orada.
+
+    `fast_path` verilmişse turun tamamı önce tek batch olarak ona sunulur; çözülenler
+    MB döngüsüne hiç girmeden tamamlanır, kaçaklar (miss) eskisi gibi MB'ye düşer.
     """
     claimed = await jobs.claim(batch_size, now=now)
     if not claimed:
         return RoundResult()
 
-    completed = rescheduled = failed = 0
-    for job in claimed:
-        ref = ArtistRef(
+    refs_by_job = {
+        job.id: ArtistRef(
             provider=job.provider,
             provider_artist_id=job.provider_entity_id,
             name=job.name_hint,
@@ -195,6 +204,26 @@ async def run_round(
             # çapraz kontrol o sanatçılarda kendiliğinden devre dışı olur.
             provider_genres=job.provider_genres,
         )
+        for job in claimed
+    }
+
+    # Hızlı yol turun tamamına tek batch: çözülenler MB döngüsüne hiç girmez.
+    # Hata durumunda enrich_via_spotify zaten boş küme döndürüyor; buradaki koruma
+    # enjekte edilen başka bir fast_path için (MVP §8.10).
+    fast_resolved: set[str] = set()
+    if fast_path is not None:
+        try:
+            fast_resolved = await fast_path(list(refs_by_job.values()))
+        except MetadataUnavailable:
+            fast_resolved = set()
+
+    completed = rescheduled = failed = 0
+    for job in claimed:
+        ref = refs_by_job[job.id]
+        if ref.provider_artist_id in fast_resolved:
+            await jobs.complete(job.id)
+            completed += 1
+            continue
         try:
             await enricher.enrich([ref])
         except MetadataUnavailable as exc:
@@ -214,6 +243,9 @@ async def run_round(
             continue
         await jobs.complete(job.id)
         completed += 1
+
+    if fast_resolved:
+        logger.info("Hızlı yol çözdü: %s/%s", len(fast_resolved), len(claimed))
 
     return RoundResult(
         claimed=len(claimed),

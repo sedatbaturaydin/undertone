@@ -50,6 +50,17 @@ class FakeIdentity:
         )
 
 
+class ExplodingIdentityProvider:
+    """MB yoluna hiç düşülmemesi gereken testler için: çağrılırsa patlar."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def resolve_artist(self, name: str) -> ResolvedArtist:
+        self.calls += 1
+        raise AssertionError("MB yoluna düşmemeliydi")
+
+
 class FakeGenres:
     def __init__(
         self,
@@ -390,6 +401,56 @@ async def test_run_round_isolates_failures_per_job(jobs, artists) -> None:
 
     assert result.completed == 1
     assert result.rescheduled == 1
+
+
+# --- Hızlı yol -------------------------------------------------------------------
+
+
+async def test_run_round_fast_path_completes_without_identity_provider(jobs, artists) -> None:
+    """Hızlı yolun çözdüğü iş MB döngüsüne hiç girmez."""
+    await jobs.enqueue([ref("sid-1", "A")])
+    identity = ExplodingIdentityProvider()  # çağrılırsa AssertionError
+
+    async def fast_path(refs: list[ArtistRef]) -> set[str]:
+        return {r.provider_artist_id for r in refs}
+
+    result = await run_round(
+        jobs,
+        ArtistEnricher(identity, FakeGenres(), artists),
+        batch_size=5,
+        fast_path=fast_path,
+    )
+
+    assert result.completed == 1
+    assert identity.calls == 0
+
+
+async def test_run_round_fast_path_miss_falls_back_to_musicbrainz(jobs, artists) -> None:
+    await jobs.enqueue([ref("sid-1", "A")])
+    identity = FakeIdentity()  # "A" → varsayılan çözümle mbid üretir
+
+    async def fast_path(refs: list[ArtistRef]) -> set[str]:
+        return set()
+
+    result = await run_round(
+        jobs,
+        ArtistEnricher(identity, FakeGenres(), artists),
+        batch_size=5,
+        fast_path=fast_path,
+    )
+
+    assert result.completed == 1  # MB yolundan tamamlandı
+
+
+async def test_run_round_without_fast_path_behaves_as_before(jobs, artists) -> None:
+    """fast_path=None → bugünkü davranış birebir (regresyon iddiası)."""
+    await jobs.enqueue([ref("sp-1", "Radiohead")])
+    enricher = ArtistEnricher(FakeIdentity(), FakeGenres({MBID: ["jazz"]}), artists)
+
+    result = await run_round(jobs, enricher, batch_size=25)
+
+    assert result == RoundResult(claimed=1, completed=1, rescheduled=0, failed=0)
+    assert (await jobs.status_counts("spotify", ["sp-1"])).get("done") == 1
 
 
 def test_backoff_grows_and_matches_the_documented_schedule() -> None:
