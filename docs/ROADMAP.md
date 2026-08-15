@@ -775,7 +775,7 @@ MusicBrainz'in 1 istek/sn ad-arama duvarı yüzünden çok düşüktü.
 | JIT best-effort tamamlama (4 sn bütçe, 50 sanatçı tavanı) | `app/services/metadata/jit.py`, `app/api/v1/generations.py` |
 | `tagged_candidate_ratio` hesaplama ve log beyaz listesi | `app/services/generation/pipeline.py`, `app/api/v1/generations.py` |
 | `WikidataSweeper` — 62 dilim (base62 ilk karakter), 429-toleranslı, alt dilime bölünme, kaldığı yerden devam | `app/services/metadata/sweep.py` |
-| Süpürme durum tablosu ve deposu | `app/models/metadata.py`, `app/repositories/{protocols,memory,sql}.py`, `alembic/versions/0006_wikidata_sweep_state.py` |
+| Süpürme durum tablosu ve deposu | `app/models/metadata.py`, `app/repositories/{protocols,memory,sql}.py`, `migrations/versions/0006_wikidata_sweep_state.py` |
 | Süpürme worker'ın boşta kalma anlarına bağlandı (bayrak kapalı) | `app/services/metadata/worker.py` |
 | Config (`wikidata_sweep_enabled` vb.) | `app/core/config.py`, `.env.example` |
 | Sağlayıcı testleri | `tests/test_metadata_wikidata_spotify.py` |
