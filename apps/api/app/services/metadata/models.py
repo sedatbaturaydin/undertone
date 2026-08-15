@@ -17,7 +17,9 @@ class MatchMethod(StrEnum):
     `MVP §8.4`'ün parça için tanımladığı öncelik sırasının sanatçı düzeyindeki
     karşılığı. `none` bir hata değil: "denedik, çıkmadı" bilgisi de saklanıyor
     (negatif cache), yoksa her senkron aynı sanatçıyı yeniden arar ve MusicBrainz'in
-    1 istek/sn bütçesini boşa yakar.
+    1 istek/sn bütçesini boşa yakar. `spotify_id` doğrudan sağlayıcı ID eşleşmesidir
+    (Wikidata P1902), ad aramasının belirsizliğini taşımaz ve `exact`'ten daha güçlü
+    kanıttır.
     """
 
     exact = "exact"
