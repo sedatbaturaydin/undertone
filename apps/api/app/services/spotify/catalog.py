@@ -41,6 +41,13 @@ ALBUM_INCLUDE_GROUPS = "album,single"
 # fazlasıyla yeterli ve her ek sayfa ağ bütçesinden yiyor.
 PAGE_LIMIT = 50
 
+# Şubat 2026 API'sinde `search` ve `artists/{id}/albums` uçlarının limit tavanı 10:
+# canlı ölçüm (2026-08-15) limit=11'de bile 400 "Invalid limit" döndürdü; `me/tracks`
+# hâlâ 50 kabul ediyor (uç bazında farklı tavanlar). Üstünü istemek kaynağın tamamını
+# SESSİZCE öldürüyordu — aday havuzu haftalarca yalnızca kayıtlı şarkılara düşmüştü.
+SEARCH_LIMIT_CEILING = 10
+ALBUM_LIST_LIMIT = 10
+
 
 def _sanitize(value: str) -> str:
     """Alan filtresi değerini temizler.
@@ -99,12 +106,14 @@ class SpotifyCatalogProvider:
         if not q:
             return []
         payload = await self._client.get_json(
-            "/v1/search", {"q": q, "type": "track", "limit": limit}
+            "/v1/search", {"q": q, "type": "track", "limit": min(limit, SEARCH_LIMIT_CEILING)}
         )
         items = (payload.get("tracks") or {}).get("items") or []
         return [to_track(item) for item in items if item]
 
-    async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
+    async def get_artist_albums(
+        self, artist_id: str, *, limit: int = ALBUM_LIST_LIMIT
+    ) -> list[ProviderAlbum]:
         """Sanatçının albüm ve single'ları.
 
         `artists/{id}/top-tracks` Şubat 2026'da kaldırıldığından (403) sanatçı
@@ -112,7 +121,7 @@ class SpotifyCatalogProvider:
         """
         payload = await self._client.get_json(
             f"/v1/artists/{artist_id}/albums",
-            {"include_groups": ALBUM_INCLUDE_GROUPS, "limit": limit},
+            {"include_groups": ALBUM_INCLUDE_GROUPS, "limit": min(limit, ALBUM_LIST_LIMIT)},
         )
         items = payload.get("items") or []
         return [

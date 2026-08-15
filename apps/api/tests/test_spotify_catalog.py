@@ -291,3 +291,27 @@ def test_get_saved_tracks_skips_local_files() -> None:
 
 def test_build_query_with_genre() -> None:
     assert build_query(CatalogQuery(genre="indie_folk")) == 'genre:"indie folk"'
+
+
+async def test_search_limit_clamped_to_spotify_ceiling() -> None:
+    """Spotify Şubat 2026 API'sinde `search` limit tavanı 10 (canlı ölçüm 2026-08-15:
+    limit=11 dahi 400 "Invalid limit"). Üstü istenirse sessizce kırpılır — 400,
+    kaynağın tamamını sessizce öldürüyordu (aday havuzu yalnızca kayıtlılara düşmüştü)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["limit"] == "10"
+        return httpx.Response(200, json={"tracks": {"items": [TRACK_JSON]}})
+
+    tracks = await make_provider(handler).search_tracks(CatalogQuery(genre="punk"), limit=50)
+
+    assert len(tracks) == 1
+
+
+def test_artist_albums_requests_at_most_ten() -> None:
+    """Aynı tavan `artists/{id}/albums` için de geçerli (limit=20 → 400, ölçüm 2026-08-15)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["limit"] == "10"
+        return httpx.Response(200, json={"items": []})
+
+    asyncio.run(make_provider(handler).get_artist_albums("a1"))
