@@ -214,7 +214,8 @@ async def run_round(
     if fast_path is not None:
         try:
             fast_resolved = await fast_path(list(refs_by_job.values()))
-        except MetadataUnavailable:
+        except MetadataUnavailable as exc:
+            logger.info("Hızlı yol turda kullanılamadı, MB yoluna düşülüyor: %s", exc)
             fast_resolved = set()
 
     completed = rescheduled = failed = 0

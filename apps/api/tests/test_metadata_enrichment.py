@@ -442,6 +442,24 @@ async def test_run_round_fast_path_miss_falls_back_to_musicbrainz(jobs, artists)
     assert result.completed == 1  # MB yolundan tamamlandı
 
 
+async def test_run_round_fast_path_error_falls_back_to_musicbrainz(jobs, artists) -> None:
+    """fast_path'in kendisi patlarsa yutulur ve tur MB yoluyla tamamlanır."""
+    await jobs.enqueue([ref("sid-1", "A")])
+    identity = FakeIdentity()  # "A" → varsayılan çözümle mbid üretir
+
+    async def fast_path(refs: list[ArtistRef]) -> set[str]:
+        raise MetadataUnavailable("429")
+
+    result = await run_round(
+        jobs,
+        ArtistEnricher(identity, FakeGenres(), artists),
+        batch_size=5,
+        fast_path=fast_path,
+    )
+
+    assert result.completed == 1  # istisna yutuldu, MB yoluna düşüldü
+
+
 async def test_run_round_without_fast_path_behaves_as_before(jobs, artists) -> None:
     """fast_path=None → bugünkü davranış birebir (regresyon iddiası)."""
     await jobs.enqueue([ref("sp-1", "Radiohead")])
