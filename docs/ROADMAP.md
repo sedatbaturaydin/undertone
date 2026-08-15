@@ -4,21 +4,38 @@
 olduğumuzu takip eder. Bir faz tamamlandığında buradaki maddeler kanıtla (dosya yolu, test
 komutu) işaretlenir.
 
-Son güncelleme: 2026-08-09
+Son güncelleme: 2026-08-15
 
 ## Şu an neredeyiz
 
-> **Biten iş: Faz 4B — aday üretimi, parça düzeyi semantik, motor bağlandı.**
-> 2026-08-09'da tamamlandı. `POST /generations` artık Spotify katalog okumalarından
-> (`artists/{id}/albums` → `albums/{id}/tracks`, `search`, kayıtlı şarkılar) gerçek
-> aday üretiyor, adayları parça düzeyinde ayrıştırıyor (sürüm sinyalleri: acoustic,
-> live, remix, instrumental, demo) ve 4A'nın saf motoruna bağlıyor. `stub_generator`
-> silindi. **572 test geçiyor**, 47 skipped; `ruff` ve `pyright` temiz.
+> **Biten iş: Wikidata hızlı yolu — P1902 kimlik çözümleme, JIT zenginleştirme, süpürme.**
+> 2026-08-15'te tamamlandı; Faz 4C öncesi araya alınmış bir alt görev. Spec:
+> `docs/superpowers/specs/2026-08-15-wikidata-hizli-yol-design.md`, plan:
+> `docs/superpowers/plans/2026-08-15-wikidata-hizli-yol.md`. Teşhis: prompt'un skora
+> tek dokunma noktası aday sanatçı etiketleriydi; 2026-08-09'daki bir üretimde 25
+> parçanın yalnızca 4'ü etiketliydi (`tagged_candidate_ratio` ~0.16) ve liste "son
+> dinlenenler toplamı"na dejenere olmuştu. Yapılanlar: (1) P1902 hızlı yolu — worker
+> turu önce tek batch SPARQL ile Spotify ID → MBID+genre çözüyor, kaçaklar MusicBrainz
+> ad-arama yoluna düşüyor; (2) `POST /generations`'ta JIT best-effort tamamlama (4 sn
+> bütçe, 50 sanatçı tavanı); (3) `tagged_candidate_ratio` metadata+log alanı; (4)
+> haftalık Wikidata süpürmesi (62 dilim, 429-toleranslı, kaldığı yerden devam eder,
+> worker'ın boşta kalma anlarına bağlı) + migration 0006 (`wikidata_sweep_state`),
+> `wikidata_sweep_enabled` varsayılan **kapalı**.
 >
-> **Bekleyen doğrulama var, atlanmadı — bilinçli olarak ertelendi** (ayrıntı Faz 4B
-> bölümünde): gerçek Spotify hesabıyla uçtan uca doğrulama ve `candidate_config.v1.json`
-> bütçe sabitlerinin ölçüme göre kalibrasyonu, gerçek bir kullanıcı hesabı ve
-> interaktif OAuth gerektirdiği için bu turda yapılmadı.
+> **Canlı ölçüm (2026-08-15):** 100 gerçek sanatçıda P1902 %73, +MBID %70, +genre %66,
+> ikisi birden %66; mevcut MB yolunun bugüne kadarki kapsamı %62'ydi. WDQS o gün
+> "1 req/min" acil kuralıyla 429'luyordu — süpürme tempo'sunun yapılandırılabilir ve
+> varsayılan kapalı olmasının gerekçesi budur. **613 test geçiyor**, 51 skipped;
+> `ruff check` ve `pyright` sıfır hata; 4A/4B golden davranış iddiaları değişmeden
+> geçti.
+>
+> **Bekleyen doğrulama var, atlanmadı — bilinçli olarak ertelendi:**
+> (1) süpürmenin ilk gözetimli koşusu yapılmadı (`WIKIDATA_SWEEP_ENABLED` kapalı);
+> (2) taze hesapla uçtan uca `tagged_candidate_ratio` ≥ 0.5 hedefi gerçek hesapla
+> ölçülmedi (yalnızca yukarıdaki 100 sanatçılık kapsam probu ölçüldü); (3) migration
+> 0006 dev Supabase'e henüz uygulanmadı (`alembic upgrade head` gerekli); (4) SQL
+> entegrasyon testleri yine atlandı (`TEST_DATABASE_URL` yok — bilinen boşluk, süpürme
+> durum deposu dahil).
 >
 > **Sıradaki iş: Faz 4C — taste cluster, profil onayı, correction sinyalleri.**
 > Kullanıcı zevkini saf Python k-means ile kümeleme (kullanıcı kararı: scikit-learn
@@ -28,8 +45,9 @@ Son güncelleme: 2026-08-09
 > aday üretimi. Kapsam tasarım belgesi §1.1'de (4B'nin bilerek dışarıda bıraktıkları).
 >
 > **Kalan doğrulama boşluğu:** SQL entegrasyon testleri atlanıyor (`TEST_DATABASE_URL`
-> ayarlı değil; 47 test `skipped`) — Task 7'nin `confidence_by_provider_id` SQL
-> implementasyonu dahil, gerçek Postgres'e karşı hiç çalıştırılmadı.
+> ayarlı değil; 51 test `skipped`) — Task 7'nin `confidence_by_provider_id` SQL
+> implementasyonu ve süpürme durum deposu dahil, gerçek Postgres'e karşı hiç
+> çalıştırılmadı.
 
 ## Özet
 
@@ -740,6 +758,84 @@ kırılsalardı düzelticilerin fazla agresif olduğu anlamına gelirdi.
 
 ---
 
+### Wikidata hızlı yolu — P1902 kimlik çözümleme, JIT zenginleştirme, süpürme ✅ (bitti: 2026-08-15)
+
+Faz 4C'nin ön koşulu olarak araya alınmış bir alt görev — Faz 4B ile 4C arasında,
+faz numarasına dahil değil. Kullanıcı raporu ("prompt hiç önemsenmiyor, sadece son
+dinlenenler toplamı bir liste üretiliyor") kök neden analizinde şuna çıktı: prompt
+analizinin kendisi kusursuz çalışıyordu, ama skora tek dokunma noktası olan
+`prompt_similarity` bileşeni adayın sanatçı etiketlerine bağlıydı ve etiket kapsamı
+MusicBrainz'in 1 istek/sn ad-arama duvarı yüzünden çok düşüktü.
+
+| Madde | Nerede |
+|---|---|
+| `WikidataSpotifyProvider` — P1902 batch sorgusu (Spotify ID → MBID + genre) ve süpürme dilimi sorgusu | `app/services/metadata/wikidata.py` |
+| `enrich_via_spotify` — P1902 hızlı yolu karar kuralları (`MatchMethod.spotify_id`, confidence 0.98) | `app/services/metadata/enrichment.py` |
+| `run_round` entegrasyonu — tur önce tek batch hızlı yolu dener, kaçaklar MB yoluna düşer | `app/services/metadata/worker.py` |
+| JIT best-effort tamamlama (4 sn bütçe, 50 sanatçı tavanı) | `app/services/metadata/jit.py`, `app/api/v1/generations.py` |
+| `tagged_candidate_ratio` hesaplama ve log beyaz listesi | `app/services/generation/pipeline.py`, `app/api/v1/generations.py` |
+| `WikidataSweeper` — 62 dilim (base62 ilk karakter), 429-toleranslı, alt dilime bölünme, kaldığı yerden devam | `app/services/metadata/sweep.py` |
+| Süpürme durum tablosu ve deposu | `app/models/metadata.py`, `app/repositories/{protocols,memory,sql}.py`, `alembic/versions/0006_wikidata_sweep_state.py` |
+| Süpürme worker'ın boşta kalma anlarına bağlandı (bayrak kapalı) | `app/services/metadata/worker.py` |
+| Config (`wikidata_sweep_enabled` vb.) | `app/core/config.py`, `.env.example` |
+| Sağlayıcı testleri | `tests/test_metadata_wikidata_spotify.py` |
+| Karar kuralı testleri | `tests/test_metadata_enrichment_fast.py`, `tests/test_metadata_enrichment.py` |
+| Worker entegrasyon testleri | `tests/test_metadata_worker.py` |
+| JIT endpoint testleri | `tests/test_metadata_jit.py`, `tests/test_generations.py` |
+| `tagged_candidate_ratio` hat testi | `tests/test_generation_pipeline.py` |
+| Süpürme testleri (saf üretici, state, worker entegrasyonu) | `tests/test_metadata_sweep.py`, `tests/test_repositories_sweep.py` |
+| Canlı sözleşme probu (env-gated) | `tests/test_wikidata_live.py` |
+
+Spec ve plan: `docs/superpowers/specs/2026-08-15-wikidata-hizli-yol-design.md`,
+`docs/superpowers/plans/2026-08-15-wikidata-hizli-yol.md`.
+
+**Doğrulandı.** 613 test geçiyor (572'den 41 yeni), 51 skipped; `ruff check` ve
+`pyright` sıfır hata. 4A/4B'nin golden davranış iddiaları **değişmeden** geçiyor.
+Canlı sözleşme probu (`TEST_WIKIDATA_LIVE=1 uv run python -m pytest tests/test_wikidata_live.py -v`)
+ilk denemede PASS: Radiohead'in Wikidata öğesinde P1902/P434/P136 üçü de canlı
+sorguda geldi.
+
+**Canlı ölçüm (2026-08-15):** DB'deki 100 gerçek sanatçı ID'siyle tek batch SPARQL —
+P1902 eşleşen 73/100; onlardan MBID taşıyan 70, genre taşıyan 66, ikisini birden
+taşıyan 66. Mevcut MusicBrainz ad-arama yolunun bugüne kadarki kapsamı 91/147 = %62
+idi — hızlı yol tek başına mevcut kapsamı koruyor, kaçakların MB fallback'i kapsamı
+yalnızca artırıyor. WDQS'in ardışık sorgularda "1 req/min" acil kuralıyla 429
+vermesi (o gün aktif bir WDQS kesintisi yüzünden konan geçici kural) süpürmenin
+neden yavaş tempolu, 429-toleranslı ve kaldığı yerden devam edebilir tasarlandığının
+doğrudan kanıtı.
+
+**Tasarım kararları ve gerekçeleri:**
+
+- **Confidence çapraz kontrolü (`cross_checked_confidence`) hızlı yolda uygulanmıyor.**
+  ID eşleşmesi adın aksine belirsizlik taşımıyor; genre uyuşmazlığıyla cezalandırmak
+  yanlış sinyal olurdu.
+- **Süpürme varsayılan kapalı** (`wikidata_sweep_enabled: bool = False`). WDQS ölçüm
+  gününde olağandışı agresif limitteydi; ilk koşu gözetimli yapılıp ölçülecek,
+  production'a bilinçli açılacak. Hızlı yol + JIT kullanıcı ağrısını süpürmesiz de
+  çözüyor — süpürme optimizasyon katmanı.
+- **Kuyruğa öncelik kolonu eklenmedi.** `collect_artist_refs` top-artist sırasını
+  koruyor ve `enqueue`/`claim` zaten `scheduled_at`'e göre sıralıyor; kuyruk
+  kullanıcının en çok dinlediği sanatçıdan başlıyor. Kolon eklemek YAGNI olurdu.
+- **MusicBrainz dump/mirror ve mbdump-derived tag/genre kapsam dışı** (2C/4B
+  kararlarının teyidi). CC-BY-NC-SA 3.0 lisansı yüzünden hiçbir koşulda ingest
+  edilmiyor; P1902 yolu zaten kimlik darboğazını kaldırıyor.
+
+**Bekleyen doğrulama (kapsam bu turda daraltıldı — dürüstçe kaydediliyor):**
+
+- **Süpürmenin ilk gözetimli koşusu yapılmadı.** `wikidata_sweep_enabled` varsayılan
+  kapalı kaldığı için bu turda hiç tetiklenmedi; gerçek öğe sayısı, süre ve 429 oranı
+  ölçülmedi.
+- **Taze hesapla uçtan uca `tagged_candidate_ratio` ≥ 0.5 hedefi gerçek hesapla
+  ölçülmedi.** Yalnızca 100 sanatçılık bağımsız kapsam probu ölçüldü (P1902 %73);
+  senkron sonrası ilk üretimde oranın gerçekte kaç çıktığı ayrı bir doğrulama
+  gerektiriyor.
+- **Migration 0006 dev Supabase'e henüz uygulanmadı** (`alembic upgrade head`
+  gerekli) — `wikidata_sweep_state` tablosu şemada yok.
+- **SQL entegrasyon testleri yine atlandı** (`TEST_DATABASE_URL` yok, bilinen boşluk)
+  — süpürme durum deposu (`SweepStateRepository`) dahil.
+
+---
+
 ## Faz 5 — Mobil kullanıcı deneyimi
 
 **Kapsam:** Prompt ekranı, sonuç ekranı, geçmiş, geri bildirim, loading ve hata durumları.
@@ -776,6 +872,11 @@ ayarlanacak):**
 - `packages/domain-data/candidate_config.v1.json` — `max_spotify_calls: 60`,
   `max_artists: 14`, `albums_per_artist: 3`, `fetch_concurrency`. Kaynak payları
   birbirine bağlı (bkz. Faz 4B bekleyen doğrulama).
+- `scoring.py` — `neutral_prompt_similarity: 0.50`. Düşük sanatçı etiketi kapsamında
+  (Wikidata hızlı yolu öncesi ölçülen ~%16) nötr sabit, etiketli-ama-prompt'a
+  uymayan adayı **cezalandırırken** etiketsiz adayı büyük ölçüde **ödüllendiriyor** —
+  hızlı yol + süpürme kapsamı yükselttikçe önem azalır ama gerçek dağılımla
+  kalibre edilmeli (spec: `2026-08-15-wikidata-hizli-yol-design.md` §1.3).
 - **İsteğin tamamına fail-fast deadline.** Çağrı sayısı 60 ile sınırlı ama *süre*
   değil: çağrı başına 20 sn timeout + 10 sn retry, `fetch_concurrency=5` ile en kötü
   durumda teorik üst sınır ~6 dakika. Kısmi sonucu kırpan bir deadline determinizmi
