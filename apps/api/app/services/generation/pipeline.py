@@ -22,7 +22,9 @@ from app.services.generation.candidates import (
     collect,
 )
 from app.services.generation.errors import NoListeningData
-from app.services.metadata.models import Tag
+from app.services.metadata.jit import jit_enrich
+from app.services.metadata.models import ArtistRef, Tag
+from app.services.metadata.protocols import SpotifyLookupProvider
 from app.services.music.models import ProviderTrack
 from app.services.recommendation.engine import generate_playlist
 from app.services.recommendation.models import (
@@ -101,6 +103,7 @@ async def run(
     intent: PromptIntent,
     *,
     artists: ArtistMetadataRepository | None = None,
+    lookup: SpotifyLookupProvider | None = None,
     provider: str = "spotify",
 ) -> PipelineResult:
     """Uçtan uca üretim.
@@ -138,6 +141,35 @@ async def run(
                 **confidence_by_artist,
                 **await artists.confidence_by_provider_id(provider, missing),
             }
+
+        # Cache'te de olmayanlar (aramadan gelen yeni sanatçılar) canlı JIT'le
+        # etiketlenir: etiketsiz aday hem nötr prompt puanı hem MMR "çeşitlilik"
+        # primi alıp listeyi kirletiyordu (canlı bulgu, 2026-08-15). Best-effort:
+        # bütçe ve hata yutma jit_enrich'te.
+        still_missing = sorted(candidate_artist_ids - set(tags_by_artist))
+        if lookup is not None and still_missing:
+            names = {
+                track.artist_provider_ids[0]: track.artist_names[0]
+                for track in collection.tracks
+                if track.artist_provider_ids and track.artist_names
+            }
+            refs = [
+                ArtistRef(provider=provider, provider_artist_id=artist_id,
+                          name=names.get(artist_id, ""))
+                for artist_id in still_missing
+                if names.get(artist_id)
+            ]
+            resolved = await jit_enrich(refs, artists, lookup=lookup)
+            if resolved:
+                ids = sorted(resolved)
+                tags_by_artist = {
+                    **tags_by_artist,
+                    **await artists.tags_by_provider_id(provider, ids),
+                }
+                confidence_by_artist = {
+                    **confidence_by_artist,
+                    **await artists.confidence_by_provider_id(provider, ids),
+                }
 
     candidates = [
         _to_candidate(track, tags_by_artist, confidence_by_artist)

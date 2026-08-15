@@ -266,3 +266,47 @@ def test_without_repo_non_profile_candidates_stay_untagged() -> None:
     ratio = result.metadata["tagged_candidate_ratio"]
     assert isinstance(ratio, float) and ratio < 1.0
 
+def test_missing_candidate_artists_get_live_jit_tags() -> None:
+    """Cache'te olmayan aday sanatçı (aramadan gelen yeni sanatçı) üretim anında
+    tek batch Wikidata JIT'iyle etiketlenir — etiketsiz aday hem nötr prompt hem
+    MMR çeşitlilik primi alıp listeyi kirletiyordu (2026-08-15 canlı bulgu)."""
+    from app.services.metadata.wikidata import SpotifyLookupResult
+
+    class JitLookup:
+        async def lookup(self, spotify_ids):
+            return {
+                "a2": SpotifyLookupResult(
+                    mbid="22222222-2222-4222-8222-222222222222", genres=["punk rock"]
+                )
+            }
+
+    repo = FakeArtistRepo({}, {})
+
+    async def allow_writes(ref, resolved):  # save_identity/metadata çalışmalı
+        return None
+
+    repo.save_identity = allow_writes  # type: ignore[method-assign]
+    saved_metadata = []
+
+    async def capture_metadata(metadata):
+        saved_metadata.append(metadata)
+        repo._tags[metadata.mbid and "a2"] = list(metadata.tags)
+        repo._confidence["a2"] = metadata.confidence
+
+    repo.save_metadata = capture_metadata  # type: ignore[method-assign]
+
+    result = asyncio.run(
+        run(
+            SearchOnlyCatalog(),
+            [SNAPSHOT],
+            TAGS,
+            CONFIDENCE,
+            INTENT,
+            artists=repo,
+            lookup=JitLookup(),
+        )
+    )
+
+    assert saved_metadata, "JIT kalıcı yazmalıydı"
+    assert result.metadata["tagged_candidate_ratio"] == 1.0
+

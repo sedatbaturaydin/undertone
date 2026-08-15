@@ -173,8 +173,10 @@ async def create_generation(
             tags_by_artist,
             confidence_by_artist,
             intent,
-            # Profil dışı aday sanatçıların etiketleri küresel cache'ten tamamlanır.
+            # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
+            # yoksa canlı JIT'le tamamlanır.
             artists=artists_repo,
+            lookup=wikidata_lookup,
             provider=PROVIDER,
         )
     except NoListeningData as exc:
