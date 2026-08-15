@@ -141,6 +141,121 @@ async def test_round_error_does_not_kill_the_loop() -> None:
     assert sleeper.slept == [5.0, 5.0]
 
 
+async def _noop_recover(*, older_than_seconds: float) -> int:
+    return 0
+
+
+async def test_idle_hook_runs_when_queue_empty() -> None:
+    """Kuyruk boş → idle_hook çağrılır; hook iş yaptıysa (True) uyunmaz."""
+    hook_calls: list[int] = []
+    sleeps: list[float] = []
+    stop = asyncio.Event()
+
+    async def empty_round() -> int:
+        if hook_calls:
+            stop.set()
+        return 0
+
+    async def hook() -> bool:
+        hook_calls.append(1)
+        return True
+
+    async def sleeper(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    worker = EnrichmentWorker(
+        run_round=empty_round, recover_stale=_noop_recover,
+        idle_hook=hook, sleeper=sleeper,
+    )
+    await worker.run_forever(stop)
+
+    assert hook_calls  # hook çalıştı
+    assert sleeps == []  # iş yapıldıysa idle uykusu atlanır
+
+
+async def test_idle_hook_false_still_sleeps() -> None:
+    """hook False döndürür → idle_sleep uygulanır (aynı kurgu, hook False; sleeps dolu)."""
+    hook_calls: list[int] = []
+    sleeps: list[float] = []
+    stop = asyncio.Event()
+
+    async def empty_round() -> int:
+        if hook_calls:
+            stop.set()
+        return 0
+
+    async def hook() -> bool:
+        hook_calls.append(1)
+        return False
+
+    async def sleeper(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    worker = EnrichmentWorker(
+        run_round=empty_round, recover_stale=_noop_recover,
+        idle_hook=hook, sleeper=sleeper,
+    )
+    await worker.run_forever(stop)
+
+    assert hook_calls  # hook çalıştı
+    assert sleeps  # hook iş yapmadıysa idle uykusu uygulanır
+
+
+async def test_queue_work_skips_idle_hook() -> None:
+    """run_round > 0 döndürürken hook hiç çağrılmaz."""
+    hook_calls: list[int] = []
+    stop = asyncio.Event()
+    calls = {"n": 0}
+
+    async def busy_round() -> int:
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            stop.set()
+        return 1
+
+    async def hook() -> bool:
+        hook_calls.append(1)
+        return False
+
+    async def sleeper(seconds: float) -> None:
+        pass
+
+    worker = EnrichmentWorker(
+        run_round=busy_round, recover_stale=_noop_recover,
+        idle_hook=hook, sleeper=sleeper,
+    )
+    await worker.run_forever(stop)
+
+    assert calls["n"] == 3
+    assert hook_calls == []  # kuyrukta iş varken hook hiç çağrılmadı
+
+
+async def test_idle_hook_error_does_not_kill_worker() -> None:
+    """hook RuntimeError fırlatır; döngü devam eder (ikinci turda stop set edilir)."""
+    hook_calls: list[int] = []
+    stop = asyncio.Event()
+
+    async def empty_round() -> int:
+        return 0
+
+    async def hook() -> bool:
+        hook_calls.append(1)
+        if len(hook_calls) >= 2:
+            stop.set()
+        raise RuntimeError("boom")
+
+    async def sleeper(seconds: float) -> None:
+        pass
+
+    worker = EnrichmentWorker(
+        run_round=empty_round, recover_stale=_noop_recover,
+        idle_hook=hook, sleeper=sleeper,
+    )
+    await worker.run_forever(stop)
+
+    assert len(hook_calls) == 2  # hata ikinci turu engellemedi
+
+
 async def test_cancellation_propagates() -> None:
     """Lifespan kapanışta görevi iptal ediyor; işçi bunu yutmamalı."""
 

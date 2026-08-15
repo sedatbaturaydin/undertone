@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     # süresini o belirliyor, bu değer yalnızca kaç sanatçının tek sorguda sorulacağı.
     metadata_batch_size: int = 25
 
+    # --- Wikidata süpürmesi (spec 2026-08-15 §4.6) ---
+    # Varsayılan KAPALI: WDQS agresif limitleyebiliyor (canlı ölçüm 2026-08-15);
+    # ilk koşu gözetimli yapılıp ölçülecek, production'a bilinçli açılır.
+    wikidata_sweep_enabled: bool = False
+    wikidata_sweep_interval_days: int = 7
+    wikidata_sweep_query_interval_seconds: float = 10.0
+    wikidata_sweep_max_artists: int = 500_000
+
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
     # aşımına uğrayana kadar (~12 sn) bekliyor ve her dış servis çağrısı bu kadar

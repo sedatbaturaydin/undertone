@@ -17,11 +17,16 @@ from collections.abc import Awaitable, Callable
 
 from app.core.config import Settings
 from app.db.session import get_sessionmaker
-from app.repositories.sql import SqlArtistMetadataRepository, SqlEnrichmentJobRepository
+from app.repositories.sql import (
+    SqlArtistMetadataRepository,
+    SqlEnrichmentJobRepository,
+    SqlSweepStateRepository,
+)
 from app.services.metadata.enrichment import ArtistEnricher, enrich_via_spotify, run_round
 from app.services.metadata.models import ArtistRef
 from app.services.metadata.musicbrainz import MusicBrainzIdentityProvider
 from app.services.metadata.ratelimit import TokenBucket
+from app.services.metadata.sweep import WikidataSweeper
 from app.services.metadata.wikidata import WikidataGenreProvider, WikidataSpotifyProvider
 
 logger = logging.getLogger(__name__)
@@ -55,11 +60,15 @@ class EnrichmentWorker:
         recover_stale: StaleRecovery,
         idle_sleep: float = IDLE_SLEEP_SECONDS,
         sleeper: Sleeper | None = None,
+        idle_hook: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._run_round = run_round
         self._recover_stale = recover_stale
         self._idle_sleep = idle_sleep
         self._sleep = sleeper or asyncio.sleep
+        # Kuyruk boşta kaldığında çağrılır (örn. Wikidata süpürmesi); döngü işçisini
+        # sürücü türünden bağımsız tutmak için enjekte ediliyor (bkz. sınıf docstring'i).
+        self._idle_hook = idle_hook
 
     async def run_forever(self, stop: asyncio.Event) -> None:
         if stop.is_set():
@@ -85,7 +94,17 @@ class EnrichmentWorker:
                 handled = 0
 
             if handled == 0 and not stop.is_set():
-                await self._sleep(self._idle_sleep)
+                worked = False
+                if self._idle_hook is not None:
+                    try:
+                        worked = await self._idle_hook()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:  # noqa: BLE001
+                        # Süpürme hatası kuyruk işçisini durduramaz.
+                        logger.exception("Boşta kalma görevi hata verdi")
+                if not worked:
+                    await self._sleep(self._idle_sleep)
 
 
 def build_worker(settings: Settings) -> EnrichmentWorker | None:
@@ -153,4 +172,31 @@ def build_worker(settings: Settings) -> EnrichmentWorker | None:
                 older_than_seconds=older_than_seconds
             )
 
-    return EnrichmentWorker(run_round=one_round, recover_stale=recover)
+    # Süpürme, işçinin boşta kaldığı anlara (kuyruk boş) bağlanıyor: ayrı bir görev
+    # açmak yerine mevcut tur döngüsünü kullanıyor, böylece ikinci bir asyncio görevi
+    # ve onun lifespan'i yönetilmiyor. Sağlayıcı hızlı yolla (`spotify_lookup`)
+    # paylaşılıyor: ikisi de aynı Wikidata endpoint'ini vuruyor, ayrı örnek açmanın
+    # kazancı yok.
+    sweeper: WikidataSweeper | None = None
+    if settings.wikidata_sweep_enabled:
+        sweeper = WikidataSweeper(
+            spotify_lookup,
+            interval_days=settings.wikidata_sweep_interval_days,
+            query_interval_seconds=settings.wikidata_sweep_query_interval_seconds,
+            max_artists=settings.wikidata_sweep_max_artists,
+        )
+
+    async def idle_tick() -> bool:
+        maker = get_sessionmaker()
+        if sweeper is None or maker is None:
+            return False
+        async with maker() as session:
+            return await sweeper.advance_if_due(
+                SqlSweepStateRepository(session), SqlArtistMetadataRepository(session)
+            )
+
+    return EnrichmentWorker(
+        run_round=one_round,
+        recover_stale=recover,
+        idle_hook=idle_tick if sweeper is not None else None,
+    )
