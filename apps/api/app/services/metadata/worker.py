@@ -18,10 +18,11 @@ from collections.abc import Awaitable, Callable
 from app.core.config import Settings
 from app.db.session import get_sessionmaker
 from app.repositories.sql import SqlArtistMetadataRepository, SqlEnrichmentJobRepository
-from app.services.metadata.enrichment import ArtistEnricher, run_round
+from app.services.metadata.enrichment import ArtistEnricher, enrich_via_spotify, run_round
+from app.services.metadata.models import ArtistRef
 from app.services.metadata.musicbrainz import MusicBrainzIdentityProvider
 from app.services.metadata.ratelimit import TokenBucket
-from app.services.metadata.wikidata import WikidataGenreProvider
+from app.services.metadata.wikidata import WikidataGenreProvider, WikidataSpotifyProvider
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,8 @@ def build_worker(settings: Settings) -> EnrichmentWorker | None:
     prefer_ipv4 = settings.prefer_ipv4_egress
     # Bucket işçi ömrü boyunca paylaşılıyor: sınır IP başına, tur başına değil.
     bucket = TokenBucket(MUSICBRAINZ_RATE_PER_SECOND)
+    # Hızlı yol sağlayıcısı işçi ömrü boyunca paylaşılıyor (bucket ile aynı gerekçe).
+    spotify_lookup = WikidataSpotifyProvider(batch_size=batch_size, prefer_ipv4=prefer_ipv4)
 
     async def one_round() -> int:
         maker = get_sessionmaker()
@@ -123,13 +126,21 @@ def build_worker(settings: Settings) -> EnrichmentWorker | None:
         # Session tur başına açılıyor: işçi ömrü boyunca tek session tutmak uzun ömürlü
         # bir bağlantı ve gereksiz bir transaction penceresi demek olurdu.
         async with maker() as session:
+            artists_repo = SqlArtistMetadataRepository(session)
             enricher = ArtistEnricher(
                 MusicBrainzIdentityProvider(contact, bucket=bucket, prefer_ipv4=prefer_ipv4),
                 WikidataGenreProvider(batch_size=batch_size, prefer_ipv4=prefer_ipv4),
-                SqlArtistMetadataRepository(session),
+                artists_repo,
             )
+
+            async def fast(refs: list[ArtistRef]) -> set[str]:
+                return await enrich_via_spotify(spotify_lookup, artists_repo, refs)
+
             result = await run_round(
-                SqlEnrichmentJobRepository(session), enricher, batch_size=batch_size
+                SqlEnrichmentJobRepository(session),
+                enricher,
+                batch_size=batch_size,
+                fast_path=fast,
             )
             return result.claimed
 
