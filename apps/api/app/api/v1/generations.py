@@ -26,6 +26,7 @@ from app.api.dependencies import (
     PromptInterpreterDep,
     SettingsDep,
     SpotifyTokenManagerDep,
+    WikidataLookupDep,
 )
 from app.core.ratelimit import SlidingWindowLimiter
 from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
@@ -34,6 +35,7 @@ from app.services.generation.errors import NoListeningData
 from app.services.generation.pipeline import run as run_pipeline
 from app.services.llm.fallback import fallback_intent
 from app.services.metadata.collect import collect_artist_refs
+from app.services.metadata.jit import jit_enrich
 from app.services.music.models import TimeRange
 from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
@@ -100,6 +102,7 @@ async def create_generation(
     snapshots: ListeningSnapshotRepoDep,
     artists_repo: ArtistMetadataRepoDep,
     settings: SettingsDep,
+    wikidata_lookup: WikidataLookupDep,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -147,6 +150,18 @@ async def create_generation(
     artist_ids = [ref.provider_artist_id for ref in refs]
     tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
     confidence_by_artist = await artists_repo.confidence_by_provider_id(PROVIDER, artist_ids)
+
+    # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
+    # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
+    missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
+    if missing and wikidata_lookup is not None:
+        resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
+        if resolved:
+            ids = sorted(resolved)
+            tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
+            confidence_by_artist.update(
+                await artists_repo.confidence_by_provider_id(PROVIDER, ids)
+            )
 
     generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)

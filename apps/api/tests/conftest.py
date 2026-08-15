@@ -9,6 +9,9 @@ from collections.abc import Iterator
 # MUSICBRAINZ_CONTACT_EMAIL dolu olan bir makinede TestClient gerçek bir zenginleştirme
 # işçisi başlatır ve test suite MusicBrainz'e ağ çağrısı yapar.
 os.environ.setdefault("METADATA_WORKER_ENABLED", "false")
+# Aynı gerekçe: JIT zenginleştirme açıkken get_wikidata_lookup gerçek bir
+# WikidataSpotifyProvider döner ve endpoint testleri ağa çıkar.
+os.environ.setdefault("JIT_ENRICHMENT_ENABLED", "false")
 
 import jwt  # noqa: E402
 import pytest  # noqa: E402

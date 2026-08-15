@@ -47,6 +47,7 @@ from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
 from app.services.llm.openai import OpenAIPromptInterpreter
 from app.services.llm.protocols import PromptInterpreter
+from app.services.metadata.wikidata import WikidataSpotifyProvider
 from app.services.spotify.oauth import SpotifyOAuthClient
 from app.services.spotify.tokens import SpotifyTokenManager
 
@@ -190,6 +191,16 @@ def get_prompt_interpreter(settings: SettingsDep) -> PromptInterpreter | None:
 
 
 PromptInterpreterDep = Annotated[PromptInterpreter | None, Depends(get_prompt_interpreter)]
+
+
+def get_wikidata_lookup(settings: SettingsDep) -> WikidataSpotifyProvider | None:
+    # Test suite'i bayrağı kapatıyor (conftest): ağa sessizce çıkan test olmasın.
+    if not settings.jit_enrichment_enabled:
+        return None
+    return WikidataSpotifyProvider(prefer_ipv4=settings.prefer_ipv4_egress)
+
+
+WikidataLookupDep = Annotated[WikidataSpotifyProvider | None, Depends(get_wikidata_lookup)]
 
 
 def get_token_cipher(settings: SettingsDep) -> TokenCipher | None:

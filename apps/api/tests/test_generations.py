@@ -16,13 +16,15 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_spotify_token_manager
+from app.api.dependencies import get_spotify_token_manager, get_wikidata_lookup
 from app.api.v1 import generations as generations_module
 from app.main import app
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.metadata.errors import MetadataUnavailable
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
 from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
 from tests.conftest import TEST_USER_ID
+from tests.test_metadata_jit import FakeLookup
 
 # `test_generation_pipeline.FakeCatalog` ile aynı yüzey (CatalogReader Protocol):
 # hattın kalite mantığı orada test edildi, burada sadece kablolama doğrulanıyor.
@@ -314,6 +316,59 @@ def test_pipeline_metadata_is_logged_without_personal_data(
         assert key in lines[0]
     assert prompt not in lines[0]
     assert TEST_USER_ID not in lines[0]
+
+
+# --- JIT zenginleştirme: üretim anında best-effort tamamlama (spec §4.4) -----------
+
+
+class _FailingLookup:
+    async def lookup(self, spotify_ids: list[str]) -> dict:
+        raise MetadataUnavailable("Wikidata hızlı yolu kullanılamıyor")
+
+
+def test_generation_jit_enriches_untagged_artists(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    metadata_repos,
+) -> None:
+    """Etiketsiz profil sanatçısı JIT ile etiketlenir ve motor etiketli aday görür.
+
+    Kurgu: snapshot'ta sanatçı var, artist_metadata boş; WikidataLookupDep override'ı
+    FakeLookup döndürür. POST /generations sonrası sanatçının etiketi repo'da kalıcı ve
+    yanıt 201 (JIT üretimi düşürmedi).
+    """
+    from app.services.metadata.wikidata import SpotifyLookupResult
+
+    artists, _ = metadata_repos
+    lookup = FakeLookup({"a1": SpotifyLookupResult(mbid="m1", genres=["jazz"])})
+    app.dependency_overrides[get_wikidata_lookup] = lambda: lookup
+    try:
+        response = client.post(
+            "/api/v1/generations", headers=auth_headers, json={"prompt": "gece yürüyüşü"}
+        )
+    finally:
+        app.dependency_overrides.pop(get_wikidata_lookup, None)
+
+    assert response.status_code == 201
+    tags = asyncio.run(artists.tags_by_provider_id("spotify", ["a1"]))
+    assert "a1" in tags
+
+
+def test_generation_survives_jit_lookup_failure(
+    client: TestClient, auth_headers: dict[str, str], spotify_ready: None
+) -> None:
+    """WikidataLookupDep override'ı MetadataUnavailable fırlatan lookup döndürür;
+    üretim yine 201 döner (best-effort)."""
+    app.dependency_overrides[get_wikidata_lookup] = lambda: _FailingLookup()
+    try:
+        response = client.post(
+            "/api/v1/generations", headers=auth_headers, json={"prompt": "gece yürüyüşü"}
+        )
+    finally:
+        app.dependency_overrides.pop(get_wikidata_lookup, None)
+
+    assert response.status_code == 201
 
 
 def test_sixth_generation_in_a_minute_is_rate_limited(

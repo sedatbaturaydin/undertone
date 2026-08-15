@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     openai_api_key: str | None = None
 
+    # --- JIT zenginleştirme (spec 2026-08-15 §4.4) ---
+    # Test suite'i conftest'te kapatır: ağa sessizce çıkan test olmasın.
+    jit_enrichment_enabled: bool = True
+
     # --- Metadata sağlayıcıları (Faz 2C) ---
     # Last.fm artık kullanılmıyor: verisi yalnızca ticari olmayan kullanıma açık
     # (bkz. docs/superpowers/specs/2026-08-03-faz2c-metadata-enrichment-design.md §3.1).
