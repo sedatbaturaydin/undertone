@@ -189,3 +189,80 @@ def test_no_candidates_omits_ratio() -> None:
     )
 
     assert "tagged_candidate_ratio" not in result.metadata
+
+class SearchOnlyCatalog(FakeCatalog):
+    """Arama kaynağından profil DIŞI bir sanatçının parçasını döndürür."""
+
+    async def search_tracks(self, query, limit: int):
+        return [
+            ProviderTrack(
+                provider_id="s1",
+                name="Punk Parça",
+                artist_names=["Yeni Sanatçı"],
+                artist_provider_ids=["a2"],
+                album_name="Punk Albüm",
+                album_type="album",
+            )
+        ]
+
+
+class FakeArtistRepo:
+    """Küresel artist_metadata cache'inin iki okuma metodu."""
+
+    def __init__(self, tags: dict, confidence: dict) -> None:
+        self._tags = tags
+        self._confidence = confidence
+        self.queried: list[list[str]] = []
+
+    async def tags_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[Tag]]:
+        self.queried.append(list(provider_artist_ids))
+        return {i: self._tags[i] for i in provider_artist_ids if i in self._tags}
+
+    async def confidence_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, float]:
+        return {i: self._confidence[i] for i in provider_artist_ids if i in self._confidence}
+
+    # Protocol'ün hat tarafından kullanılmayan metotları; test için ölü uçlar.
+    async def known_provider_ids(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> set[str]:
+        return set()
+
+    async def save_identity(self, ref, resolved) -> None:  # pragma: no cover
+        raise AssertionError("hat yazım yapmamalı")
+
+    async def save_metadata(self, metadata) -> None:  # pragma: no cover
+        raise AssertionError("hat yazım yapmamalı")
+
+    async def get_metadata(self, mbid: str):  # pragma: no cover
+        return None
+
+
+def test_non_profile_candidate_tags_come_from_repo() -> None:
+    """Arama kaynağının getirdiği yeni sanatçı, küresel cache'te etiketi varsa
+    etiketli aday olur — profil sözlüğüyle sınırlı kalmak arama kaynağını
+    körleştiriyordu (2026-08-15 canlı A/B bulgusu)."""
+    repo = FakeArtistRepo(
+        {"a2": [Tag(value="punk", weight=1.0, source=TagSource.wikidata)]},
+        {"a2": 0.9},
+    )
+
+    result = asyncio.run(
+        run(SearchOnlyCatalog(), [SNAPSHOT], TAGS, CONFIDENCE, INTENT, artists=repo)
+    )
+
+    assert result.metadata["tagged_candidate_ratio"] == 1.0
+    # Yalnızca eksikler soruldu: profil sanatçısı (a1) tekrar sorgulanmadı.
+    assert repo.queried == [["a2"]]
+
+
+def test_without_repo_non_profile_candidates_stay_untagged() -> None:
+    """Repo verilmezse eski davranış: profil dışı aday etiketsiz kalır."""
+    result = asyncio.run(run(SearchOnlyCatalog(), [SNAPSHOT], TAGS, CONFIDENCE, INTENT))
+
+    ratio = result.metadata["tagged_candidate_ratio"]
+    assert isinstance(ratio, float) and ratio < 1.0
+

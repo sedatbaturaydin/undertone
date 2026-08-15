@@ -168,7 +168,14 @@ async def create_generation(
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
     try:
         pipeline_result = await run_pipeline(
-            catalog, stored, tags_by_artist, confidence_by_artist, intent
+            catalog,
+            stored,
+            tags_by_artist,
+            confidence_by_artist,
+            intent,
+            # Profil dışı aday sanatçıların etiketleri küresel cache'ten tamamlanır.
+            artists=artists_repo,
+            provider=PROVIDER,
         )
     except NoListeningData as exc:
         raise HTTPException(

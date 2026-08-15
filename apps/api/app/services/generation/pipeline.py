@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.repositories.protocols import ArtistMetadataRepository
 from app.schemas.generation import PlaylistItem
 from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot
@@ -98,6 +99,9 @@ async def run(
     tags_by_artist: dict[str, list[Tag]],
     confidence_by_artist: dict[str, float],
     intent: PromptIntent,
+    *,
+    artists: ArtistMetadataRepository | None = None,
+    provider: str = "spotify",
 ) -> PipelineResult:
     """Uçtan uca üretim.
 
@@ -112,6 +116,28 @@ async def run(
 
     budget = CallBudget(int(candidate_config()["max_spotify_calls"]))
     collection = await collect(catalog, profile, intent, budget=budget)
+
+    # Profil dışı aday sanatçıların etiketleri küresel cache'te olabilir (süpürme +
+    # geçmiş zenginleştirmeler). Çağıranın verdiği sözlükler yalnızca profil
+    # sanatçılarını kapsıyor; bakılmazsa arama kaynağının getirdiği her aday
+    # etiketsiz (taste=0, prompt=nötr) kalıp ilk N'e hiç giremiyordu — canlı A/B
+    # testinde iki zıt prompt bu yüzden aynı listeyi üretti (2026-08-15).
+    if artists is not None:
+        candidate_artist_ids = {
+            track.artist_provider_ids[0]
+            for track in collection.tracks
+            if track.artist_provider_ids
+        }
+        missing = sorted(candidate_artist_ids - set(tags_by_artist))
+        if missing:
+            tags_by_artist = {
+                **tags_by_artist,
+                **await artists.tags_by_provider_id(provider, missing),
+            }
+            confidence_by_artist = {
+                **confidence_by_artist,
+                **await artists.confidence_by_provider_id(provider, missing),
+            }
 
     candidates = [
         _to_candidate(track, tags_by_artist, confidence_by_artist)
