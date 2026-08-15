@@ -22,7 +22,7 @@ from app.services.metadata.models import (
     ResolvedArtist,
 )
 from app.services.metadata.ontology import MAPPING_VERSION, map_genres
-from app.services.metadata.protocols import GenreProvider, IdentityProvider
+from app.services.metadata.protocols import GenreProvider, IdentityProvider, SpotifyLookupProvider
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 # çünkü Spotify'ın genre'ları 2B'de snapshot metadata'sına yazılmış durumda.
 CROSS_CHECK_BONUS = 0.05
 CROSS_CHECK_PENALTY = 0.15
+
+# Doğrudan ID eşleşmesi ad eşleşmesinden güçlü kanıt: EXACT_CONFIDENCE'ın (0.95) üstünde.
+SPOTIFY_ID_CONFIDENCE = 0.98
 
 # Üç deneme sonrası iş bırakılır. Gecikmeler: 1 dk, 5 dk, 25 dk.
 MAX_ATTEMPTS = 3
@@ -218,3 +221,53 @@ async def run_round(
         rescheduled=rescheduled,
         failed=failed,
     )
+
+
+async def enrich_via_spotify(
+    lookup: SpotifyLookupProvider,
+    artists: ArtistMetadataRepository,
+    refs: list[ArtistRef],
+) -> set[str]:
+    """P1902 hızlı yolu: çözülen provider_artist_id kümesini döndürür.
+
+    Batch başarısızlığı İSTİSNA DEĞİL boş küme: kaçaklar MB yoluna düşecek
+    (MVP §8.10 — kaynak hatası üretimi düşürmez). Confidence çapraz kontrolü
+    uygulanmıyor: ID eşleşmesi adın aksine belirsizlik taşımıyor.
+    """
+    if not refs:
+        return set()
+    try:
+        results = await lookup.lookup([r.provider_artist_id for r in refs])
+    except MetadataUnavailable as exc:
+        logger.info("Wikidata hızlı yolu kullanılamadı: %s", exc)
+        return set()
+
+    resolved: set[str] = set()
+    for ref in refs:
+        hit = results.get(ref.provider_artist_id)
+        if hit is None or hit.mbid is None:
+            # Öğe yok ya da MusicBrainz bağı yok (~%3): MB ad-arama fallback'ine kalır.
+            continue
+        await artists.save_identity(
+            ref,
+            ResolvedArtist(
+                mbid=hit.mbid,
+                name=ref.name,
+                match_method=MatchMethod.spotify_id,
+                confidence=SPOTIFY_ID_CONFIDENCE,
+            ),
+        )
+        mapped = map_genres(hit.genres)
+        await artists.save_metadata(
+            ArtistMetadata(
+                mbid=hit.mbid,
+                name=ref.name,
+                tags=mapped.tags,
+                raw_genres=hit.genres,
+                confidence=mapped.mapped_ratio * SPOTIFY_ID_CONFIDENCE,
+                sources=["wikidata"],
+                mapping_version=MAPPING_VERSION,
+            )
+        )
+        resolved.add(ref.provider_artist_id)
+    return resolved

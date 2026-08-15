@@ -22,6 +22,7 @@ class MatchMethod(StrEnum):
 
     exact = "exact"
     scored = "scored"
+    spotify_id = "spotify_id"
     none = "none"
 
 

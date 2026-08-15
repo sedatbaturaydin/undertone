@@ -12,9 +12,12 @@ dışı, benzerlik ise dış sağlayıcıdan değil kendi co-occurrence grafiği
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from app.services.metadata.models import ResolvedArtist
+
+if TYPE_CHECKING:
+    from app.services.metadata.wikidata import SpotifyLookupResult
 
 
 class IdentityProvider(Protocol):
@@ -35,3 +38,9 @@ class GenreProvider(Protocol):
         yok" demektir.
         """
         ...
+
+
+class SpotifyLookupProvider(Protocol):
+    """Spotify artist ID'sinden Wikidata öğesine (spec 2026-08-15 §4.1)."""
+
+    async def lookup(self, spotify_ids: list[str]) -> dict[str, SpotifyLookupResult]: ...
