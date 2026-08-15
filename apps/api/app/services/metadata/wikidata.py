@@ -12,6 +12,7 @@ yerine 1. `DESIGN_NOTES §2.1`'in latency bütçesi büyük ölçüde buna dayan
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass
 
 from app.services.metadata.errors import MetadataUnavailable
@@ -140,6 +141,22 @@ def _value(row: dict, key: str) -> str | None:
     return (row.get(key) or {}).get("value")
 
 
+def _valid_mbid(value: str | None) -> str | None:
+    """UUID olmayan P434 değerini eler.
+
+    P434 kullanıcı-düzenlemeli ve her zaman geçerli MBID değil; canlı süpürmede
+    (2026-08-15) bozuk bir değer yazım katmanını (`save_identity` → `uuid.UUID`)
+    patlattı. Geçersiz MBID veri yokluğu sayılır — kimlik MB fallback'ine kalır.
+    """
+    if not value:
+        return None
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return None
+    return value
+
+
 class WikidataSpotifyProvider:
     """Spotify artist ID → Wikidata öğesi (MBID + genre).
 
@@ -203,7 +220,7 @@ class WikidataSpotifyProvider:
             if not sid or not qid:
                 continue
             entry = per_entity.get((sid, qid)) or SpotifyLookupResult(mbid=None, genres=[])
-            mbid = _value(row, "mbid") or entry.mbid
+            mbid = _valid_mbid(_value(row, "mbid")) or entry.mbid
             genre = _value(row, "genreLabel")
             genres = entry.genres
             if genre and genre not in genres:
@@ -225,7 +242,7 @@ class WikidataSpotifyProvider:
         grouped: dict[tuple[str, str], dict] = {}
         for row in bindings:
             sid, qid = _value(row, "sid"), _value(row, "artist")
-            mbid = _value(row, "mbid")
+            mbid = _valid_mbid(_value(row, "mbid"))
             if not sid or not qid or not mbid:
                 continue
             entry = grouped.setdefault(

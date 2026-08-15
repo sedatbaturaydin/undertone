@@ -38,18 +38,26 @@ def provider(handler, batch_size: int = 25) -> WikidataSpotifyProvider:
     )
 
 
+
+# MBID'ler gerçek hayatta UUID; sağlayıcı UUID olmayan P434 değerini eliyor,
+# fixture'lar da o yüzden geçerli UUID taşıyor.
+MBID_1 = "11111111-1111-4111-8111-111111111111"
+MBID_2 = "22222222-2222-4222-8222-222222222222"
+MBID_9 = "99999999-9999-4999-8999-999999999999"
+MBID_10 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
 async def test_lookup_groups_mbid_and_genres() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return sparql_response(
-            binding("sid-1", "Q1", "mbid-1", "shoegaze"),
-            binding("sid-1", "Q1", "mbid-1", "dream pop"),
-            binding("sid-2", "Q2", "mbid-2", None),
+            binding("sid-1", "Q1", MBID_1, "shoegaze"),
+            binding("sid-1", "Q1", MBID_1, "dream pop"),
+            binding("sid-2", "Q2", MBID_2, None),
         )
 
     result = await provider(handler).lookup(["sid-1", "sid-2", "sid-3"])
 
-    assert result["sid-1"] == SpotifyLookupResult(mbid="mbid-1", genres=["shoegaze", "dream pop"])
-    assert result["sid-2"] == SpotifyLookupResult(mbid="mbid-2", genres=[])
+    assert result["sid-1"] == SpotifyLookupResult(mbid=MBID_1, genres=["shoegaze", "dream pop"])
+    assert result["sid-2"] == SpotifyLookupResult(mbid=MBID_2, genres=[])
     assert "sid-3" not in result
 
 
@@ -60,12 +68,12 @@ async def test_lookup_multiple_entities_mbid_bearer_wins() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return sparql_response(
             binding("sid-1", "Q9", None, "pop"),
-            binding("sid-1", "Q2", "mbid-2", "grunge"),
+            binding("sid-1", "Q2", MBID_2, "grunge"),
         )
 
     result = await provider(handler).lookup(["sid-1"])
 
-    assert result["sid-1"] == SpotifyLookupResult(mbid="mbid-2", genres=["grunge"])
+    assert result["sid-1"] == SpotifyLookupResult(mbid=MBID_2, genres=["grunge"])
 
 
 async def test_lookup_batches_by_size() -> None:
@@ -99,7 +107,7 @@ async def test_sweep_slice_returns_named_rows() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert 'STRSTARTS(STR(?sid), "0")' in request.url.params["query"]
         return sparql_response(
-            binding("0abc", "Q1", "mbid-1", "jazz", name="Artist One"),
+            binding("0abc", "Q1", MBID_1, "jazz", name="Artist One"),
         )
 
     rows = await provider(handler).sweep_slice("0")
@@ -107,7 +115,7 @@ async def test_sweep_slice_returns_named_rows() -> None:
     assert len(rows) == 1
     assert rows[0].spotify_id == "0abc"
     assert rows[0].name == "Artist One"
-    assert rows[0].mbid == "mbid-1"
+    assert rows[0].mbid == MBID_1
     assert rows[0].genres == ["jazz"]
 
 
@@ -115,7 +123,7 @@ async def test_sweep_slice_drops_rows_without_name() -> None:
     """Adı olmayan satır yazılamaz: identity satırı name_at_lookup istiyor."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return sparql_response(binding("0abc", "Q1", "mbid-1", "jazz", name=None))
+        return sparql_response(binding("0abc", "Q1", MBID_1, "jazz", name=None))
 
     assert await provider(handler).sweep_slice("0") == []
 
@@ -126,11 +134,38 @@ async def test_lookup_tie_between_two_mbid_bearers_is_deterministic() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         return sparql_response(
-            binding("sid-1", "Q9", "mbid-9", "pop"),
-            binding("sid-1", "Q10", "mbid-10", "grunge"),
+            binding("sid-1", "Q9", MBID_9, "pop"),
+            binding("sid-1", "Q10", MBID_10, "grunge"),
         )
 
     result = await provider(handler).lookup(["sid-1"])
 
     # ".../Q10" < ".../Q9" (lexicographic) → Q10'un öğesi kazanır.
-    assert result["sid-1"] == SpotifyLookupResult(mbid="mbid-10", genres=["grunge"])
+    assert result["sid-1"] == SpotifyLookupResult(mbid=MBID_10, genres=["grunge"])
+
+async def test_lookup_malformed_mbid_treated_as_missing() -> None:
+    """P434 kullanıcı-düzenlemeli: UUID olmayan değer (canlı süpürmede görüldü,
+    2026-08-15) veri yokluğu sayılır — aday MB ad-arama fallback'ine kalır."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return sparql_response(binding("sid-1", "Q1", "bozuk-mbid", "pop"))
+
+    result = await provider(handler).lookup(["sid-1"])
+
+    assert result["sid-1"] == SpotifyLookupResult(mbid=None, genres=["pop"])
+
+
+async def test_sweep_slice_drops_rows_with_malformed_mbid() -> None:
+    """Süpürmede UUID olmayan MBID satırı yazılamaz (save_identity UUID bekliyor);
+    satır sessizce düşer, dilim çökmez."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return sparql_response(
+            binding("0abc", "Q1", "bozuk-mbid", "jazz", name="Artist One"),
+            binding("0def", "Q2", MBID_1, "jazz", name="Artist Two"),
+        )
+
+    rows = await provider(handler).sweep_slice("0")
+
+    assert [r.spotify_id for r in rows] == ["0def"]
+
