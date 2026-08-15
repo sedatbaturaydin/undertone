@@ -88,17 +88,24 @@ class WikidataSweeper:
         if not self._due(state, moment):
             return False
 
-        if state.rows_upserted >= self._max_artists:
+        # `rows_upserted` bu TURDA yazılan satır sayısıdır, ömür boyu toplam değil:
+        # yeni tur başlarken (current_slice None idiyse) sıfırdan başlar. Aksi halde
+        # haftalık turlar aynı sanatçıları upsert ettiği için tablo büyümese de sayaç
+        # her turda artar, birkaç turda tavana çarpar ve süpürme kalıcı olarak
+        # etkisiz kalırdı (spec §4.6 tavanın amacı tablo boyutunu korumak).
+        round_rows = state.rows_upserted if state.current_slice is not None else 0
+
+        if round_rows >= self._max_artists:
             logger.warning(
                 "Süpürme tavanında: %s satır ≥ %s. Tur kapatıldı.",
-                state.rows_upserted,
+                round_rows,
                 self._max_artists,
             )
             # Tavana çarpan tur tamamlanmış sayılır: her boşta kalmada WARNING basılmasın.
             await state_repo.save(
                 SweepState(
                     last_completed_at=moment, current_slice=None,
-                    rows_upserted=state.rows_upserted,
+                    rows_upserted=round_rows,
                 )
             )
             return False
@@ -126,15 +133,15 @@ class WikidataSweeper:
             await state_repo.save(
                 SweepState(
                     last_completed_at=moment, current_slice=None,
-                    rows_upserted=state.rows_upserted + len(rows),
+                    rows_upserted=round_rows + len(rows),
                 )
             )
-            logger.info("Süpürme turu tamamlandı: toplam %s satır", state.rows_upserted + len(rows))
+            logger.info("Süpürme turu tamamlandı: toplam %s satır", round_rows + len(rows))
         else:
             await state_repo.save(
                 SweepState(
                     last_completed_at=state.last_completed_at, current_slice=next_index,
-                    rows_upserted=state.rows_upserted + len(rows),
+                    rows_upserted=round_rows + len(rows),
                 )
             )
         return True

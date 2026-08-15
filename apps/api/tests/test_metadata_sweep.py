@@ -135,6 +135,29 @@ async def test_cap_stops_and_marks_round_complete() -> None:
     assert (await state_repo.get()).last_completed_at == NOW  # her boş turda WARNING basmasın
 
 
+async def test_new_round_resets_row_counter_and_ignores_previous_total() -> None:
+    """Önceki turun toplamı tavanı aşmış olsa bile YENİ tur sıfırdan sayar;
+    süpürme kalıcı olarak devre dışı kalmaz."""
+    state_repo = InMemorySweepStateRepository()
+    await state_repo.save(
+        SweepState(
+            last_completed_at=NOW - timedelta(days=8), current_slice=None, rows_upserted=999_999
+        )
+    )
+    row = SweepRow(spotify_id="0abc", name="Artist", mbid="m1", genres=["jazz"])
+    provider = FakeProvider({"0": [row]})
+
+    result = await sweeper(provider, max_artists=50).advance_if_due(
+        state_repo, InMemoryArtistMetadataRepository(), now=NOW
+    )
+
+    assert result is True  # tavana çarpmadı, dilim işledi
+    assert provider.prefixes == [_ALPHABET[0]]  # sorgu gerçekten atıldı
+    state = await state_repo.get()
+    assert state.rows_upserted == 1  # sayaç sıfırdan başladı
+    assert state.current_slice == 1
+
+
 async def test_consecutive_failures_trigger_cooldown() -> None:
     provider = FakeProvider(failing=True)
     s = sweeper(provider)
