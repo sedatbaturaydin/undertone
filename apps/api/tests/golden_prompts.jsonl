@@ -8,3 +8,4 @@
 {"prompt": "nostalgic 90s alternative rock, nothing too heavy", "expected_any": ["nostalgic"], "forbidden": ["intense"]}
 {"prompt": "sert, enerjik, agresif bir şeyler", "expected_any": ["aggressive", "energetic", "intense"], "forbidden": ["calm"], "expected_preferred_genres_any": ["punk", "metal", "hard_rock", "rock", "grunge"]}
 {"prompt": "sakin, akustik, umutlu bir şeyler", "expected_any": ["calm", "hopeful"], "forbidden": ["aggressive"], "expected_preferred_genres_any": ["folk", "indie_folk", "ambient", "slowcore", "lo_fi"]}
+{"prompt": "bcnr sunglasses hissiyatında şeyler", "expected_any": ["intense", "aggressive", "energetic"], "expected_reference_artists": ["Black Country, New Road"]}

@@ -275,6 +275,26 @@ class InMemoryArtistMetadataRepository:
                 break
         return rows
 
+    async def cached_artists_by_name(
+        self, provider: str, names: list[str]
+    ) -> dict[str, CachedArtist]:
+        by_lower: dict[str, CachedArtist] = {}
+        for (row_provider, provider_artist_id), resolved in sorted(self._identities.items()):
+            if row_provider != provider or resolved.mbid is None:
+                continue
+            metadata = self._metadata.get(resolved.mbid)
+            if metadata is None or not metadata.tags:
+                continue
+            by_lower.setdefault(
+                resolved.name.lower(),
+                CachedArtist(
+                    provider_artist_id=provider_artist_id,
+                    name=resolved.name,
+                    tags={t.value: t.weight for t in metadata.tags},
+                ),
+            )
+        return {name: by_lower[name.lower()] for name in names if name.lower() in by_lower}
+
     async def confidence_by_provider_id(
         self, provider: str, provider_artist_ids: list[str]
     ) -> dict[str, float]:

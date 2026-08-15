@@ -170,6 +170,17 @@ class ArtistMetadataRepository(Protocol):
         """
         ...
 
+    async def cached_artists_by_name(
+        self, provider: str, names: list[str]
+    ) -> dict[str, CachedArtist]:
+        """Ada göre (büyük/küçük harf duyarsız) etiketli cache sanatçıları.
+
+        Anahtar, İSTENEN ad (çağıranın verdiği biçimiyle); prompt'taki referans
+        sanatçıların ("BCNR gibi") vektörlerine ulaşmak için. Etiketsiz sanatçı
+        sonuçta yer almaz — referans vektörü kurulamaz.
+        """
+        ...
+
     async def confidence_by_provider_id(
         self, provider: str, provider_artist_ids: list[str]
     ) -> dict[str, float]:

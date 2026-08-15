@@ -118,15 +118,38 @@ async def run(
 
     profile = build_profile(snapshots, tags_by_artist, confidence_by_artist)
 
-    # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
-    # etiketlerini taşıyan cache sanatçıları arasından zevk vektörüne en yakınlar.
-    # Intent etiketsizse (fallback) süzgeç zevk vektörünün zirvesinden kurulur —
-    # "benzer sanatçı" kavramı prompt'suz da anlamlı.
+    # Referans sanatçılar (Faz 3'ten beri çıkarılıyordu ama TÜKETİLMİYORDU; ölü alan
+    # 2026-08-15'te bulundu): "BCNR gibi" diyen kullanıcının referansı üç yerde iş
+    # görür — (1) vektörü prompt vektörüne karışır, (2) benzer-sanatçı tohumlarının
+    # çapası olur, (3) profildeyse kataloğu bütçe kesmesine kurban gitmez.
     config = candidate_config()
+    effective_intent = intent
+    reference_vector: dict[str, float] = {}
+    reference_ids: list[str] = []
+    if artists is not None and intent.reference_artists:
+        references = await artists.cached_artists_by_name(provider, intent.reference_artists)
+        if references:
+            reference_ids = sorted({a.provider_artist_id for a in references.values()})
+            for artist in references.values():
+                for tag, weight in artist.tags.items():
+                    reference_vector[tag] = max(reference_vector.get(tag, 0.0), weight)
+            # Referans vektörü prompt etiketlerini EZMEZ, tamamlar: kullanıcının
+            # açıkça yazdığı duygu üstün kalır (0.8 çarpanı bu yüzden).
+            merged = dict(effective_intent.semantic_tags)
+            for tag, weight in reference_vector.items():
+                merged[tag] = max(merged.get(tag, 0.0), weight * 0.8)
+            effective_intent = effective_intent.model_copy(update={"semantic_tags": merged})
+
+    # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
+    # etiketlerini taşıyan cache sanatçıları arasından çapa vektörüne en yakınlar.
+    # Çapa: referans varsa referans vektörü, yoksa zevk vektörü. Intent etiketsizse
+    # (fallback) süzgeç zevk vektörünün zirvesinden kurulur.
     similar_seeds: list[CachedArtist] = []
     if artists is not None:
         filter_tags = list(
-            dict.fromkeys([*intent.semantic_tags, *intent.preferred_genres])
+            dict.fromkeys(
+                [*reference_vector, *effective_intent.semantic_tags, *intent.preferred_genres]
+            )
         )
         if not filter_tags:
             ranked_taste = sorted(profile.taste_vector.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -136,12 +159,20 @@ async def run(
                 provider, filter_tags, limit=int(config.get("similar_candidate_pool", 1000))
             )
             similar_seeds = select_similar_seeds(
-                cached, profile, limit=int(config.get("similar_artist_count", 10))
+                cached,
+                profile,
+                limit=int(config.get("similar_artist_count", 10)),
+                anchor=reference_vector or None,
             )
 
     budget = CallBudget(int(config["max_spotify_calls"]))
     collection = await collect(
-        catalog, profile, intent, budget=budget, similar_seeds=similar_seeds
+        catalog,
+        profile,
+        intent,
+        budget=budget,
+        similar_seeds=similar_seeds,
+        priority_artist_ids=reference_ids or None,
     )
 
     # Profil dışı aday sanatçıların etiketleri küresel cache'te olabilir (süpürme +
@@ -203,7 +234,7 @@ async def run(
     result = generate_playlist(
         RecommendationRequest(
             user_profile=profile,
-            prompt_intent=intent,
+            prompt_intent=effective_intent,
             candidates=candidates,
             # 4A notu: motorun uzunluğu ile intent'inki eşitlenmeli.
             playlist_length=intent.playlist_length,

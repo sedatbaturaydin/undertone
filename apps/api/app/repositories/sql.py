@@ -629,6 +629,38 @@ class SqlArtistMetadataRepository:
             )
         return rows
 
+    async def cached_artists_by_name(
+        self, provider: str, names: list[str]
+    ) -> dict[str, CachedArtist]:
+        if not names:
+            return {}
+        lowered = {name.lower(): name for name in names}
+        result = await self.session.execute(
+            select(
+                ArtistIdentity.provider_artist_id,
+                ArtistIdentity.name_at_lookup,
+                ArtistMetadataRow.tags_json,
+            )
+            .join(ArtistMetadataRow, ArtistMetadataRow.mbid == ArtistIdentity.mbid)
+            .where(
+                ArtistIdentity.provider == provider,
+                func.lower(ArtistIdentity.name_at_lookup).in_(list(lowered)),
+            )
+            # Aynı ada birden çok kimlik satırı olabilir; küçük id deterministik kazanır.
+            .order_by(ArtistIdentity.provider_artist_id)
+        )
+        found: dict[str, CachedArtist] = {}
+        for provider_artist_id, name, tags_json in result.all():
+            requested = lowered.get(name.lower())
+            if requested is None or requested in found or not tags_json:
+                continue
+            found[requested] = CachedArtist(
+                provider_artist_id=provider_artist_id,
+                name=name,
+                tags={t["value"]: t["weight"] for t in tags_json},
+            )
+        return found
+
     async def confidence_by_provider_id(
         self, provider: str, provider_artist_ids: list[str]
     ) -> dict[str, float]:

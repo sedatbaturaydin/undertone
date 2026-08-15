@@ -544,3 +544,22 @@ async def test_sql_deleting_user_leaves_metadata_intact(sql_metadata) -> None:
     assert await artists.known_provider_ids("spotify", ["sp-1"]) == {"sp-1"}
     assert await artists.get_metadata(mbid) is not None
     assert (await jobs.status_counts("spotify", ["sp-2"])).get("pending") == 1
+
+
+async def test_cached_artists_by_name_case_insensitive(artists) -> None:
+    """Referans sanatçı çözümü: ad büyük/küçük harften bağımsız eşleşir; etiketsiz
+    sanatçı sonuçta yer almaz (referans vektörü kurulamaz)."""
+    mbid = str(uuid.uuid4())
+    await artists.save_identity(
+        make_ref("sp-bcnr", name="Black Country, New Road"),
+        make_resolved(mbid=mbid, name="Black Country, New Road"),
+    )
+    await artists.save_metadata(make_metadata(mbid))
+
+    found = await artists.cached_artists_by_name(
+        "spotify", ["black country, new road", "Bilinmeyen"]
+    )
+
+    assert set(found) == {"black country, new road"}
+    assert found["black country, new road"].provider_artist_id == "sp-bcnr"
+    assert found["black country, new road"].tags == {"alternative": 1.0}

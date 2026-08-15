@@ -40,7 +40,12 @@ SYSTEM_PROMPT = (
     "acoustic -> folk, indie_folk, ambient). Leave it empty only when the "
     "request carries no stylistic signal at all.\n"
     "- excluded_genres only if the user explicitly ruled a style out.\n"
-    "- reference_artists / excluded_artists only if the user named them.\n"
+    # 2026-08-16: kullanıcı kısaltma yazıyor ("bcnr") ve ad çözümü birebir eşleşme
+    # kullandığı için referans boşa düşüyordu; ayrıca şarkı adları sanatçı sanılıyordu.
+    "- reference_artists / excluded_artists only if the user named them. Write "
+    "canonical full artist names (expand abbreviations: 'bcnr' -> 'Black Country, "
+    "New Road'). A referenced SONG title is not an artist; put the song's mood "
+    "into semantic_tags instead.\n"
     "- playlist_length only if the user asked for a specific track count, "
     "otherwise null.\n"
     # 2026-08-15: tek tip sert/sakin isteklerde model yükselen eğri üretiyordu ve

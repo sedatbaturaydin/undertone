@@ -218,10 +218,17 @@ def _dedup_by_version(tracks: list[ProviderTrack]) -> list[ProviderTrack]:
     ]
 
 
-def _top_artist_ids(profile: UserProfile, limit: int) -> list[str]:
-    """Affinity'si en yüksek sanatçılar. Beraberlikte id: determinizm zorunlu."""
+def _top_artist_ids(
+    profile: UserProfile, limit: int, *, priority: list[str] | None = None
+) -> list[str]:
+    """Affinity'si en yüksek sanatçılar. Beraberlikte id: determinizm zorunlu.
+
+    `priority`: prompt'ta referans verilen sanatçılar başa alınır — kullanıcı adını
+    andıysa o sanatçının kataloğu bütçe kesmesine kurban gitmemeli.
+    """
     ranked = sorted(profile.artist_affinity.items(), key=lambda kv: (-kv[1], kv[0]))
-    return [artist_id for artist_id, _ in ranked[:limit]]
+    ordered = list(dict.fromkeys([*(priority or []), *(a for a, _ in ranked)]))
+    return ordered[:limit]
 
 
 async def _album_tracks(
@@ -393,16 +400,20 @@ def select_similar_seeds(
     profile: UserProfile,
     *,
     limit: int,
+    anchor: dict[str, float] | None = None,
 ) -> list[CachedArtist]:
     """Kullanıcının dinlediklerine EN BENZEYEN cache sanatçıları (saf).
 
-    Benzerlik = sanatçı etiket vektörü ile zevk vektörünün kosinüsü. Profilde zaten
-    olan sanatçılar elenir — onlar 1. kaynağın (kendi katalogları) işi. Beraberlikte
-    id: determinizm zorunlu.
+    Benzerlik = sanatçı etiket vektörü ile çapa vektörünün kosinüsü. Çapa
+    varsayılan olarak zevk vektörü; kullanıcı prompt'ta referans sanatçı verdiyse
+    ("BCNR gibi") çapa o sanatçıların vektörüne kayar — "benzer", genel zevke değil
+    referansa benzer demektir. Profilde zaten olan sanatçılar elenir — onlar
+    1. kaynağın (kendi katalogları) işi. Beraberlikte id: determinizm zorunlu.
     """
+    anchor_vector = anchor if anchor else profile.taste_vector
     ranked = sorted(
         (a for a in cached if a.provider_artist_id not in profile.artist_affinity),
-        key=lambda a: (-cosine(profile.taste_vector, a.tags), a.provider_artist_id),
+        key=lambda a: (-cosine(anchor_vector, a.tags), a.provider_artist_id),
     )
     return ranked[:limit]
 
@@ -414,6 +425,7 @@ async def collect(
     *,
     budget: CallBudget,
     similar_seeds: list[CachedArtist] | None = None,
+    priority_artist_ids: list[str] | None = None,
 ) -> CandidateCollection:
     """Aday havuzunu toplar. **İstisna fırlatmaz**: kaynak hatası sayılır ve geçilir."""
     config = candidate_config()
@@ -429,7 +441,9 @@ async def collect(
     # Sanatçı sayısı payına göre ÖNCEDEN kesiliyor: çağrı sırasında bütçe tükenmesine
     # bırakılsaydı hangi sanatçının elendiği eşzamanlı tamamlanma sırasına bağlı olurdu.
     affordable_artists = catalog_share.capacity // per_artist_cost
-    artist_ids = _top_artist_ids(profile, int(config["max_artists"]))
+    artist_ids = _top_artist_ids(
+        profile, int(config["max_artists"]), priority=priority_artist_ids
+    )
     if len(artist_ids) > affordable_artists:
         budget.mark_short()
         artist_ids = artist_ids[:affordable_artists]

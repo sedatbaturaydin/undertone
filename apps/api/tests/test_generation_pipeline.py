@@ -328,3 +328,64 @@ def test_missing_candidate_artists_get_live_jit_tags() -> None:
     assert saved_metadata, "JIT kalıcı yazmalıydı"
     assert result.metadata["tagged_candidate_ratio"] == 1.0
 
+
+
+def test_reference_artist_steers_intent_and_seeds() -> None:
+    """reference_artists artık TÜKETİLİYOR (ölü alan, 2026-08-15'te bulundu):
+    referansın vektörü prompt'a karışır ve tohum çapası referansa kayar.
+
+    Kurgu: intent 'bcnr' referanslı ama semantic_tags'i zayıf; cache'te BCNR
+    (punk/intense) ve iki aday tohum var — biri BCNR-komşusu (punk), biri zevk-komşusu
+    (indie_folk). Çapa referansa kaydığı için punk tohumu seçilmeli ve onun parçası
+    listeye girmeli."""
+    from app.services.metadata.models import CachedArtist
+
+    intent = INTENT.model_copy(update={"reference_artists": ["bcnr"]})
+
+    class SeedRepo(FakeArtistRepo):
+        async def cached_artists_by_name(self, provider: str, names: list[str]):
+            assert names == ["bcnr"]
+            return {
+                "bcnr": CachedArtist(
+                    provider_artist_id="a-bcnr",
+                    name="Black Country, New Road",
+                    tags={"punk": 1.0, "intense": 0.8},
+                )
+            }
+
+        async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+            return [
+                CachedArtist(provider_artist_id="a-punk", name="Punk Komşu", tags={"punk": 1.0}),
+                CachedArtist(
+                    provider_artist_id="a-folk", name="Folk Komşu", tags={"indie_folk": 1.0}
+                ),
+            ]
+
+    class SeedCatalog(FakeCatalog):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searched: list[str] = []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            self.searched.append(query.artist_name)
+            return [
+                ProviderTrack(
+                    provider_id=f"s-{query.artist_name}",
+                    name=f"Parça {query.artist_name}",
+                    artist_names=[query.artist_name],
+                    artist_provider_ids=["a-punk" if "Punk" in query.artist_name else "a-folk"],
+                    album_name="Albüm",
+                    album_type="album",
+                )
+            ]
+
+    catalog = SeedCatalog()
+    repo = SeedRepo(
+        {"a-punk": [Tag(value="punk", weight=1.0, source=TagSource.wikidata)]}, {"a-punk": 0.9}
+    )
+
+    asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
+
+    # similar_artist_count=10 > 2 aday: ikisi de tohum olabilir ama SIRA çapayı gösterir —
+    # punk komşusu önce aranmalı (referans vektörüne kosinüsü 1.0, folk'unki 0).
+    assert catalog.searched and catalog.searched[0] == "Punk Komşu"
