@@ -491,7 +491,9 @@ async def test_sql_delete_removes_generation_and_cascade(sql_repos) -> None:
 
     assert await generations.delete(USER_A, generation.id) is True
     assert await generations.get(USER_A, generation.id) is None
-    result = await generations.session.execute(text("SELECT count(*) FROM generated_playlist_items"))
+    result = await generations.session.execute(
+        text("SELECT count(*) FROM generated_playlist_items")
+    )
     assert result.scalar_one() == 0
 
 
