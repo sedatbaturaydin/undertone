@@ -877,6 +877,11 @@ ayarlanacak):**
   uymayan adayı **cezalandırırken** etiketsiz adayı büyük ölçüde **ödüllendiriyor** —
   hızlı yol + süpürme kapsamı yükselttikçe önem azalır ama gerçek dağılımla
   kalibre edilmeli (spec: `2026-08-15-wikidata-hizli-yol-design.md` §1.3).
+- **Süpürme yazımı toplu değil** (`sweep.py::_write` → `save_identity`/`save_metadata`,
+  her satırda 2 ayrı commit). İlk gözetimli koşuda ölçüldü (2026-08-15): tek dilimin
+  ~4 bin satırı Supabase gecikmesiyle onlarca dakika sürüyor — WDQS sorgusu değil,
+  **yazım** darboğaz. Repo katmanına toplu upsert (`save_identities`/`save_metadata_bulk`
+  ya da tek transaction'da executemany) eklenmeli; tavan/devam mantığı değişmez.
 - **İsteğin tamamına fail-fast deadline.** Çağrı sayısı 60 ile sınırlı ama *süre*
   değil: çağrı başına 20 sn timeout + 10 sn retry, `fetch_concurrency=5` ile en kötü
   durumda teorik üst sınır ~6 dakika. Kısmi sonucu kırpan bir deadline determinizmi
