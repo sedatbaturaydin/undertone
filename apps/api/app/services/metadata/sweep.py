@@ -41,6 +41,9 @@ _SUBDIVIDE_AFTER = 2
 _MAX_CONSECUTIVE_FAILURES = 5
 FAILURE_COOLDOWN_SECONDS = 3600.0
 
+# Toplu yazım parça boyutu: tek VALUES ifadesinde binlerce satır istemiyoruz.
+_WRITE_CHUNK = 500
+
 
 class WikidataSweeper:
     """Dilim dilim ilerleyen süpürücü. Repo'lar çağrı başına verilir (session tur
@@ -125,8 +128,11 @@ class WikidataSweeper:
 
         self._consecutive_failures = 0
         self._slice_failures = 0
-        for row in rows:
-            await self._write(artists, row)
+        # Toplu yazım, parçalar halinde: satır başına commit dilimi onlarca dakikaya
+        # çıkarıyordu (ölçüm 2026-08-15, ~100 satır/dk); tek dev VALUES ifadesi de
+        # istenmez — 500'lük parçalar iki kaygıyı da karşılıyor.
+        for start in range(0, len(rows), _WRITE_CHUNK):
+            await self._write_chunk(artists, rows[start : start + _WRITE_CHUNK])
 
         next_index = index + 1
         if next_index >= _SLICE_COUNT:
@@ -180,22 +186,29 @@ class WikidataSweeper:
                 await self._sleep(self._query_interval - elapsed)
         self._last_query_at = self._clock()
 
-    async def _write(self, artists: ArtistMetadataRepository, row: SweepRow) -> None:
+    async def _write_chunk(self, artists: ArtistMetadataRepository, rows: list[SweepRow]) -> None:
         # Hızlı yolla (enrich_via_spotify) birebir aynı satırlar: iki yol idempotent
         # kesişir, hangisinin önce yazdığı fark etmez.
-        ref = ArtistRef(provider="spotify", provider_artist_id=row.spotify_id, name=row.name)
-        await artists.save_identity(
-            ref,
-            ResolvedArtist(
-                mbid=row.mbid, name=row.name,
-                match_method=MatchMethod.spotify_id, confidence=SPOTIFY_ID_CONFIDENCE,
-            ),
-        )
-        mapped = map_genres(row.genres)
-        await artists.save_metadata(
-            ArtistMetadata(
-                mbid=row.mbid, name=row.name, tags=mapped.tags, raw_genres=row.genres,
-                confidence=mapped.mapped_ratio * SPOTIFY_ID_CONFIDENCE,
-                sources=["wikidata"], mapping_version=MAPPING_VERSION,
+        identities: list[tuple[ArtistRef, ResolvedArtist]] = []
+        metadata_items: list[ArtistMetadata] = []
+        for row in rows:
+            ref = ArtistRef(provider="spotify", provider_artist_id=row.spotify_id, name=row.name)
+            identities.append(
+                (
+                    ref,
+                    ResolvedArtist(
+                        mbid=row.mbid, name=row.name,
+                        match_method=MatchMethod.spotify_id, confidence=SPOTIFY_ID_CONFIDENCE,
+                    ),
+                )
             )
-        )
+            mapped = map_genres(row.genres)
+            metadata_items.append(
+                ArtistMetadata(
+                    mbid=row.mbid, name=row.name, tags=mapped.tags, raw_genres=row.genres,
+                    confidence=mapped.mapped_ratio * SPOTIFY_ID_CONFIDENCE,
+                    sources=["wikidata"], mapping_version=MAPPING_VERSION,
+                )
+            )
+        await artists.save_identities(identities)
+        await artists.save_metadata_bulk(metadata_items)

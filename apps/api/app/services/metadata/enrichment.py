@@ -275,23 +275,29 @@ async def enrich_via_spotify(
         logger.info("Wikidata hızlı yolu kullanılamadı: %s", exc)
         return set()
 
+    # Yazımlar TOPLU: satır başına commit, JIT'in zaman bütçesini yazımda tüketiyor
+    # ve zaman aşımı iptali yarım yazım bırakıyordu (canlı ölçüm 2026-08-15).
+    identities: list[tuple[ArtistRef, ResolvedArtist]] = []
+    metadata_items: list[ArtistMetadata] = []
     resolved: set[str] = set()
     for ref in refs:
         hit = results.get(ref.provider_artist_id)
         if hit is None or hit.mbid is None:
             # Öğe yok ya da MusicBrainz bağı yok (~%3): MB ad-arama fallback'ine kalır.
             continue
-        await artists.save_identity(
-            ref,
-            ResolvedArtist(
-                mbid=hit.mbid,
-                name=ref.name,
-                match_method=MatchMethod.spotify_id,
-                confidence=SPOTIFY_ID_CONFIDENCE,
-            ),
+        identities.append(
+            (
+                ref,
+                ResolvedArtist(
+                    mbid=hit.mbid,
+                    name=ref.name,
+                    match_method=MatchMethod.spotify_id,
+                    confidence=SPOTIFY_ID_CONFIDENCE,
+                ),
+            )
         )
         mapped = map_genres(hit.genres)
-        await artists.save_metadata(
+        metadata_items.append(
             ArtistMetadata(
                 mbid=hit.mbid,
                 name=ref.name,
@@ -303,4 +309,7 @@ async def enrich_via_spotify(
             )
         )
         resolved.add(ref.provider_artist_id)
+
+    await artists.save_identities(identities)
+    await artists.save_metadata_bulk(metadata_items)
     return resolved

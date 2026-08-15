@@ -225,6 +225,14 @@ class InMemoryArtistMetadataRepository:
     async def save_metadata(self, metadata: ArtistMetadata) -> None:
         self._metadata[metadata.mbid] = metadata
 
+    async def save_identities(self, resolutions: list[tuple[ArtistRef, ResolvedArtist]]) -> None:
+        for ref, resolved in resolutions:
+            await self.save_identity(ref, resolved)
+
+    async def save_metadata_bulk(self, items: list[ArtistMetadata]) -> None:
+        for metadata in items:
+            await self.save_metadata(metadata)
+
     async def get_metadata(self, mbid: str) -> ArtistMetadata | None:
         return self._metadata.get(mbid)
 

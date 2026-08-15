@@ -225,6 +225,16 @@ class FakeArtistRepo:
     ) -> dict[str, float]:
         return {i: self._confidence[i] for i in provider_artist_ids if i in self._confidence}
 
+    # Toplu yazımlar tekil metotlara delege eder (memory implementasyonuyla aynı):
+    # testler tekil metodu yamaladığında toplu yol da yamayı görür.
+    async def save_identities(self, resolutions) -> None:
+        for ref, resolved in resolutions:
+            await self.save_identity(ref, resolved)
+
+    async def save_metadata_bulk(self, items) -> None:
+        for metadata in items:
+            await self.save_metadata(metadata)
+
     # Protocol'ün hat tarafından kullanılmayan metotları; test için ölü uçlar.
     async def known_provider_ids(
         self, provider: str, provider_artist_ids: list[str]

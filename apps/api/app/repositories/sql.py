@@ -466,6 +466,74 @@ class SqlArtistMetadataRepository:
         )
         await self.session.commit()
 
+    async def save_identities(self, resolutions: list[tuple[ArtistRef, ResolvedArtist]]) -> None:
+        if not resolutions:
+            return
+        now = datetime.now(UTC)
+        # Aynı sanatçı listede iki kez varsa son kazanır: çoklu-VALUES upsert'te aynı
+        # anahtara iki satır "cannot affect row a second time" hatası verir.
+        rows: dict[tuple[str, str], dict] = {}
+        for ref, resolved in resolutions:
+            rows[(ref.provider, ref.provider_artist_id)] = {
+                "provider": ref.provider,
+                "provider_artist_id": ref.provider_artist_id,
+                "name_at_lookup": ref.name,
+                "mbid": _to_uuid(resolved.mbid) if resolved.mbid else None,
+                "match_method": resolved.match_method.value,
+                "confidence": resolved.confidence,
+                "resolved_at": now,
+            }
+        statement = insert(ArtistIdentity).values(list(rows.values()))
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ArtistIdentity.provider, ArtistIdentity.provider_artist_id],
+                set_={
+                    "name_at_lookup": statement.excluded.name_at_lookup,
+                    "mbid": statement.excluded.mbid,
+                    "match_method": statement.excluded.match_method,
+                    "confidence": statement.excluded.confidence,
+                    "resolved_at": statement.excluded.resolved_at,
+                },
+            )
+        )
+        await self.session.commit()
+
+    async def save_metadata_bulk(self, items: list[ArtistMetadata]) -> None:
+        if not items:
+            return
+        now = datetime.now(UTC)
+        rows: dict[str, dict] = {}
+        for metadata in items:
+            rows[metadata.mbid] = {
+                "mbid": _to_uuid(metadata.mbid),
+                "name": metadata.name,
+                "tags_json": [
+                    {"value": t.value, "weight": t.weight, "source": t.source.value}
+                    for t in metadata.tags
+                ],
+                "raw_genres_json": list(metadata.raw_genres),
+                "confidence": metadata.confidence,
+                "sources": list(metadata.sources),
+                "mapping_version": metadata.mapping_version,
+                "fetched_at": now,
+            }
+        statement = insert(ArtistMetadataRow).values(list(rows.values()))
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ArtistMetadataRow.mbid],
+                set_={
+                    "name": statement.excluded.name,
+                    "tags_json": statement.excluded.tags_json,
+                    "raw_genres_json": statement.excluded.raw_genres_json,
+                    "confidence": statement.excluded.confidence,
+                    "sources": statement.excluded.sources,
+                    "mapping_version": statement.excluded.mapping_version,
+                    "fetched_at": statement.excluded.fetched_at,
+                },
+            )
+        )
+        await self.session.commit()
+
     async def save_metadata(self, metadata: ArtistMetadata) -> None:
         statement = insert(ArtistMetadataRow).values(
             mbid=_to_uuid(metadata.mbid),

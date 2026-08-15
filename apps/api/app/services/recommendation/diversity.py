@@ -29,9 +29,36 @@ def select_diverse(
     if not scored or playlist_length <= 0:
         return [], counts
 
-    # Girdi zaten skorla sıralı geliyor (scoring.score_all); yine de kopyalıyoruz ki
-    # çağıranın listesi değişmesin.
-    remaining = list(scored)
+    # MMR skor-KESİLMİŞ havuzda çalışır (literatürdeki standart kullanım): çeşitlilik
+    # primi "seçilenlere benzemeyen" her adayı ödüllendirir ve düşük skorlu alakasız
+    # aday (etiketsiz: herkese benzerlik 0) bu primle listeye doluyordu — canlı bulgu
+    # 2026-08-15. İlk pool_factor×N adayla sınırlamak primi "iyi adaylar arasında
+    # çeşitlilik" işine geri döndürür. Girdi zaten skorla sıralı (scoring.score_all).
+    pool_factor = int(config.get("mmr_pool_factor", 2))
+    pool_size = playlist_length * pool_factor
+    remaining = list(scored[:pool_size])
+
+    # Kesme + sanatçı kotası köşe durumu: skorlar yataysa havuz az sayıda sanatçıya
+    # yığılıp N parçayı karşılayamayabilir. Havuz, kota altındaki KAPASİTE
+    # (sanatçı başına en fazla max_per_artist sayılarak) N'e ulaşana dek skor
+    # sırasında genişletilir — kesmenin amacı dipteki alakasız adayı dışarıda
+    # tutmak, listeyi kısaltmak değil.
+    pool_counts: dict[str, int] = {}
+    capacity = 0
+    for item in remaining:
+        count = pool_counts.get(item.track.artist_id, 0)
+        if count < max_per_artist:
+            capacity += 1
+        pool_counts[item.track.artist_id] = count + 1
+    index = pool_size
+    while capacity < playlist_length and index < len(scored):
+        candidate = scored[index]
+        remaining.append(candidate)
+        count = pool_counts.get(candidate.track.artist_id, 0)
+        if count < max_per_artist:
+            capacity += 1
+        pool_counts[candidate.track.artist_id] = count + 1
+        index += 1
     selected: list[ScoredTrack] = []
     per_artist: dict[str, int] = {}
 

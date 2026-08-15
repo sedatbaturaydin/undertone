@@ -133,3 +133,21 @@ def test_tracks_without_tags_are_treated_as_maximally_dissimilar() -> None:
     picked, _ = select_diverse(items, 2, mmr_lambda=0.5)
 
     assert len(picked) == 2
+
+
+def test_low_score_flood_is_cut_before_mmr() -> None:
+    """MMR skor-kesilmiş havuzda çalışır: çeşitlilik primi, dipteki alakasız adayı
+    (etiketsiz → herkese benzerlik 0 → bedava prim) listeye taşıyamaz. Canlı bulgu
+    (2026-08-15): 0.16'lık etiketsiz arama çöpü listeyi dolduruyordu.
+
+    Kurgu: 10 iyi etiketli aday (0.5, farklı sanatçılar) + 5 etiketsiz çöp (0.16).
+    playlist_length=5, pool_factor=2 → havuz ilk 10 = yalnızca iyiler."""
+    good = [
+        scored(f"iyi{i}", f"g{i}", 0.5, tags={"punk": 1.0} if i % 2 else {"metal": 1.0})
+        for i in range(10)
+    ]
+    junk = [scored(f"cop{i}", f"c{i}", 0.16, tags={}) for i in range(5)]
+
+    picked, _ = select_diverse(good + junk, 5, mmr_lambda=0.72)
+
+    assert all(s.track.provider_track_id.startswith("iyi") for s in picked)

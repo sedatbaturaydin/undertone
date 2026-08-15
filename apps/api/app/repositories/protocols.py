@@ -132,6 +132,19 @@ class ArtistMetadataRepository(Protocol):
         """MBID anahtarlı metadata'yı yazar veya günceller. Idempotent."""
         ...
 
+    async def save_identities(self, resolutions: list[tuple[ArtistRef, ResolvedArtist]]) -> None:
+        """Toplu kimlik upsert'i — tek round-trip/transaction.
+
+        Satır başına commit (save_identity) toplu akışlarda darboğazdı: JIT 4 sn
+        bütçesini yazımda tüketiyor, süpürme dilimi onlarca dakika sürüyordu
+        (ölçüm 2026-08-15). Aynı sanatçı listede iki kez varsa son kazanır.
+        """
+        ...
+
+    async def save_metadata_bulk(self, items: list[ArtistMetadata]) -> None:
+        """Toplu metadata upsert'i — tek round-trip/transaction. Aynı MBID'de son kazanır."""
+        ...
+
     async def get_metadata(self, mbid: str) -> ArtistMetadata | None: ...
 
     async def tags_by_provider_id(

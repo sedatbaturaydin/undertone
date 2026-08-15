@@ -17,7 +17,10 @@ from app.services.metadata.protocols import SpotifyLookupProvider
 
 logger = logging.getLogger(__name__)
 
-JIT_BUDGET_SECONDS = 4.0
+# 6.0: 50 sanatçı = 2 SPARQL batch'i (~2-4 sn) + toplu yazım (~0.5 sn). 4.0'lık ilk
+# değer, satır-başına-commit yazımlar yüzünden canlıda hep zaman aşımına uğruyordu
+# (ölçüm 2026-08-15); yazımlar toplulaştı, pay yine de ölçüme göre güncellendi.
+JIT_BUDGET_SECONDS = 6.0
 # Profil ~70-150 sanatçı taşıyabilir; affinity sıralı ilk 50 aday havuzunu domine eden
 # sanatçıları kapsar, kalanı worker bitirir.
 JIT_MAX_ARTISTS = 50
