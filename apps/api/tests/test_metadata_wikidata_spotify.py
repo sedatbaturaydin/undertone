@@ -118,3 +118,19 @@ async def test_sweep_slice_drops_rows_without_name() -> None:
         return sparql_response(binding("0abc", "Q1", "mbid-1", "jazz", name=None))
 
     assert await provider(handler).sweep_slice("0") == []
+
+
+async def test_lookup_tie_between_two_mbid_bearers_is_deterministic() -> None:
+    """İki öğe de MBID taşıyorsa kazanan girdi sırasından bağımsız: sorted() ile
+    sözlükbilimsel olarak önce gelen QID'nin öğesi seçilir."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return sparql_response(
+            binding("sid-1", "Q9", "mbid-9", "pop"),
+            binding("sid-1", "Q10", "mbid-10", "grunge"),
+        )
+
+    result = await provider(handler).lookup(["sid-1"])
+
+    # ".../Q10" < ".../Q9" (lexicographic) → Q10'un öğesi kazanır.
+    assert result["sid-1"] == SpotifyLookupResult(mbid="mbid-10", genres=["grunge"])

@@ -210,7 +210,8 @@ class WikidataSpotifyProvider:
                 genres = [*genres, genre]
             per_entity[(sid, qid)] = SpotifyLookupResult(mbid=mbid, genres=genres)
 
-        # Kazanan: MBID taşıyan öğe; eşitlikte küçük QID (sorted → deterministik).
+        # Kazanan: MBID taşıyan öğe; ikisi de taşıyorsa sözlükbilimsel olarak önce gelen QID
+        # (amaç numerik küçüklük değil, girdi sırasından bağımsız DETERMİNİZM).
         result: dict[str, SpotifyLookupResult] = {}
         for (sid, _qid), entry in sorted(per_entity.items()):
             current = result.get(sid)
