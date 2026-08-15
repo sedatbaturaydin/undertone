@@ -69,7 +69,7 @@ class FakeCatalog:
     async def get_saved_tracks(self, limit: int = 50):
         return []
 
-    async def search_tracks(self, query, limit: int):
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
         return []
 
 
@@ -165,7 +165,7 @@ class FakeSavedTracksCatalog:
             for i in range(self._track_count)
         ]
 
-    async def search_tracks(self, query, limit: int):
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
         return []
 
 
@@ -193,7 +193,7 @@ def test_no_candidates_omits_ratio() -> None:
 class SearchOnlyCatalog(FakeCatalog):
     """Arama kaynağından profil DIŞI bir sanatçının parçasını döndürür."""
 
-    async def search_tracks(self, query, limit: int):
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
         return [
             ProviderTrack(
                 provider_id="s1",

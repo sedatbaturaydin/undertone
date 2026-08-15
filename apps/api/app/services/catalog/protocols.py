@@ -25,8 +25,14 @@ class CatalogProvider(Protocol):
         """
         ...
 
-    async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]:
-        """Katalogda arar. Sağlayıcının verdiği sıra korunur — ilk sonuç en alakalısı."""
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]:
+        """Katalogda arar. Sağlayıcının verdiği sıra korunur — ilk sonuç en alakalısı.
+
+        `offset`: sayfalama. Şubat 2026'da limit tavanı 10'a inince aday üretimi
+        genre başına birden çok sayfa istemek zorunda kaldı (2026-08-15).
+        """
         ...
 
 

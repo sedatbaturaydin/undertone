@@ -246,7 +246,7 @@ class FakeCatalog:
             raise RuntimeError("katalog patladı")
         return {i: self._tracks[i] for i in provider_ids if i in self._tracks}
 
-    async def search_tracks(self, query, limit: int) -> list[ProviderTrack]:
+    async def search_tracks(self, query, limit: int, *, offset: int = 0) -> list[ProviderTrack]:
         raise AssertionError("backfill arama yapmamalı")
 
 

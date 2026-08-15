@@ -101,13 +101,21 @@ class SpotifyCatalogProvider:
         fetched = await asyncio.gather(*(fetch(i) for i in provider_ids))
         return {t.provider_id: t for t in fetched if t is not None}
 
-    async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]:
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]:
         q = build_query(query)
         if not q:
             return []
-        payload = await self._client.get_json(
-            "/v1/search", {"q": q, "type": "track", "limit": min(limit, SEARCH_LIMIT_CEILING)}
-        )
+        # `offset`: limit tavanı 10'a inince (Şubat 2026) prompt kaynağı tek sayfaya
+        # sıkıştı; aday üretimi genre başına birden çok sayfa istiyor (canlı ölçüm
+        # 2026-08-15: offset parametresi yeni API'de geçerli).
+        params: dict[str, str | int] = {
+            "q": q, "type": "track", "limit": min(limit, SEARCH_LIMIT_CEILING),
+        }
+        if offset:
+            params["offset"] = offset
+        payload = await self._client.get_json("/v1/search", params)
         items = (payload.get("tracks") or {}).get("items") or []
         return [to_track(item) for item in items if item]
 

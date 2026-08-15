@@ -61,7 +61,7 @@ class FakeCatalog:
     async def get_saved_tracks(self, limit: int = 50) -> list[ProviderTrack]:
         return []
 
-    async def search_tracks(self, query, limit: int) -> list[ProviderTrack]:
+    async def search_tracks(self, query, limit: int, *, offset: int = 0) -> list[ProviderTrack]:
         return []
 
 

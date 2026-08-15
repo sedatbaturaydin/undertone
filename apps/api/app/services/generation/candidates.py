@@ -79,7 +79,9 @@ class CatalogReader(Protocol):
 
     async def get_saved_tracks(self, limit: int = 50) -> list[ProviderTrack]: ...
 
-    async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]: ...
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]: ...
 
 
 class CallBudget:
@@ -350,25 +352,33 @@ async def _collect_search(
     genres: list[str],
     *,
     limit: int,
+    pages_per_genre: int,
     share: BudgetShare,
     semaphore: asyncio.Semaphore,
 ) -> tuple[list[ProviderTrack], int]:
-    """3. kaynak: tag komşuluğu araması — yeni sanatçıya açılan tek kapı."""
-    granted: list[str] = []
-    for genre in genres:
-        if not share.take():
-            break
-        granted.append(genre)
+    """3. kaynak: tag komşuluğu araması — yeni sanatçıya açılan tek kapı.
 
-    async def search(genre: str) -> list[ProviderTrack] | None:
+    Genre başına birden çok sayfa: Spotify Şubat 2026'da arama limit tavanını 10'a
+    indirince (canlı ölçüm 2026-08-15) tek sayfa prompt kaynağını 10 parçaya
+    sıkıştırıyordu. Sıra deterministik ve sayfa DIŞ döngüde: pay biterse önce her
+    genre'nin ilk sayfası alınmış olur, tek genre'nin derinliği değil.
+    """
+    granted: list[tuple[str, int]] = []
+    for page in range(max(1, pages_per_genre)):
+        for genre in genres:
+            if not share.take():
+                break
+            granted.append((genre, page * limit))
+
+    async def search(genre: str, offset: int) -> list[ProviderTrack] | None:
         try:
             async with semaphore:
-                return await catalog.search_tracks(CatalogQuery(genre=genre), limit)
+                return await catalog.search_tracks(CatalogQuery(genre=genre), limit, offset=offset)
         except SpotifyError as exc:
             logger.info("Genre araması başarısız: genre=%s hata=%s", genre, exc)
             return None
 
-    results = await asyncio.gather(*(search(genre) for genre in granted))
+    results = await asyncio.gather(*(search(genre, offset) for genre, offset in granted))
 
     tracks: list[ProviderTrack] = []
     errors = 0
@@ -420,6 +430,7 @@ async def collect(
             catalog,
             _search_genres(profile, intent, int(config["search_genre_count"])),
             limit=int(config["search_limit"]),
+            pages_per_genre=int(config.get("search_pages_per_genre", 1)),
             share=search_share,
             semaphore=semaphore,
         ),

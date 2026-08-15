@@ -100,6 +100,24 @@ def discovery_fit(track: CandidateTrack, profile: UserProfile, intent: PromptInt
     return 1.0 - abs(intent.discovery_ratio - novelty)
 
 
+def _weights_for(intent: PromptIntent, config: dict) -> dict:
+    """Açık ve güçlü istekte prompt-ağırlıklı set.
+
+    Canlı A/B (2026-08-15): 0.30'luk prompt payı "açık istek pasif sinyalden
+    değerli" ilkesini taşıyamadı — güçlü bir "sert agresif" isteğinde listenin
+    17/25'i profil çekirdeği kaldı. Kullanıcı herhangi bir niteliği yüksek
+    ağırlıkla (>= strong_intent_min_weight) ifade ettiyse prompt 0.45'e çıkar;
+    fallback/belirsiz isteklerde temel set korunur.
+    """
+    strong = config.get("weights_strong_intent")
+    if not strong or not intent.semantic_tags:
+        return config["weights"]
+    threshold = config.get("strong_intent_min_weight", 0.7)
+    if max(intent.semantic_tags.values()) >= threshold:
+        return strong
+    return config["weights"]
+
+
 def score_track(
     track: CandidateTrack, profile: UserProfile, intent: PromptIntent
 ) -> ScoredTrack:
@@ -111,7 +129,7 @@ def score_track(
         "discovery_fit": discovery_fit(track, profile, intent),
     }
     config = scoring_config()
-    weights = config["weights"]
+    weights = _weights_for(intent, config)
     total = sum(weights[name] * value for name, value in components.items())
 
     # DESIGN_NOTES §1.7: metadata'sı zayıf parça zayıflatılır ama sıfırlanmaz.

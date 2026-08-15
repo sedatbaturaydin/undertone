@@ -1,7 +1,7 @@
 {
   "version": 1,
   "description": "Öneri motorunun ağırlıkları ve eşikleri. Kodda sabit DEĞİL: DESIGN_NOTES §1.7 bu değerlerin golden dataset üzerinde kalibre edilmesini şart koşuyor.",
-  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1.",
+  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1. weights_strong_intent (2026-08-15): kullanici acik ve guclu bir istek yazdiginda (herhangi bir semantic_tag agirligi >= strong_intent_min_weight) prompt_similarity 0.45'e cikar, zevk/asinalik geriler - canli A/B'de 0.30, 'acik istek pasif sinyalden degerli' ilkesini tasiyamadi (listenin 17/25'i profil cekirdegi kaldi).",
   "weights": {
     "taste_similarity": 0.35,
     "prompt_similarity": 0.3,
@@ -30,5 +30,13 @@
   "sequencing": {
     "wave_amplitude": 0.2
   },
-  "epsilon": 1e-09
+  "epsilon": 1e-09,
+  "weights_strong_intent": {
+    "taste_similarity": 0.2,
+    "prompt_similarity": 0.5,
+    "artist_affinity": 0.1,
+    "recency_relevance": 0.05,
+    "discovery_fit": 0.15
+  },
+  "strong_intent_min_weight": 0.7
 }

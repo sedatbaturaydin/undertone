@@ -72,7 +72,7 @@ class FakeCatalog:
             )
         ]
 
-    async def search_tracks(self, query, limit: int):
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
         self.calls.append("search")
         if self._fail_on == "search":
             raise SpotifyUnavailable("sahte hata")
@@ -341,7 +341,7 @@ class RealisticCatalog:
             for i in range(50)
         ]
 
-    async def search_tracks(self, query, limit: int):
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
         self.search_queries.append(query.genre)
         return [
             ProviderTrack(
@@ -384,7 +384,8 @@ def test_collect_reaches_all_three_sources_with_realistic_profile() -> None:
     assert int(result.stats["from_saved"]) > 0, "kayıtlı şarkılar kendi payını almalı"
     assert int(result.stats["from_search"]) > 0, "arama kendi payını almalı"
     assert catalog.saved_calls == 1
-    assert len(catalog.search_queries) == 3
+    # Genre başına search_pages_per_genre(2) sorgu: 3 genre × 2 sayfa.
+    assert len(catalog.search_queries) == 6
     assert result.stats["budget_exhausted"] is False
 
 
@@ -443,7 +444,8 @@ def test_search_uses_only_ontology_genre_tags() -> None:
 
     assert "melancholic" not in catalog.search_queries, "mood etiketi ontolojinin genre'ı değil"
     assert "late_night" not in catalog.search_queries, "context etiketi genre değil"
-    assert catalog.search_queries == ["indie_folk", "indie_rock", "shoegaze"]
+    # Sayfalama genre başına search_pages_per_genre sorgu üretir; genre KÜMESİ değişmez.
+    assert list(dict.fromkeys(catalog.search_queries)) == ["indie_folk", "indie_rock", "shoegaze"]
 
 
 def test_track_without_provider_id_is_skipped() -> None:
@@ -523,3 +525,44 @@ def test_semantic_version_stays_a_separate_candidate() -> None:
     ids = {t.provider_id for t in result.tracks}
 
     assert {"t-first", "t-second"} <= ids
+
+
+def test_search_paginates_per_genre() -> None:
+    """Genre başına search_pages_per_genre sayfa, sayfa dış döngüde: pay biterse
+    önce her genre'nin ilk sayfası alınır (Şubat 2026 limit tavanı 10'a inince
+    prompt kaynağı sayfalamayla genişletildi)."""
+    calls: list[tuple[str, int]] = []
+
+    class RecordingCatalog:
+        async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+            return []
+
+        async def get_album_tracks(self, album):
+            return []
+
+        async def get_saved_tracks(self, limit: int = 50):
+            return []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            calls.append((query.genre, offset))
+            return []
+
+    profile = UserProfile(
+        taste_vector={"punk": 1.0},
+        artist_tag_vectors={},
+        artist_affinity={},
+        recent_artist_weight={},
+        all_time_artist_weight={},
+        known_track_ids=frozenset(),
+        known_artist_ids=frozenset(),
+    )
+    intent = INTENT.model_copy(update={"preferred_genres": ["punk", "metal", "hard_rock"]})
+
+    asyncio.run(collect(RecordingCatalog(), profile, intent, budget=CallBudget(59)))
+
+    config = candidate_config()
+    limit = int(config["search_limit"])
+    assert calls == [
+        ("punk", 0), ("metal", 0), ("hard_rock", 0),
+        ("punk", limit), ("metal", limit), ("hard_rock", limit),
+    ]

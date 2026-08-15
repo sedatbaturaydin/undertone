@@ -44,7 +44,7 @@ class FakeCatalog:
     async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
         return {}
 
-    async def search_tracks(self, query, limit: int) -> list[ProviderTrack]:
+    async def search_tracks(self, query, limit: int, *, offset: int = 0) -> list[ProviderTrack]:
         key = f"{query.artist_name}|{query.track_name}"
         return self._searches.get(key, [])[:limit]
 

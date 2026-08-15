@@ -248,3 +248,44 @@ def test_score_all_is_deterministic_and_sorted() -> None:
 
     assert [s.track.provider_track_id for s in first] == ["t2", "t5", "t9"]
     assert [s.score for s in first] == [s.score for s in second]
+
+
+def test_strong_intent_uses_prompt_heavy_weights() -> None:
+    """Açık ve güçlü istekte (herhangi bir tag >= 0.7) prompt ağırlığı 0.45'e çıkar:
+    canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli' ilkesini
+    taşıyamadığını gösterdi — listenin 17/25'i profil çekirdeği kalıyordu.
+
+    Kurgu: prompt'a tam uyan ama zevke uzak aday, zevke tam uyan ama prompt'a uymayan
+    adayı GÜÇLÜ intentte geçmeli; zayıf intentte (0.5) geçememeli."""
+    profile = UserProfile(
+        taste_vector={"slowcore": 1.0},
+        artist_tag_vectors={},
+        artist_affinity={"tanidik": 1.0},
+        recent_artist_weight={"tanidik": 1.0},
+        all_time_artist_weight={"tanidik": 1.0},
+        known_track_ids=frozenset(),
+        known_artist_ids=frozenset({"tanidik"}),
+    )
+    prompt_fit = CandidateTrack(
+        provider_track_id="p1", name="Sert", artist_id="yeni", artist_name="Yeni",
+        tags={"aggressive": 1.0, "metal": 1.0}, tag_confidence=1.0,
+    )
+    taste_fit = CandidateTrack(
+        provider_track_id="t1", name="Sakin", artist_id="tanidik", artist_name="Tanıdık",
+        tags={"slowcore": 1.0}, tag_confidence=1.0,
+    )
+
+    strong = intent(semantic_tags={"aggressive": 1.0})
+    weak = intent(semantic_tags={"aggressive": 0.5})
+
+    strong_scores = {
+        t.track.provider_track_id: t.score
+        for t in (score_track(prompt_fit, profile, strong), score_track(taste_fit, profile, strong))
+    }
+    weak_scores = {
+        t.track.provider_track_id: t.score
+        for t in (score_track(prompt_fit, profile, weak), score_track(taste_fit, profile, weak))
+    }
+
+    assert strong_scores["p1"] > strong_scores["t1"], "güçlü istekte prompt kazanmalı"
+    assert weak_scores["p1"] < weak_scores["t1"], "zayıf istekte zevk ağırlığı korunmalı"

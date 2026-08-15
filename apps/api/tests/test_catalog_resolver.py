@@ -61,7 +61,9 @@ class FakeCatalog:
         self.get_tracks_calls.append(list(provider_ids))
         return {i: self._tracks[i] for i in provider_ids if i in self._tracks}
 
-    async def search_tracks(self, query: CatalogQuery, limit: int) -> list[ProviderTrack]:
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]:
         self.search_calls.append(query)
         key = query.isrc or f"{query.artist_name}|{query.track_name}"
         if key in self._fail_on:

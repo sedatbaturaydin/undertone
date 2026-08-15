@@ -244,7 +244,7 @@ def synced(monkeypatch, client, repos, metadata_repos):
             self.called = True
             return {}
 
-        async def search_tracks(self, query, limit):
+        async def search_tracks(self, query, limit, *, offset=0):
             raise AssertionError("senkron katalog araması yapmamalı")
 
     class FakeTokens:
