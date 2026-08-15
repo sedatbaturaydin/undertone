@@ -61,6 +61,10 @@ async def test_golden_prompt(case: dict) -> None:
         )
     for tag in case.get("forbidden", []):
         assert tag not in intent.semantic_tags, f"yasak etiket üretildi: {tag}"
+    if genres_any := case.get("expected_preferred_genres_any"):
+        assert set(intent.preferred_genres) & set(genres_any), (
+            f"mood'dan genre çıkarımı boş: {genres_any} ∉ {intent.preferred_genres}"
+        )
     if length := case.get("expected_length"):
         assert intent.playlist_length == length
     for artist in case.get("expected_reference_artists", []):

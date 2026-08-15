@@ -27,10 +27,19 @@ SYSTEM_PROMPT = (
     "You turn a music playlist request into a structured intent object.\n"
     "The request may be in Turkish or English.\n"
     "Rules:\n"
-    "- Extract only what the user actually expressed; never invent artists, "
-    "genres or constraints they did not mention.\n"
+    "- Never invent artists or exclusions the user did not express.\n"
     "- semantic_tags weights are in [0,1] and mean how central that quality is "
     "to the request.\n"
+    # 2026-08-15: mood-only isteklerde preferred_genres boş kalıyordu ve aday
+    # havuzunu prompt'a bağlayan tek kaldıraç (genre araması) hiç ateşlenmiyordu;
+    # iki zıt prompt aynı 25 parçayı üretti. Çıkarım bilinçli olarak yalnızca
+    # preferred_genres için serbest — sanatçı ve dışlama hâlâ icat edilemez.
+    "- preferred_genres: include genres the user named, and otherwise infer up "
+    "to 3 genres from the allowed list that clearly fit the requested mood and "
+    "energy (e.g. aggressive or energetic -> punk, hard_rock, metal; calm or "
+    "acoustic -> folk, indie_folk, ambient). Leave it empty only when the "
+    "request carries no stylistic signal at all.\n"
+    "- excluded_genres only if the user explicitly ruled a style out.\n"
     "- reference_artists / excluded_artists only if the user named them.\n"
     "- playlist_length only if the user asked for a specific track count, "
     "otherwise null.\n"
