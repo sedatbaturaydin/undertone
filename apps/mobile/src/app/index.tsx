@@ -3,6 +3,8 @@ import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,9 +13,26 @@ import {
   View,
 } from 'react-native';
 
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { Generation, SpotifyStatus } from '@/lib/types';
+
+// result/[id].tsx aynı metin ve akışın kendi kopyasını taşıyor; route dosyaları
+// arası import expo-router'da kirli bir desen olduğu için paylaşılmıyor.
+const DELETE_CONFIRM_MESSAGE =
+  "Bu playlist uygulamadan silinecek. Spotify'a aktardıysan oradaki kopyası durur.";
+
+function confirmDelete(onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    // RN Web'de Alert.alert butonları desteklemiyor; window.confirm tek seçenek.
+    if (window.confirm(DELETE_CONFIRM_MESSAGE)) onConfirm();
+    return;
+  }
+  Alert.alert('Playlist silinsin mi?', DELETE_CONFIRM_MESSAGE, [
+    { text: 'Vazgeç', style: 'cancel' },
+    { text: 'Sil', style: 'destructive', onPress: onConfirm },
+  ]);
+}
 
 const EXAMPLE_PROMPTS = [
   'Gece yürürken dinlemelik, hüzünlü ama tamamen karanlık olmayan bir şey.',
@@ -51,6 +70,24 @@ export default function HomeScreen() {
       setPrompt('');
       history.refetch();
       router.push(`/result/${gen.id}`);
+    },
+  });
+
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const removeGeneration = useMutation({
+    mutationFn: api.deleteGeneration,
+    onSuccess: () => {
+      setDeleteError(null);
+      history.refetch();
+    },
+    onError: (err) => {
+      // Zaten silinmişse (404) sessizce tazele; başarı ile aynı sonuç.
+      if (err instanceof ApiError && err.status === 404) {
+        setDeleteError(null);
+        history.refetch();
+        return;
+      }
+      setDeleteError('Silinemedi, tekrar dene.');
     },
   });
 
@@ -103,17 +140,27 @@ export default function HomeScreen() {
       <Text style={styles.subheading}>Son üretimler</Text>
       {history.isLoading && <ActivityIndicator />}
       {history.data?.length === 0 && <Text style={styles.muted}>Henüz üretim yok.</Text>}
+      {deleteError && <Text style={styles.error}>{deleteError}</Text>}
       {history.data?.map((gen) => (
-        <Pressable
-          key={gen.id}
-          style={styles.historyItem}
-          onPress={() => router.push(`/result/${gen.id}`)}
-        >
-          <Text style={styles.historyPrompt} numberOfLines={1}>
-            {gen.prompt}
-          </Text>
-          <Text style={styles.muted}>{gen.playlist?.items.length ?? 0} şarkı</Text>
-        </Pressable>
+        <View key={gen.id} style={styles.historyRow}>
+          <Pressable
+            style={[styles.historyItem, styles.historyBody]}
+            onPress={() => router.push(`/result/${gen.id}`)}
+          >
+            <Text style={styles.historyPrompt} numberOfLines={1}>
+              {gen.prompt}
+            </Text>
+            <Text style={styles.muted}>{gen.playlist?.items.length ?? 0} şarkı</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Playlist'i sil"
+            style={styles.deleteButton}
+            disabled={removeGeneration.isPending}
+            onPress={() => confirmDelete(() => removeGeneration.mutate(gen.id))}
+          >
+            <Text style={styles.deleteButtonText}>Sil</Text>
+          </Pressable>
+        </View>
       ))}
 
       <Pressable style={styles.signOut} onPress={() => void signOut()}>
@@ -161,6 +208,10 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 4,
   },
+  historyRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  historyBody: { flex: 1 },
+  deleteButton: { justifyContent: 'center', paddingHorizontal: 8 },
+  deleteButtonText: { color: '#cf222e', fontSize: 13 },
   historyPrompt: { fontSize: 15, fontWeight: '500' },
   signOut: { marginTop: 24, alignItems: 'center' },
   signOutText: { color: '#8b949e' },

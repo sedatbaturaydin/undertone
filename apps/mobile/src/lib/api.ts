@@ -76,6 +76,7 @@ export const api = {
     }),
   getGeneration: (id: string) => request<Generation>(`/generations/${id}`),
   listGenerations: () => request<Generation[]>('/generations'),
+  deleteGeneration: (id: string) => request<void>(`/generations/${id}`, { method: 'DELETE' }),
 
   spotifyConnectConfig: () => request<SpotifyConnectConfig>('/integrations/spotify/connect'),
   spotifyCallback: (input: SpotifyCallbackInput) =>

@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
+  Alert,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,8 +15,25 @@ import {
 import { api, ApiError } from '@/lib/api';
 import type { PlaylistExportResult, SkipReason } from '@/lib/types';
 
+// index.tsx'tekiyle aynı metin ve akış; route dosyaları arası import expo-router'da
+// kirli bir desen olduğu için kopya bilinçli (plan: "result kendi kopyasını alır").
+const DELETE_CONFIRM_MESSAGE =
+  "Bu playlist uygulamadan silinecek. Spotify'a aktardıysan oradaki kopyası durur.";
+
+function confirmDelete(onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(DELETE_CONFIRM_MESSAGE)) onConfirm();
+    return;
+  }
+  Alert.alert('Playlist silinsin mi?', DELETE_CONFIRM_MESSAGE, [
+    { text: 'Vazgeç', style: 'cancel' },
+    { text: 'Sil', style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
 export default function ResultScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['generation', id],
     queryFn: () => api.getGeneration(id),
@@ -22,6 +41,14 @@ export default function ResultScreen() {
   });
 
   const queryClient = useQueryClient();
+
+  const removeMutation = useMutation({
+    mutationFn: () => api.deleteGeneration(id as string),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['generations'] });
+      router.replace('/');
+    },
+  });
   const spotify = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
 
   const playlistId = data?.playlist?.id;
@@ -123,6 +150,20 @@ export default function ResultScreen() {
         )}
       </View>
 
+      <Pressable
+        accessibilityRole="button"
+        disabled={removeMutation.isPending}
+        onPress={() => confirmDelete(() => removeMutation.mutate())}
+        style={styles.deleteRow}
+      >
+        <Text style={styles.deleteText}>
+          {removeMutation.isPending ? 'Siliniyor…' : "Playlist'i sil"}
+        </Text>
+      </Pressable>
+      {removeMutation.isError && (
+        <Text style={styles.error}>Silinemedi, tekrar dene.</Text>
+      )}
+
       <View style={styles.list}>
         {playlist.items.map((item) => (
           <View key={item.position} style={styles.item}>
@@ -181,6 +222,8 @@ const styles = StyleSheet.create({
   exportSummary: { fontSize: 14, fontWeight: '600' },
   exportLink: { fontSize: 14, color: '#0969da', fontWeight: '600' },
   exportSkipped: { fontSize: 12, color: '#9a6700' },
+  deleteRow: { alignItems: 'center', paddingVertical: 8 },
+  deleteText: { color: '#cf222e', fontSize: 13 },
   list: { gap: 10, marginTop: 8 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   position: { width: 24, textAlign: 'right', color: '#8b949e', fontVariant: ['tabular-nums'] },
