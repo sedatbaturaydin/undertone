@@ -225,3 +225,15 @@ async def get_generation(
     if generation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
     return generation
+
+
+@router.delete("/{generation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_generation(
+    generation_id: str, user: CurrentUser, generations: GenerationRepoDep
+) -> None:
+    """Üretimi geçmişten siler; Spotify'a aktarılmış kopyaya dokunmaz (spec 2026-08-15).
+
+    Kayıt yok ile başkasının kaydı aynı 404: varlık sızdırılmaz (GET ile aynı ilke).
+    """
+    if not await generations.delete(user.id, generation_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")

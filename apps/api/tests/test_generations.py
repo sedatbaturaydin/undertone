@@ -393,3 +393,51 @@ def test_sixth_generation_in_a_minute_is_rate_limited(
 
     assert blocked.status_code == 429
     assert "dakika" in blocked.json()["detail"]
+
+
+def _create_generation(client: TestClient, headers: dict[str, str]) -> str:
+    resp = client.post(
+        "/api/v1/generations",
+        headers=headers,
+        json={"prompt": "silinecek liste", "playlist_length": 12},
+    )
+    assert resp.status_code == 201
+    return resp.json()["id"]
+
+
+def test_delete_generation_removes_it(
+    client: TestClient, auth_headers: dict[str, str], spotify_ready: None
+) -> None:
+    generation_id = _create_generation(client, auth_headers)
+
+    resp = client.delete(f"/api/v1/generations/{generation_id}", headers=auth_headers)
+
+    assert resp.status_code == 204
+    fetched = client.get(f"/api/v1/generations/{generation_id}", headers=auth_headers)
+    assert fetched.status_code == 404
+    listed = client.get("/api/v1/generations", headers=auth_headers).json()
+    assert all(g["id"] != generation_id for g in listed)
+
+
+def test_delete_missing_generation_404(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    resp = client.delete("/api/v1/generations/hic-yok", headers=auth_headers)
+
+    assert resp.status_code == 404
+
+
+def test_delete_foreign_generation_404_and_survives(
+    client: TestClient, auth_headers: dict[str, str], spotify_ready: None
+) -> None:
+    """Başkasının kaydına DELETE 404 döner ve kayıt yerinde durur (varlık sızdırılmaz)."""
+    from tests.conftest import make_token
+
+    generation_id = _create_generation(client, auth_headers)
+    foreign = {"Authorization": f"Bearer {make_token(sub='9b2c7d1a-5e3f-4a8b-b6c0-1d4e7f2a9c53')}"}
+
+    resp = client.delete(f"/api/v1/generations/{generation_id}", headers=foreign)
+
+    assert resp.status_code == 404
+    survivor = client.get(f"/api/v1/generations/{generation_id}", headers=auth_headers)
+    assert survivor.status_code == 200
