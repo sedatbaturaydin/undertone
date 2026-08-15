@@ -66,6 +66,7 @@ _LOGGED_METADATA_KEYS = (
     "source_errors",
     "spotify_calls",
     "budget_exhausted",
+    "tagged_candidate_ratio",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir

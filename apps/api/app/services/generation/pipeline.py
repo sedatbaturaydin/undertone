@@ -143,4 +143,9 @@ async def run(
 
     metadata: dict[str, object] = dict(result.metadata)
     metadata.update(collection.stats)
+    if candidates:
+        tagged = sum(1 for c in candidates if c.tags)
+        # Prompt'un skora tek dokunma noktası etiketler; bu oran düşükken "prompt
+        # önemsenmiyor" şikâyeti kaçınılmaz (2026-08-15 teşhisi). Loglanabilir olsun.
+        metadata["tagged_candidate_ratio"] = round(tagged / len(candidates), 3)
     return PipelineResult(playlist_items=items, metadata=metadata)

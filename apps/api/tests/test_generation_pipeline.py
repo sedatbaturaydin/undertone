@@ -135,3 +135,57 @@ def test_run_is_deterministic() -> None:
     assert [i.provider_track_id for i in a.playlist_items] == [
         i.provider_track_id for i in b.playlist_items
     ]
+
+
+class FakeSavedTracksCatalog:
+    """Sanatçı kataloğunu ve aramayı boş bırakıp yalnızca `get_saved_tracks`'ten
+    farklı sanatçılara ait adaylar döndürür: `tagged_candidate_ratio` testi profil
+    afinitesinden (dolayısıyla sanatçı kataloğu kesmesinden) bağımsız kalsın diye.
+    """
+
+    def __init__(self, *, track_count: int) -> None:
+        self._track_count = track_count
+
+    async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+        return []
+
+    async def get_album_tracks(self, album):
+        return []
+
+    async def get_saved_tracks(self, limit: int = 50):
+        return [
+            ProviderTrack(
+                provider_id=f"s{i}",
+                name=f"Parça {i}",
+                artist_names=[f"Sanatçı {i}"],
+                artist_provider_ids=[f"artist{i}"],
+                album_name="Albüm",
+                album_type="album",
+            )
+            for i in range(self._track_count)
+        ]
+
+    async def search_tracks(self, query, limit: int):
+        return []
+
+
+def test_metadata_reports_tagged_candidate_ratio() -> None:
+    """4 adayın 1'i etiketli → 0.25. Bu haftaki teşhisi ('prompt neden etkisiz')
+    loglardan görünür kılan alan."""
+    tags = {"artist0": [Tag(value="indie_folk", weight=1.0, source=TagSource.wikidata)]}
+    confidence = {"artist0": 0.9}
+
+    result = asyncio.run(
+        run(FakeSavedTracksCatalog(track_count=4), [SNAPSHOT], tags, confidence, INTENT)
+    )
+
+    assert result.metadata["tagged_candidate_ratio"] == 0.25
+
+
+def test_no_candidates_omits_ratio() -> None:
+    """Hiç aday yokken alan hiç yazılmaz (bölme sıfıra düşmesin, teşhis gürültü olmasın)."""
+    result = asyncio.run(
+        run(FakeSavedTracksCatalog(track_count=0), [SNAPSHOT], {}, {}, INTENT)
+    )
+
+    assert "tagged_candidate_ratio" not in result.metadata

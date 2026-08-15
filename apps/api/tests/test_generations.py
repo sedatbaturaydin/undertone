@@ -312,7 +312,13 @@ def test_pipeline_metadata_is_logged_without_personal_data(
     lines = [r.getMessage() for r in caplog.records if "Üretim tamamlandı" in r.getMessage()]
     assert len(lines) == 1
     assert response.json()["id"] in lines[0]
-    for key in ("spotify_calls", "budget_exhausted", "from_artist_catalog", "candidate_count"):
+    for key in (
+        "spotify_calls",
+        "budget_exhausted",
+        "from_artist_catalog",
+        "candidate_count",
+        "tagged_candidate_ratio",
+    ):
         assert key in lines[0]
     assert prompt not in lines[0]
     assert TEST_USER_ID not in lines[0]
