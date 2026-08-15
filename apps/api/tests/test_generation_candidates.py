@@ -17,7 +17,7 @@ from app.services.generation.candidates import (
 from app.services.metadata.models import CachedArtist
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
-from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.errors import SpotifyQuotaExceeded, SpotifyUnavailable
 
 INTENT = PromptIntent(
     semantic_tags={"melancholic": 0.8},
@@ -550,3 +550,23 @@ def test_select_similar_seeds_ranks_by_taste_and_excludes_profile() -> None:
     seeds = select_similar_seeds(cached, PROFILE, limit=2)
 
     assert [s.provider_artist_id for s in seeds] == ["yakin", "uzak"]
+
+
+def test_quota_exceeded_trips_circuit_breaker() -> None:
+    """İlk QUOTA_EXCEEDED'dan sonra kalan sanatçı çağrıları İPTAL edilir: kota
+    Retry-After ile geçmiyor, her deneme tazeliyor (canlı gözlem 2026-08-16)."""
+
+    class QuotaCatalog(FakeCatalog):
+        async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
+            self.calls.append(f"albums:{artist_id}")
+            raise SpotifyQuotaExceeded("kota")
+
+    catalog = QuotaCatalog()
+    result = asyncio.run(
+        collect(catalog, realistic_profile(), INTENT, budget=CallBudget(59), similar_seeds=SEEDS)
+    )
+
+    album_calls = [c for c in catalog.calls if c.startswith("albums:")]
+    # fetch_concurrency(5) kadar çağrı uçuşta olabilir; 12 sanatçının tamamı denenmemeli.
+    assert len(album_calls) <= 6, f"devre kesici çalışmadı: {len(album_calls)} çağrı"
+    assert result.stats["quota_exhausted"] is True

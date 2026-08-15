@@ -9,7 +9,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.errors import SpotifyQuotaExceeded, SpotifyUnavailable
 from app.services.spotify.http import build_client, retry_after_seconds, send_with_retry
 
 
@@ -71,3 +71,26 @@ def test_retry_after_is_clamped() -> None:
     assert retry_after_seconds(httpx.Response(429, headers={"Retry-After": "-5"})) == 0.0
     assert retry_after_seconds(httpx.Response(429)) == 1.0
     assert retry_after_seconds(httpx.Response(429, headers={"Retry-After": "bozuk"})) == 1.0
+
+
+async def test_quota_exceeded_raises_immediately_without_retry() -> None:
+    """429 gövdesinde reason=QUOTA_EXCEEDED: Retry-After ile geçmiyor ve her deneme
+    kotayı tazeliyor (canlı gözlem 2026-08-16). Tek istek atılır, hemen fırlatılır."""
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "1"},
+            json={
+                "error": {"status": 429, "message": "Too many", "reason": "QUOTA_EXCEEDED"}
+            },
+        )
+
+    factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))  # noqa: E731
+
+    with pytest.raises(SpotifyQuotaExceeded):
+        await send_with_retry(factory, lambda c: c.get("https://api.spotify.com/v1/x"))
+
+    assert len(calls) == 1, "kota hatasında yeniden deneme yapılmamalı"

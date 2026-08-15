@@ -24,6 +24,15 @@ class SpotifyUnavailable(SpotifyError):
     """Spotify 5xx döndü, zaman aşımına uğradı veya rate limit'te ısrar etti. → 502"""
 
 
+class SpotifyQuotaExceeded(SpotifyUnavailable):
+    """429 gövdesinde `reason: QUOTA_EXCEEDED`: dev-mode uç kotası tükendi.
+
+    Rate limit'ten farklı (canlı gözlem 2026-08-15/16): Retry-After ile geçmiyor,
+    saatler sürüyor ve her yeniden deneme kotayı tazeliyor. Çağıran, aynı üretimdeki
+    kalan çağrıları İPTAL etmeli — denemeye devam etmek kuyuyu derinleştirir.
+    """
+
+
 class SpotifyForbidden(SpotifyUnavailable):
     """Spotify isteği 403 ile reddetti: kalıcı bir erişim sorunu, tekrar denemek boşuna.
 

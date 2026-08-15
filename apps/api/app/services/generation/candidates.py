@@ -34,7 +34,7 @@ from app.services.metadata.models import CachedArtist
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
 from app.services.recommendation.vectors import cosine
-from app.services.spotify.errors import SpotifyError
+from app.services.spotify.errors import SpotifyError, SpotifyQuotaExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -225,12 +225,21 @@ def _top_artist_ids(profile: UserProfile, limit: int) -> list[str]:
 
 
 async def _album_tracks(
-    catalog: CatalogReader, album: ProviderAlbum, semaphore: asyncio.Semaphore
+    catalog: CatalogReader,
+    album: ProviderAlbum,
+    semaphore: asyncio.Semaphore,
+    quota: asyncio.Event,
 ) -> list[ProviderTrack] | None:
     """Tek albümün parçaları; hata `None` döner (sayaç çağıranda tutuluyor)."""
+    if quota.is_set():
+        return None
     try:
         async with semaphore:
             return await catalog.get_album_tracks(album)
+    except SpotifyQuotaExceeded:
+        # Kota üretim boyunca geçmez; kalan tüm çağrılar iptal (devre kesici).
+        quota.set()
+        return None
     except SpotifyError as exc:
         logger.info("Albüm parçaları alınamadı: album=%s hata=%s", album.provider_id, exc)
         return None
@@ -243,13 +252,17 @@ async def _artist_tracks(
     albums_per_artist: int,
     share: BudgetShare,
     semaphore: asyncio.Semaphore,
+    quota: asyncio.Event,
 ) -> tuple[list[ProviderTrack], int]:
     """Tek sanatçının albümlerinden parçalar. `(parçalar, hata_sayısı)`."""
-    if not share.take():
+    if quota.is_set() or not share.take():
         return [], 0
     try:
         async with semaphore:
             albums = await catalog.get_artist_albums(artist_id)
+    except SpotifyQuotaExceeded:
+        quota.set()
+        return [], 1
     except SpotifyError as exc:
         logger.info("Sanatçı albümleri alınamadı: artist=%s hata=%s", artist_id, exc)
         return [], 1
@@ -260,7 +273,9 @@ async def _artist_tracks(
             break
         selected.append(album)
 
-    fetched = await asyncio.gather(*(_album_tracks(catalog, a, semaphore) for a in selected))
+    fetched = await asyncio.gather(
+        *(_album_tracks(catalog, a, semaphore, quota) for a in selected)
+    )
 
     tracks: list[ProviderTrack] = []
     errors = 0
@@ -279,6 +294,7 @@ async def _collect_artist_catalog(
     albums_per_artist: int,
     share: BudgetShare,
     semaphore: asyncio.Semaphore,
+    quota: asyncio.Event,
 ) -> tuple[list[ProviderTrack], int]:
     """1. kaynak: sanatçı kataloğu — deep cut'ların tek kaynağı."""
     results = await asyncio.gather(
@@ -289,6 +305,7 @@ async def _collect_artist_catalog(
                 albums_per_artist=albums_per_artist,
                 share=share,
                 semaphore=semaphore,
+                quota=quota,
             )
             for artist_id in artist_ids
         )
@@ -303,14 +320,21 @@ async def _collect_artist_catalog(
 
 
 async def _collect_saved(
-    catalog: CatalogReader, *, share: BudgetShare, semaphore: asyncio.Semaphore
+    catalog: CatalogReader,
+    *,
+    share: BudgetShare,
+    semaphore: asyncio.Semaphore,
+    quota: asyncio.Event,
 ) -> tuple[list[ProviderTrack], int]:
     """2. kaynak: kayıtlı şarkılar — tanıdık taraf."""
-    if not share.take():
+    if quota.is_set() or not share.take():
         return [], 0
     try:
         async with semaphore:
             return await catalog.get_saved_tracks(), 0
+    except SpotifyQuotaExceeded:
+        quota.set()
+        return [], 1
     except SpotifyError as exc:
         logger.info("Kayıtlı şarkılar alınamadı: %s", exc)
         return [], 1
@@ -323,6 +347,7 @@ async def _collect_similar(
     limit: int,
     share: BudgetShare,
     semaphore: asyncio.Semaphore,
+    quota: asyncio.Event,
 ) -> tuple[list[ProviderTrack], int]:
     """3. kaynak: benzer sanatçıların parçaları.
 
@@ -339,9 +364,14 @@ async def _collect_similar(
         granted.append(seed)
 
     async def fetch(seed: CachedArtist) -> list[ProviderTrack] | None:
+        if quota.is_set():
+            return None
         try:
             async with semaphore:
                 return await catalog.search_tracks(CatalogQuery(artist_name=seed.name), limit)
+        except SpotifyQuotaExceeded:
+            quota.set()
+            return None
         except SpotifyError as exc:
             logger.info("Benzer sanatçı araması başarısız: artist=%s hata=%s", seed.name, exc)
             return None
@@ -405,6 +435,10 @@ async def collect(
         artist_ids = artist_ids[:affordable_artists]
 
     semaphore = asyncio.Semaphore(int(config["fetch_concurrency"]))
+    # Devre kesici: QUOTA_EXCEEDED bir kez görülünce bu üretimin kalan TÜM Spotify
+    # çağrıları iptal — kota Retry-After ile geçmiyor ve her deneme tazeliyor
+    # (canlı gözlem 2026-08-16).
+    quota = asyncio.Event()
     catalog_result, saved_result, similar_result = await asyncio.gather(
         _collect_artist_catalog(
             catalog,
@@ -412,14 +446,16 @@ async def collect(
             albums_per_artist=albums_per_artist,
             share=catalog_share,
             semaphore=semaphore,
+            quota=quota,
         ),
-        _collect_saved(catalog, share=saved_share, semaphore=semaphore),
+        _collect_saved(catalog, share=saved_share, semaphore=semaphore, quota=quota),
         _collect_similar(
             catalog,
             similar_seeds or [],
             limit=int(config["search_limit"]),
             share=similar_share,
             semaphore=semaphore,
+            quota=quota,
         ),
     )
 
@@ -449,6 +485,7 @@ async def collect(
     stats["source_errors"] = catalog_result[1] + saved_result[1] + similar_result[1]
     stats["spotify_calls"] = budget.spent
     stats["budget_exhausted"] = budget.exhausted
+    stats["quota_exhausted"] = quota.is_set()
 
     # İkinci kademe dedup sayaçlara dokunmuyor: stats "kaynaktan kabul edilen" adedini
     # tutuyor, bir adayın daha iyi sürümle değişmesi kaynağın verimini değiştirmiyor.

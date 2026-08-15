@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from app.services.spotify.errors import SpotifyUnavailable
+from app.services.spotify.errors import SpotifyQuotaExceeded, SpotifyUnavailable
 
 # 20 sn: yavaş DNS çözümlemesi olan geliştirme makinelerinde 10 sn yetmiyordu
 # (bkz. Settings.prefer_ipv4_egress).
@@ -70,8 +70,23 @@ async def send_with_retry(
 
         if response.status_code != httpx.codes.TOO_MANY_REQUESTS:
             return response
+        if _is_quota_exceeded(response):
+            # Kota 429'u rate-limit 429'u değil: Retry-After ile geçmiyor ve her
+            # deneme kotayı tazeliyor (canlı gözlem 2026-08-16). Hemen fırlat ki
+            # çağıran kalan çağrıları iptal edebilsin.
+            raise SpotifyQuotaExceeded("Spotify uç kotası tükendi (QUOTA_EXCEEDED)")
         if attempt >= 1:
             raise SpotifyUnavailable("Spotify istek sınırına takıldı")
 
         attempt += 1
         await asyncio.sleep(retry_after_seconds(response))
+
+
+def _is_quota_exceeded(response: httpx.Response) -> bool:
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    return (payload.get("error") or {}).get("reason") == "QUOTA_EXCEEDED"
