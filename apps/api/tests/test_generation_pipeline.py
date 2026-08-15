@@ -243,6 +243,10 @@ class FakeArtistRepo:
         # Benzer-sanatçı tohumu bu testlerin konusu değil; boş dönmesi kaynağı kapatır.
         return []
 
+    async def cached_artists_by_name(self, provider: str, names: list[str]):
+        # Referans çözümü bu testlerin konusu değil; boş dönmek özelliği kapatır.
+        return {}
+
     # Protocol'ün hat tarafından kullanılmayan metotları; test için ölü uçlar.
     async def known_provider_ids(
         self, provider: str, provider_artist_ids: list[str]

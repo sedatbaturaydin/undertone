@@ -227,8 +227,8 @@ def _top_artist_ids(
     andıysa o sanatçının kataloğu bütçe kesmesine kurban gitmemeli.
     """
     ranked = sorted(profile.artist_affinity.items(), key=lambda kv: (-kv[1], kv[0]))
-    ordered = list(dict.fromkeys([*(priority or []), *(a for a, _ in ranked)]))
-    return ordered[:limit]
+    combined: list[str] = [*(priority or []), *(artist_id for artist_id, _ in ranked)]
+    return list(dict.fromkeys(combined))[:limit]
 
 
 async def _album_tracks(
