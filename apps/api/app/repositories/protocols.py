@@ -22,6 +22,7 @@ from app.services.catalog.models import CatalogMatch
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
+    CachedArtist,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
@@ -154,6 +155,18 @@ class ArtistMetadataRepository(Protocol):
 
         Kimliği çözülmemiş veya metadata'sı henüz yazılmamış id'ler sonuçta yer almaz;
         eksik anahtar "bu sanatçı henüz zenginleştirilmedi" demektir.
+        """
+        ...
+
+    async def artists_matching_tags(
+        self, provider: str, tags: list[str], *, limit: int
+    ) -> list[CachedArtist]:
+        """Verilen etiketlerden en az birini taşıyan, etiketli cache sanatçıları.
+
+        Benzer-sanatçı aday kaynağının SQL tarafı: duygu/tema süzgeci burada,
+        zevk-vektörü sıralaması saf katmanda (`select_similar_seeds`). Sıra
+        deterministik (provider_artist_id). `limit` savunma tavanı — popüler bir
+        etiket binlerce satır döndürebilir.
         """
         ...
 

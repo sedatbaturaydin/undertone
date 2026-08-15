@@ -30,9 +30,10 @@ from typing import Protocol
 from app.schemas.intent import PromptIntent
 from app.services.catalog.matching import extract_version_signals, name_key
 from app.services.catalog.models import CatalogQuery
-from app.services.metadata.ontology import load_ontology
+from app.services.metadata.models import CachedArtist
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
+from app.services.recommendation.vectors import cosine
 from app.services.spotify.errors import SpotifyError
 
 logger = logging.getLogger(__name__)
@@ -51,17 +52,6 @@ def _data_dir() -> Path:
 @lru_cache(maxsize=1)
 def candidate_config() -> dict:
     return json.loads((_data_dir() / _CONFIG_FILE).read_text(encoding="utf-8"))
-
-
-@lru_cache(maxsize=1)
-def _genre_tags() -> frozenset[str]:
-    """Ontolojinin `genre` boyutu.
-
-    Zevk vektörü dört boyutu birden karıştırıyor (mood/energy/genre/context); Spotify'ın
-    `genre:` filtresine `melancholic` ya da `late_night` gitmesi sessizce boş sonuç
-    döndürür ve arama payını çöpe atar. Bu yüzden filtre yalnızca bu kümeden geçiyor.
-    """
-    return frozenset(load_ontology().dimensions.get("genre", []))
 
 
 class CatalogReader(Protocol):
@@ -234,27 +224,6 @@ def _top_artist_ids(profile: UserProfile, limit: int) -> list[str]:
     return [artist_id for artist_id, _ in ranked[:limit]]
 
 
-def _search_genres(profile: UserProfile, intent: PromptIntent, limit: int) -> list[str]:
-    """Arama için genre listesi: önce prompt'un tercihleri, sonra zevk vektörünün zirvesi.
-
-    Prompt öncelikli çünkü kullanıcının açıkça yazdığı istek pasif profilden değerli
-    (4A'nın `prompt_similarity` ağırlığını artırırken kullandığı gerekçenin aynısı).
-
-    İki kaynak da `_genre_tags()` süzgecinden geçiyor: LLM `preferred_genres`'a mood
-    etiketi koyabiliyor, zevk vektörü ise zaten dört boyutu karıştırıyor.
-    """
-    allowed = _genre_tags()
-    genres = [tag for tag in dict.fromkeys(intent.preferred_genres) if tag in allowed]
-    if len(genres) < limit:
-        ranked = sorted(profile.taste_vector.items(), key=lambda kv: (-kv[1], kv[0]))
-        for tag, _ in ranked:
-            if tag in allowed and tag not in genres:
-                genres.append(tag)
-            if len(genres) >= limit:
-                break
-    return genres[:limit]
-
-
 async def _album_tracks(
     catalog: CatalogReader, album: ProviderAlbum, semaphore: asyncio.Semaphore
 ) -> list[ProviderTrack] | None:
@@ -347,38 +316,37 @@ async def _collect_saved(
         return [], 1
 
 
-async def _collect_search(
+async def _collect_similar(
     catalog: CatalogReader,
-    genres: list[str],
+    seeds: list[CachedArtist],
     *,
     limit: int,
-    pages_per_genre: int,
     share: BudgetShare,
     semaphore: asyncio.Semaphore,
 ) -> tuple[list[ProviderTrack], int]:
-    """3. kaynak: tag komşuluğu araması — yeni sanatçıya açılan tek kapı.
+    """3. kaynak: benzer sanatçıların parçaları.
 
-    Genre başına birden çok sayfa: Spotify Şubat 2026'da arama limit tavanını 10'a
-    indirince (canlı ölçüm 2026-08-15) tek sayfa prompt kaynağını 10 parçaya
-    sıkıştırıyordu. Sıra deterministik ve sayfa DIŞ döngüde: pay biterse önce her
-    genre'nin ilk sayfası alınmış olur, tek genre'nin derinliği değil.
+    Kullanıcı tanımı (2026-08-15): playlist "dinlediği sanatçılardan ve dinlediği
+    sanatçıya BENZER sanatçılardan" kurulur. Tohum sanatçılar küresel cache'ten,
+    zevk vektörüne kosinüs benzerliğiyle seçilir (`select_similar_seeds`); genre'nin
+    küresel popüler şarkılarını getiren eski `genre:` araması bu tanımın tersiydi
+    (slowcore dinleyicisine Metallica) ve kaldırıldı.
     """
-    granted: list[tuple[str, int]] = []
-    for page in range(max(1, pages_per_genre)):
-        for genre in genres:
-            if not share.take():
-                break
-            granted.append((genre, page * limit))
+    granted: list[CachedArtist] = []
+    for seed in seeds:
+        if not share.take():
+            break
+        granted.append(seed)
 
-    async def search(genre: str, offset: int) -> list[ProviderTrack] | None:
+    async def fetch(seed: CachedArtist) -> list[ProviderTrack] | None:
         try:
             async with semaphore:
-                return await catalog.search_tracks(CatalogQuery(genre=genre), limit, offset=offset)
+                return await catalog.search_tracks(CatalogQuery(artist_name=seed.name), limit)
         except SpotifyError as exc:
-            logger.info("Genre araması başarısız: genre=%s hata=%s", genre, exc)
+            logger.info("Benzer sanatçı araması başarısız: artist=%s hata=%s", seed.name, exc)
             return None
 
-    results = await asyncio.gather(*(search(genre, offset) for genre, offset in granted))
+    results = await asyncio.gather(*(fetch(seed) for seed in granted))
 
     tracks: list[ProviderTrack] = []
     errors = 0
@@ -390,12 +358,32 @@ async def _collect_search(
     return tracks, errors
 
 
+def select_similar_seeds(
+    cached: list[CachedArtist],
+    profile: UserProfile,
+    *,
+    limit: int,
+) -> list[CachedArtist]:
+    """Kullanıcının dinlediklerine EN BENZEYEN cache sanatçıları (saf).
+
+    Benzerlik = sanatçı etiket vektörü ile zevk vektörünün kosinüsü. Profilde zaten
+    olan sanatçılar elenir — onlar 1. kaynağın (kendi katalogları) işi. Beraberlikte
+    id: determinizm zorunlu.
+    """
+    ranked = sorted(
+        (a for a in cached if a.provider_artist_id not in profile.artist_affinity),
+        key=lambda a: (-cosine(profile.taste_vector, a.tags), a.provider_artist_id),
+    )
+    return ranked[:limit]
+
+
 async def collect(
     catalog: CatalogReader,
     profile: UserProfile,
     intent: PromptIntent,
     *,
     budget: CallBudget,
+    similar_seeds: list[CachedArtist] | None = None,
 ) -> CandidateCollection:
     """Aday havuzunu toplar. **İstisna fırlatmaz**: kaynak hatası sayılır ve geçilir."""
     config = candidate_config()
@@ -403,7 +391,7 @@ async def collect(
     # Rezervasyon sırası kaynak sırası DEĞİL: küçük ve sabit paylar (kayıtlı, arama)
     # önce ayrılıyor ki kataloğun iştahı onları yutmasın. Katalog kalanı alıyor.
     saved_share = budget.reserve(int(config["saved_call_share"]))
-    search_share = budget.reserve(int(config["search_call_share"]))
+    similar_share = budget.reserve(int(config["similar_call_share"]))
     catalog_share = budget.reserve(int(config["artist_catalog_call_share"]))
 
     albums_per_artist = int(config["albums_per_artist"])
@@ -417,7 +405,7 @@ async def collect(
         artist_ids = artist_ids[:affordable_artists]
 
     semaphore = asyncio.Semaphore(int(config["fetch_concurrency"]))
-    catalog_result, saved_result, search_result = await asyncio.gather(
+    catalog_result, saved_result, similar_result = await asyncio.gather(
         _collect_artist_catalog(
             catalog,
             artist_ids,
@@ -426,12 +414,11 @@ async def collect(
             semaphore=semaphore,
         ),
         _collect_saved(catalog, share=saved_share, semaphore=semaphore),
-        _collect_search(
+        _collect_similar(
             catalog,
-            _search_genres(profile, intent, int(config["search_genre_count"])),
+            similar_seeds or [],
             limit=int(config["search_limit"]),
-            pages_per_genre=int(config.get("search_pages_per_genre", 1)),
-            share=search_share,
+            share=similar_share,
             semaphore=semaphore,
         ),
     )
@@ -440,7 +427,7 @@ async def collect(
     stats: dict[str, int | bool] = {
         "from_artist_catalog": 0,
         "from_saved": 0,
-        "from_search": 0,
+        "from_similar": 0,
         "source_errors": 0,
     }
 
@@ -457,9 +444,9 @@ async def collect(
     # sonucun bir parçası ve eşzamanlı tamamlanma sırasından bağımsız olmalı.
     add(catalog_result[0], "from_artist_catalog")
     add(saved_result[0], "from_saved")
-    add(search_result[0], "from_search")
+    add(similar_result[0], "from_similar")
 
-    stats["source_errors"] = catalog_result[1] + saved_result[1] + search_result[1]
+    stats["source_errors"] = catalog_result[1] + saved_result[1] + similar_result[1]
     stats["spotify_calls"] = budget.spent
     stats["budget_exhausted"] = budget.exhausted
 

@@ -62,7 +62,7 @@ _LOGGED_METADATA_KEYS = (
     "reason",
     "from_artist_catalog",
     "from_saved",
-    "from_search",
+    "from_similar",
     "source_errors",
     "spotify_calls",
     "budget_exhausted",

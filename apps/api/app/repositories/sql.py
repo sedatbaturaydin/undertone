@@ -38,6 +38,7 @@ from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
+    CachedArtist,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
@@ -587,6 +588,46 @@ class SqlArtistMetadataRepository:
             )
         )
         return {row[0]: [_to_tag(t) for t in row[1]] for row in result.all()}
+
+    async def artists_matching_tags(
+        self, provider: str, tags: list[str], *, limit: int
+    ) -> list[CachedArtist]:
+        if not tags:
+            return []
+        # tags_json bir {value, weight, source} dizisi; jsonb_array_elements ile
+        # "en az bir etiket kesişiyor" süzgeci veritabanında uygulanır — 20 bin+
+        # satırlık cache'i Python'a taşımak her üretimde gereksiz yük olurdu.
+        result = await self.session.execute(
+            select(
+                ArtistIdentity.provider_artist_id,
+                ArtistIdentity.name_at_lookup,
+                ArtistMetadataRow.tags_json,
+            )
+            .join(ArtistMetadataRow, ArtistMetadataRow.mbid == ArtistIdentity.mbid)
+            .where(
+                ArtistIdentity.provider == provider,
+                text(
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements(artist_metadata.tags_json) e "
+                    "WHERE e->>'value' = ANY(:wanted))"
+                ).bindparams(wanted=list(tags)),
+            )
+            # confidence DESC: cache'te ün sinyali yok (Spotify popularity kaldırıldı);
+            # zengin/temiz eşlenmiş metadata en iyi eldeki vekil. Salt id sırası, tavan
+            # kesmesini alfabetik-rastgele bir alt kümeye çeviriyordu. Gerçek ün vekili
+            # (Wikidata sitelink sayısı) Faz 6 süpürme genişletmesine kayıtlı.
+            .order_by(ArtistMetadataRow.confidence.desc(), ArtistIdentity.provider_artist_id)
+            .limit(limit)
+        )
+        rows: list[CachedArtist] = []
+        for provider_artist_id, name, tags_json in result.all():
+            rows.append(
+                CachedArtist(
+                    provider_artist_id=provider_artist_id,
+                    name=name,
+                    tags={t["value"]: t["weight"] for t in (tags_json or [])},
+                )
+            )
+        return rows
 
     async def confidence_by_provider_id(
         self, provider: str, provider_artist_ids: list[str]

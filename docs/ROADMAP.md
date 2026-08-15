@@ -877,6 +877,11 @@ ayarlanacak):**
   uymayan adayı **cezalandırırken** etiketsiz adayı büyük ölçüde **ödüllendiriyor** —
   hızlı yol + süpürme kapsamı yükselttikçe önem azalır ama gerçek dağılımla
   kalibre edilmeli (spec: `2026-08-15-wikidata-hizli-yol-design.md` §1.3).
+- **Benzer-sanatçı tohumlarında ün sinyali yok.** Aday kaynağı (kullanıcı tanımı
+  2026-08-15: "dinlediğine benzer sanatçılardan") cache'i etiketle süzüp zevk
+  kosinüsüyle sıralıyor; ün vekili yalnızca `confidence`. Süpürme, Wikidata sitelink
+  sayısını da saklayacak şekilde genişletilmeli — tohumlar tanınır sanatçılara
+  yaslansın.
 - **Süpürme yazımı toplu değil** (`sweep.py::_write` → `save_identity`/`save_metadata`,
   her satırda 2 ayrı commit). İlk gözetimli koşuda ölçüldü (2026-08-15): tek dilimin
   ~4 bin satırı Supabase gecikmesiyle onlarca dakika sürüyor — WDQS sorgusu değil,

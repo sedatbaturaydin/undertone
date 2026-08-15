@@ -8,7 +8,13 @@ from __future__ import annotations
 import asyncio
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
-from app.services.generation.candidates import CallBudget, candidate_config, collect
+from app.services.generation.candidates import (
+    CallBudget,
+    candidate_config,
+    collect,
+    select_similar_seeds,
+)
+from app.services.metadata.models import CachedArtist
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
 from app.services.spotify.errors import SpotifyUnavailable
@@ -86,6 +92,10 @@ class FakeCatalog:
         ]
 
 
+# Benzer-sanatçı kaynağının tohumu: collect artık aramayı yalnızca tohum verilince yapar.
+SEEDS = [CachedArtist(provider_artist_id="a9", name="Yeni", tags={"punk": 1.0})]
+
+
 def test_budget_counts_and_exhausts() -> None:
     budget = CallBudget(2)
 
@@ -98,7 +108,9 @@ def test_budget_counts_and_exhausts() -> None:
 
 def test_collect_gathers_from_all_sources() -> None:
     catalog = FakeCatalog()
-    result = asyncio.run(collect(catalog, PROFILE, INTENT, budget=CallBudget(60)))
+    result = asyncio.run(
+        collect(catalog, PROFILE, INTENT, budget=CallBudget(59), similar_seeds=SEEDS)
+    )
 
     ids = {t.provider_id for t in result.tracks}
     assert "t-saved" in ids
@@ -124,7 +136,9 @@ def test_collect_reports_budget_exhaustion() -> None:
 def test_failing_source_does_not_drop_others() -> None:
     """Bir kaynağın hatası diğerlerini düşürmemeli (MVP §8.10)."""
     catalog = FakeCatalog(fail_on="saved")
-    result = asyncio.run(collect(catalog, PROFILE, INTENT, budget=CallBudget(60)))
+    result = asyncio.run(
+        collect(catalog, PROFILE, INTENT, budget=CallBudget(59), similar_seeds=SEEDS)
+    )
 
     ids = {t.provider_id for t in result.tracks}
     assert "t-search" in ids
@@ -377,15 +391,21 @@ def test_collect_reaches_all_three_sources_with_realistic_profile() -> None:
     olduğundan yeni sanatçıya açılan tek kapı — hiç çalışmıyordu.
     """
     catalog = RealisticCatalog()
-    budget = CallBudget(60)
-    result = asyncio.run(collect(catalog, realistic_profile(), INTENT, budget=budget))
+    budget = CallBudget(59)
+    seeds = [
+        CachedArtist(provider_artist_id=f"benzer-{i}", name=f"Benzer {i}", tags={"punk": 1.0})
+        for i in range(10)
+    ]
+    result = asyncio.run(
+        collect(catalog, realistic_profile(), INTENT, budget=budget, similar_seeds=seeds)
+    )
 
     assert int(result.stats["from_artist_catalog"]) > 0
     assert int(result.stats["from_saved"]) > 0, "kayıtlı şarkılar kendi payını almalı"
-    assert int(result.stats["from_search"]) > 0, "arama kendi payını almalı"
+    assert int(result.stats["from_similar"]) > 0, "benzer sanatçılar kendi payını almalı"
     assert catalog.saved_calls == 1
-    # Genre başına search_pages_per_genre(2) sorgu: 3 genre × 2 sayfa.
-    assert len(catalog.search_queries) == 6
+    # Tohum başına bir sanatçı araması: similar_call_share(10) tavanı.
+    assert len(catalog.search_queries) == 10
     assert result.stats["budget_exhausted"] is False
 
 
@@ -400,7 +420,7 @@ def test_artist_catalog_share_covers_configured_artist_count() -> None:
     assert (
         int(config["artist_catalog_call_share"])
         + int(config["saved_call_share"])
-        + int(config["search_call_share"])
+        + int(config["similar_call_share"])
         == int(config["max_spotify_calls"])
     )
 
@@ -435,17 +455,6 @@ def test_concurrent_collect_stays_within_budget_and_is_deterministic() -> None:
     assert [t.provider_id for t in first.tracks] == [t.provider_id for t in second.tracks]
     assert first.stats == second.stats
 
-
-def test_search_uses_only_ontology_genre_tags() -> None:
-    """`genre:` filtresine mood/context etiketi gitmemeli: Spotify sessizce boş döner."""
-    catalog = RealisticCatalog()
-    intent = INTENT.model_copy(update={"preferred_genres": ["melancholic", "indie_folk"]})
-    asyncio.run(collect(catalog, realistic_profile(), intent, budget=CallBudget(60)))
-
-    assert "melancholic" not in catalog.search_queries, "mood etiketi ontolojinin genre'ı değil"
-    assert "late_night" not in catalog.search_queries, "context etiketi genre değil"
-    # Sayfalama genre başına search_pages_per_genre sorgu üretir; genre KÜMESİ değişmez.
-    assert list(dict.fromkeys(catalog.search_queries)) == ["indie_folk", "indie_rock", "shoegaze"]
 
 
 def test_track_without_provider_id_is_skipped() -> None:
@@ -527,42 +536,17 @@ def test_semantic_version_stays_a_separate_candidate() -> None:
     assert {"t-first", "t-second"} <= ids
 
 
-def test_search_paginates_per_genre() -> None:
-    """Genre başına search_pages_per_genre sayfa, sayfa dış döngüde: pay biterse
-    önce her genre'nin ilk sayfası alınır (Şubat 2026 limit tavanı 10'a inince
-    prompt kaynağı sayfalamayla genişletildi)."""
-    calls: list[tuple[str, int]] = []
 
-    class RecordingCatalog:
-        async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
-            return []
 
-        async def get_album_tracks(self, album):
-            return []
-
-        async def get_saved_tracks(self, limit: int = 50):
-            return []
-
-        async def search_tracks(self, query, limit: int, *, offset: int = 0):
-            calls.append((query.genre, offset))
-            return []
-
-    profile = UserProfile(
-        taste_vector={"punk": 1.0},
-        artist_tag_vectors={},
-        artist_affinity={},
-        recent_artist_weight={},
-        all_time_artist_weight={},
-        known_track_ids=frozenset(),
-        known_artist_ids=frozenset(),
-    )
-    intent = INTENT.model_copy(update={"preferred_genres": ["punk", "metal", "hard_rock"]})
-
-    asyncio.run(collect(RecordingCatalog(), profile, intent, budget=CallBudget(59)))
-
-    config = candidate_config()
-    limit = int(config["search_limit"])
-    assert calls == [
-        ("punk", 0), ("metal", 0), ("hard_rock", 0),
-        ("punk", limit), ("metal", limit), ("hard_rock", limit),
+def test_select_similar_seeds_ranks_by_taste_and_excludes_profile() -> None:
+    """Tohumlar zevk vektörüne kosinüsle sıralanır; profildeki sanatçı elenir
+    (kullanıcı tanımı 2026-08-15: 'dinlediğine BENZER sanatçılardan')."""
+    cached = [
+        CachedArtist(provider_artist_id="uzak", name="Uzak", tags={"classical": 1.0}),
+        CachedArtist(provider_artist_id="yakin", name="Yakın", tags={"indie_folk": 1.0}),
+        CachedArtist(provider_artist_id="a1", name="Profilde", tags={"indie_folk": 1.0}),
     ]
+
+    seeds = select_similar_seeds(cached, PROFILE, limit=2)
+
+    assert [s.provider_artist_id for s in seeds] == ["yakin", "uzak"]

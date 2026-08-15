@@ -106,6 +106,20 @@ class EnrichmentJobRecord:
 
 
 @dataclass(frozen=True)
+class CachedArtist:
+    """Küresel cache'ten okunmuş sanatçı: benzer-sanatçı aday kaynağının girdisi.
+
+    Kullanıcının dinlediklerine benzeyen sanatçılar bu satırlardan seçilir
+    (spec: kullanıcı tanımı 2026-08-15 — "dinlediği sanatçıya benzer
+    sanatçılardan şarkılar").
+    """
+
+    provider_artist_id: str
+    name: str
+    tags: dict[str, float]
+
+
+@dataclass(frozen=True)
 class SweepState:
     """Wikidata süpürmesinin kaldığı yer (spec 2026-08-15 §4.6). Tek satır."""
 

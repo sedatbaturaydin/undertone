@@ -191,9 +191,13 @@ def test_no_candidates_omits_ratio() -> None:
     assert "tagged_candidate_ratio" not in result.metadata
 
 class SearchOnlyCatalog(FakeCatalog):
-    """Arama kaynağından profil DIŞI bir sanatçının parçasını döndürür."""
+    """Profil DIŞI bir sanatçının parçasını kayıtlılardan döndürür.
 
-    async def search_tracks(self, query, limit: int, *, offset: int = 0):
+    Bu testlerin konusu etiket tamamlama (cache/JIT), aday kaynağı değil; kayıtlılar
+    tohum gerektirmeyen tek profil-dışı kaynak olduğu için oradan enjekte ediliyor.
+    """
+
+    async def get_saved_tracks(self, limit: int = 50):
         return [
             ProviderTrack(
                 provider_id="s1",
@@ -234,6 +238,10 @@ class FakeArtistRepo:
     async def save_metadata_bulk(self, items) -> None:
         for metadata in items:
             await self.save_metadata(metadata)
+
+    async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+        # Benzer-sanatçı tohumu bu testlerin konusu değil; boş dönmesi kaynağı kapatır.
+        return []
 
     # Protocol'ün hat tarafından kullanılmayan metotları; test için ölü uçlar.
     async def known_provider_ids(

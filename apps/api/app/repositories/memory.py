@@ -21,6 +21,7 @@ from app.services.catalog.models import CatalogMatch
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
+    CachedArtist,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
@@ -249,6 +250,30 @@ class InMemoryArtistMetadataRepository:
                 continue
             result[provider_artist_id] = list(metadata.tags)
         return result
+
+    async def artists_matching_tags(
+        self, provider: str, tags: list[str], *, limit: int
+    ) -> list[CachedArtist]:
+        wanted = set(tags)
+        rows: list[CachedArtist] = []
+        for (row_provider, provider_artist_id), resolved in sorted(self._identities.items()):
+            if row_provider != provider or resolved.mbid is None:
+                continue
+            metadata = self._metadata.get(resolved.mbid)
+            if metadata is None or not metadata.tags:
+                continue
+            if not wanted & {t.value for t in metadata.tags}:
+                continue
+            rows.append(
+                CachedArtist(
+                    provider_artist_id=provider_artist_id,
+                    name=resolved.name,
+                    tags={t.value: t.weight for t in metadata.tags},
+                )
+            )
+            if len(rows) >= limit:
+                break
+        return rows
 
     async def confidence_by_provider_id(
         self, provider: str, provider_artist_ids: list[str]

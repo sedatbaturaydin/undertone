@@ -20,10 +20,11 @@ from app.services.generation.candidates import (
     CatalogReader,
     candidate_config,
     collect,
+    select_similar_seeds,
 )
 from app.services.generation.errors import NoListeningData
 from app.services.metadata.jit import jit_enrich
-from app.services.metadata.models import ArtistRef, Tag
+from app.services.metadata.models import ArtistRef, CachedArtist, Tag
 from app.services.metadata.protocols import SpotifyLookupProvider
 from app.services.music.models import ProviderTrack
 from app.services.recommendation.engine import generate_playlist
@@ -117,8 +118,31 @@ async def run(
 
     profile = build_profile(snapshots, tags_by_artist, confidence_by_artist)
 
-    budget = CallBudget(int(candidate_config()["max_spotify_calls"]))
-    collection = await collect(catalog, profile, intent, budget=budget)
+    # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
+    # etiketlerini taşıyan cache sanatçıları arasından zevk vektörüne en yakınlar.
+    # Intent etiketsizse (fallback) süzgeç zevk vektörünün zirvesinden kurulur —
+    # "benzer sanatçı" kavramı prompt'suz da anlamlı.
+    config = candidate_config()
+    similar_seeds: list[CachedArtist] = []
+    if artists is not None:
+        filter_tags = list(
+            dict.fromkeys([*intent.semantic_tags, *intent.preferred_genres])
+        )
+        if not filter_tags:
+            ranked_taste = sorted(profile.taste_vector.items(), key=lambda kv: (-kv[1], kv[0]))
+            filter_tags = [tag for tag, _ in ranked_taste[:5]]
+        if filter_tags:
+            cached = await artists.artists_matching_tags(
+                provider, filter_tags, limit=int(config.get("similar_candidate_pool", 1000))
+            )
+            similar_seeds = select_similar_seeds(
+                cached, profile, limit=int(config.get("similar_artist_count", 10))
+            )
+
+    budget = CallBudget(int(config["max_spotify_calls"]))
+    collection = await collect(
+        catalog, profile, intent, budget=budget, similar_seeds=similar_seeds
+    )
 
     # Profil dışı aday sanatçıların etiketleri küresel cache'te olabilir (süpürme +
     # geçmiş zenginleştirmeler). Çağıranın verdiği sözlükler yalnızca profil
