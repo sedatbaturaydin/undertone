@@ -156,3 +156,19 @@ class EnrichmentJob(Base):
         ),
         Index("ix_enrichment_jobs_claimable", "status", "scheduled_at"),
     )
+
+
+class WikidataSweepState(Base):
+    """Süpürme ilerlemesi; tek satır (id=1). Yarım kalan tur current_slice'tan sürer."""
+
+    __tablename__ = "wikidata_sweep_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_slice: Mapped[int | None] = mapped_column(nullable=True)
+    rows_upserted: Mapped[int] = mapped_column(nullable=False, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

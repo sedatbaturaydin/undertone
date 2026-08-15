@@ -25,6 +25,7 @@ from app.models import (
     ListeningSnapshotItem,
     StreamingConnection,
     User,
+    WikidataSweepState,
 )
 from app.models import (
     ArtistMetadata as ArtistMetadataRow,
@@ -39,6 +40,7 @@ from app.services.metadata.models import (
     ArtistRef,
     EnrichmentJobRecord,
     ResolvedArtist,
+    SweepState,
     Tag,
     TagSource,
 )
@@ -783,6 +785,43 @@ class SqlCatalogMatchRepository:
                     "artist_name": statement.excluded.artist_name,
                     "resolved_at": statement.excluded.resolved_at,
                 },
+            )
+        )
+        await self.session.commit()
+
+
+class SqlSweepStateRepository:
+    """Wikidata süpürmesinin tek satırlık ilerleme durumu (id=1)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get(self) -> SweepState:
+        # Satır yoksa varsayılan değerlerle oluşturulur; çakışırsa dokunulmaz.
+        await self.session.execute(
+            insert(WikidataSweepState)
+            .values(id=1, last_completed_at=None, current_slice=None, rows_upserted=0)
+            .on_conflict_do_nothing(index_elements=[WikidataSweepState.id])
+        )
+        await self.session.commit()
+        result = await self.session.execute(
+            select(WikidataSweepState).where(WikidataSweepState.id == 1)
+        )
+        row = result.scalar_one()
+        return SweepState(
+            last_completed_at=row.last_completed_at,
+            current_slice=row.current_slice,
+            rows_upserted=row.rows_upserted,
+        )
+
+    async def save(self, state: SweepState) -> None:
+        await self.session.execute(
+            update(WikidataSweepState)
+            .where(WikidataSweepState.id == 1)
+            .values(
+                last_completed_at=state.last_completed_at,
+                current_slice=state.current_slice,
+                rows_upserted=state.rows_upserted,
             )
         )
         await self.session.commit()

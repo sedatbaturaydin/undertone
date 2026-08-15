@@ -23,6 +23,7 @@ from app.services.metadata.models import (
     ArtistRef,
     EnrichmentJobRecord,
     ResolvedArtist,
+    SweepState,
     Tag,
 )
 from app.services.music.models import TimeRange
@@ -436,3 +437,16 @@ class InMemoryCatalogMatchRepository:
     async def save(self, provider: str, matches: list[CatalogMatch]) -> None:
         for match in matches:
             self._store[(provider, match.lookup_key)] = match
+
+
+class InMemorySweepStateRepository:
+    """Wikidata süpürmesinin tek satırlık ilerleme durumu; bellek içi karşılık."""
+
+    def __init__(self) -> None:
+        self._state = SweepState(last_completed_at=None, current_slice=None, rows_upserted=0)
+
+    async def get(self) -> SweepState:
+        return self._state
+
+    async def save(self, state: SweepState) -> None:
+        self._state = state

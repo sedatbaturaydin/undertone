@@ -11,7 +11,12 @@ from app.models.generation import (
     GenerationRequest,
 )
 from app.models.listening import ListeningSnapshot, ListeningSnapshotItem
-from app.models.metadata import ArtistIdentity, ArtistMetadata, EnrichmentJob
+from app.models.metadata import (
+    ArtistIdentity,
+    ArtistMetadata,
+    EnrichmentJob,
+    WikidataSweepState,
+)
 from app.models.streaming import StreamingConnection
 from app.models.user import User
 
@@ -27,4 +32,5 @@ __all__ = [
     "ListeningSnapshotItem",
     "StreamingConnection",
     "User",
+    "WikidataSweepState",
 ]

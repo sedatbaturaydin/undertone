@@ -24,6 +24,7 @@ from app.services.metadata.models import (
     ArtistRef,
     EnrichmentJobRecord,
     ResolvedArtist,
+    SweepState,
     Tag,
 )
 from app.services.music.models import TimeRange
@@ -239,3 +240,13 @@ class CatalogMatchRepository(Protocol):
     async def save(self, provider: str, matches: list[CatalogMatch]) -> None:
         """Toplu upsert; `(provider, lookup_key)` çakışmasında satır güncellenir."""
         ...
+
+
+class SweepStateRepository(Protocol):
+    """Wikidata süpürmesinin tek satırlık ilerleme durumu."""
+
+    async def get(self) -> SweepState:
+        """Satır yoksa varsayılanla oluşturur ve döndürür."""
+        ...
+
+    async def save(self, state: SweepState) -> None: ...

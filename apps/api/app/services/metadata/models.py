@@ -8,6 +8,7 @@ implementasyonu değişir (docs/TECH_STACK.md §5.4, §15.23).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -102,3 +103,12 @@ class EnrichmentJobRecord:
     # Sağlayıcının genre listesi; confidence çapraz kontrolü (spec §6) buna dayanıyor.
     # Yalnızca `top_artists` kaynaklı sanatçılarda dolu.
     provider_genres: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SweepState:
+    """Wikidata süpürmesinin kaldığı yer (spec 2026-08-15 §4.6). Tek satır."""
+
+    last_completed_at: datetime | None
+    current_slice: int | None
+    rows_upserted: int
