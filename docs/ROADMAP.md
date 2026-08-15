@@ -892,6 +892,15 @@ ayarlanacak):**
 
 **Bu faza gelenler:**
 
+- **Spotify sözleşme kanaryası.** Şubat 2026 API'si uç bazında `limit` tavanlarını
+  sessizce değiştirdi (`search` ve `artists/{id}/albums` ≤10, `me/tracks` 50 —
+  ölçüm 2026-08-15) ve iki aday kaynağı haftalarca sessizce ölü kaldı (400'ler
+  logger.info'ya yutuldu). Capability probe bağlantı anında yalnızca erişimi ölçüyor;
+  periyodik bir kanarya (renkli uçlara küçük gerçek çağrılar) + kaynak hatalarının
+  WARNING düzeyine çıkarılması bu sınıf sürüklenmeyi günler değil dakikalar içinde
+  gösterir. Ayrıca dev-mode'da `albums` ucunda gözlenen `QUOTA_EXCEEDED` (429) için
+  bütçe/geri çekilme gözden geçirilmeli.
+
 - Mobil testleri (`apps/mobile` `test` script'i şu an placeholder). SecureStore
   adapter'ının testi burada yazılmalı.
 - `app/core/logging.py` ve `app/core/exceptions.py` (`TECH_STACK §3.2` yapısında var,
