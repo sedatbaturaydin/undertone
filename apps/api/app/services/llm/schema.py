@@ -43,8 +43,14 @@ SYSTEM_PROMPT = (
     "- reference_artists / excluded_artists only if the user named them.\n"
     "- playlist_length only if the user asked for a specific track count, "
     "otherwise null.\n"
+    # 2026-08-15: tek tip sert/sakin isteklerde model yükselen eğri üretiyordu ve
+    # sıralama listeye prompt'un TERSİ parçalarla başlıyordu (sert istekte slowcore
+    # açılışı). Eğri ancak kullanıcı bir seyir tarif ettiyse eğimli olmalı.
     "- intensity_curve describes how the playlist's energy should move from "
-    "start to end.\n"
+    "start to end. For a uniformly intense or uniformly calm request use a FLAT "
+    "curve at the matching level (aggressive -> flat around 0.8-0.9, calm -> "
+    "flat around 0.2-0.3); use rising or falling shapes only when the user "
+    "describes a progression.\n"
     "- discovery_ratio is how much the user wants unfamiliar music; "
     "familiarity_ratio how much they want familiar music."
 )
