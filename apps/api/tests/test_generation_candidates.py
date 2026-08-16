@@ -676,25 +676,41 @@ def test_select_similar_seeds_ranks_by_taste_and_excludes_profile() -> None:
 
 def test_quota_exceeded_trips_circuit_breaker() -> None:
     """İlk QUOTA_EXCEEDED'dan sonra kalan sanatçı çağrıları İPTAL edilir: kota
-    Retry-After ile geçmiyor, her deneme tazeliyor (canlı gözlem 2026-08-16)."""
+    Retry-After ile geçmiyor, her deneme tazeliyor (canlı gözlem 2026-08-16).
+
+    Tahsis BİLİNÇLİ olarak `default_alloc()` yerine elle veriliyor: gerçek
+    `source_budget(0.5, reference_count=0)` deep_cut'a yalnızca 5 sanatçılık pay
+    ayırıyor, yani en fazla 5 `albums:` çağrısı hiçbir zaman aşılamıyor ve
+    `len(album_calls) <= 6` iddiası devre kesici kırılsa (ör. `quota.is_set()`
+    kontrolü silinse) BİLE koşulsuz doğru kalıyordu (inceleme bulgusu). Burada
+    deep_cut'a TÜM bütçe (48 çağrı = 12 sanatçı) veriliyor ki devre kesici
+    çalışmazsa test gerçekten patlasın.
+    """
 
     class QuotaCatalog(FakeCatalog):
         async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
             self.calls.append(f"albums:{artist_id}")
             raise SpotifyQuotaExceeded("kota")
 
+    allocations = {
+        "saved": 0,
+        "reference_artist": 0,
+        "deep_cut": 48,
+        "reference_neighbor": 0,
+        "taste_neighbor": 0,
+        "wildcard": 0,
+    }
     catalog = QuotaCatalog()
     result = asyncio.run(
         collect(
             catalog, realistic_profile(), INTENT,
             budget=CallBudget(59),
-            allocations=default_alloc(),
-            taste_seeds=SEEDS,
+            allocations=allocations,
         )
     )
 
     album_calls = [c for c in catalog.calls if c.startswith("albums:")]
-    # fetch_concurrency(5) kadar çağrı uçuşta olabilir; deep_cut payının karşıladığı
-    # sanatçıların tamamı denenmemeli.
-    assert len(album_calls) <= 6, f"devre kesici çalışmadı: {len(album_calls)} çağrı"
+    # 12 sanatçı karşılanabilir (48 // 4) ama fetch_concurrency=5 kadarı uçuşta
+    # olabilir; devre kesici çalışıyorsa 12'nin çok altında kalmalı.
+    assert len(album_calls) <= 5, f"devre kesici çalışmadı: {len(album_calls)} çağrı"
     assert result.stats["quota_exhausted"] is True
