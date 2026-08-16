@@ -15,6 +15,7 @@ from app.schemas.generation import PlaylistItem
 from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot
 from app.services.catalog.matching import extract_version_signals
+from app.services.generation.budget import source_budget
 from app.services.generation.candidates import (
     CallBudget,
     CatalogReader,
@@ -133,6 +134,13 @@ async def run(
                 for tag, weight in artist.tags.items():
                     reference_vector[tag] = max(reference_vector.get(tag, 0.0), weight)
 
+    # Tahsis (V2 spec §9): tohum limiti buna bağlı olduğundan seçim bloğunun ÜSTÜNDE
+    # hesaplanıyor — sabit similar_artist_count yerine discovery_ratio'ya göre kaynak
+    # başına çağrı sayısı.
+    allocations = source_budget(
+        intent.discovery_ratio, reference_count=len(reference_ids), config=config
+    )
+
     # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
     # etiketlerini taşıyan cache sanatçıları arasından çapa vektörüne en yakınlar.
     # Çapa: referans varsa referans vektörü, yoksa zevk vektörü. Intent etiketsizse
@@ -154,7 +162,7 @@ async def run(
             similar_seeds = select_similar_seeds(
                 cached,
                 profile,
-                limit=int(config.get("similar_artist_count", 10)),
+                limit=allocations["reference_neighbor"] + allocations["taste_neighbor"],
                 anchor=reference_vector or None,
             )
 
@@ -164,8 +172,12 @@ async def run(
         profile,
         intent,
         budget=budget,
-        similar_seeds=similar_seeds,
-        priority_artist_ids=reference_ids or None,
+        allocations=allocations,
+        # Geçiş durumu (Task 3'e kadar): tek komşu listesi bugünkü gibi çapaya göre
+        # tek kaynaktan verilir; wildcard tohumları Task 3'te seçilecek.
+        taste_seeds=None if reference_vector else similar_seeds,
+        reference_seeds=similar_seeds if reference_vector else None,
+        reference_artist_ids=reference_ids or None,
     )
 
     # Profil dışı aday sanatçıların etiketleri küresel cache'te olabilir (süpürme +

@@ -20,8 +20,11 @@ from app.api.dependencies import get_spotify_token_manager, get_wikidata_lookup
 from app.api.v1 import generations as generations_module
 from app.main import app
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.generation.budget import source_budget
+from app.services.generation.candidates import candidate_config
 from app.services.metadata.errors import MetadataUnavailable
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
+from app.services.recommendation.config import scoring_config
 from app.services.spotify.errors import SpotifyNotConnected, SpotifyReauthRequired
 from tests.conftest import TEST_USER_ID
 from tests.test_metadata_jit import FakeLookup
@@ -30,12 +33,27 @@ from tests.test_metadata_jit import FakeLookup
 # hattın kalite mantığı orada test edildi, burada sadece kablolama doğrulanıyor.
 
 
-# Sanatçı sayısı `max_tracks_per_artist` (2) ile birlikte playlist'in matematiksel
-# tavanını belirliyor: 10 sanatçı × 2 = 20. Tavan istenen uzunlukların (12, 15)
-# ÜSTÜNDE olmak zorunda — tek sanatçılı sahte katalogla tavan 2'ye iniyor ve
-# "playlist_length motora ulaştı mı" sorusunu hiçbir iddia doğrulayamıyordu.
+# Bu sahte katalogda kayıtlı/arama kaynakları KASITLI boş (get_saved_tracks,
+# search_tracks): tavanı yalnızca deep-cut sanatçı sayısı belirliyor. Aşama 3'ten
+# (V2 spec §9) beri bu sayı ARTIST_COUNT'tan değil, source_budget(discovery_ratio)'nın
+# deep_cut tahsisinden geliyor — sabit "ARTIST_COUNT × 2" tavanı artık yanlış.
 ARTIST_COUNT = 10
-PLAYLIST_CEILING = ARTIST_COUNT * 2
+
+
+def _deep_cut_ceiling(discovery_ratio: float) -> int:
+    """Bu testlerin sahte kataloğuyla erişilebilir azami playlist uzunluğu.
+
+    `collect` deep_cut payını `capacity // per_artist_cost` sanatçıya böler
+    (bkz. `candidates.py`); her sanatçı `max_tracks_per_artist` kotasına kadar
+    parça verebilir. Tavan bu ikisinin çarpımı — istenen uzunluk bunun ALTINDA
+    kalmalı, yoksa "playlist_length motora ulaştı mı" iddiası boş kalır.
+    """
+    config = candidate_config()
+    allocations = source_budget(discovery_ratio, reference_count=0, config=config)
+    per_artist_cost = 1 + int(config["albums_per_artist"])
+    affordable_artists = min(allocations["deep_cut"] // per_artist_cost, ARTIST_COUNT)
+    max_tracks_per_artist = int(scoring_config()["diversity"]["max_tracks_per_artist"])
+    return affordable_artists * max_tracks_per_artist
 
 
 class FakeCatalog:
@@ -111,19 +129,26 @@ def spotify_ready(monkeypatch: pytest.MonkeyPatch, repos) -> Iterator[None]:
 def test_create_generation_returns_real_playlist(
     client: TestClient, auth_headers: dict[str, str], spotify_ready: None
 ) -> None:
+    # fallback_intent discovery_ratio'yu SABİT 0.3 veriyor (bu prompt interpreter'sız
+    # düşüyor) → tavan _deep_cut_ceiling(0.3); istenen uzunluk bunun altında kalmalı.
+    requested_length = 10
+    assert requested_length < _deep_cut_ceiling(0.3)
     resp = client.post(
         "/api/v1/generations",
         headers=auth_headers,
-        json={"prompt": "Gece yürüyüşü için hüzünlü ama karanlık olmayan", "playlist_length": 15},
+        json={
+            "prompt": "Gece yürüyüşü için hüzünlü ama karanlık olmayan",
+            "playlist_length": requested_length,
+        },
     )
     assert resp.status_code == 201
     body = resp.json()
     assert body["status"] == "completed"
     assert body["is_stub"] is False
     assert body["playlist"] is not None
-    # Kesin eşitlik: istenen 15, sahte kataloğun tavanı 20. "> 0" iddiası
+    # Kesin eşitlik: istenen değer tavanın altında kalıyor. "> 0" iddiası
     # `playlist_length` motora hiç geçmese de geçerdi.
-    assert len(body["playlist"]["items"]) == 15
+    assert len(body["playlist"]["items"]) == requested_length
     assert body["playlist"]["items"][0]["position"] == 1
     # Gerçek hat her zaman bir sağlayıcı parça kimliği taşır; stub bunu None bırakırdı.
     assert body["playlist"]["items"][0]["provider_track_id"] is not None
@@ -265,7 +290,9 @@ def test_generation_with_interpreter_stores_llm_intent(
                 intensity_curve=IntensityCurve(
                     start=0.2, end=0.6, shape=IntensityShape.gradual_rise
                 ),
-                discovery_ratio=0.5,
+                # 0.0: deep_cut payı azami düzeyde ki tavan (_deep_cut_ceiling) 12'nin
+                # rahatça üstünde kalsın.
+                discovery_ratio=0.0,
                 preferred_genres=[],
                 excluded_genres=[],
                 reference_artists=[],
@@ -287,10 +314,11 @@ def test_generation_with_interpreter_stores_llm_intent(
     assert body["parsed_intent"]["source"] == "openai"
     assert body["parsed_intent"]["semantic_tags"] == {"melancholic": 0.9}
     # Intent'in uzunluğu hatta da geçiyor (kullanıcı prompt'ta sayı verdiyse kazanır).
-    # Havuzun tavanı 20 olduğundan 12 gerçekten intent'ten geliyor: fallback (25) ya da
-    # geçmeyen bir uzunluk 20 verirdi.
+    # Tavan (discovery_ratio=0.0 → _deep_cut_ceiling) 12'nin üstünde olduğundan 12
+    # gerçekten intent'ten geliyor: fallback (25) ya da tavana çarpan bir uzunluk
+    # başka bir değer verirdi.
     assert len(body["playlist"]["items"]) == 12
-    assert PLAYLIST_CEILING > 12, "tavan istenen uzunluğun üstünde olmalı, yoksa iddia boş"
+    assert _deep_cut_ceiling(0.0) > 12, "tavan istenen uzunluğun üstünde olmalı, yoksa iddia boş"
 
 
 def test_pipeline_metadata_is_logged_without_personal_data(
@@ -313,7 +341,7 @@ def test_pipeline_metadata_is_logged_without_personal_data(
     for key in (
         "spotify_calls",
         "budget_exhausted",
-        "from_artist_catalog",
+        "from_deep_cut",
         "candidate_count",
         "tagged_candidate_ratio",
     ):
