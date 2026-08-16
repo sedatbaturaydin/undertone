@@ -5,8 +5,8 @@ burada DB veya ağ yok.
 
 Zaman sönümü uygulanmıyor. DESIGN_NOTES §8.2 `exp(-lambda*days)` öneriyor ama
 snapshot'ların yalnızca `recently_played` öğelerinde `played_at` var; top listelerinde
-sinyal zaten rank ağırlığı (2B'nin `_rank_weight`'i). Dönemsellik `short_term` /
-`long_term` ayrımıyla yakalanıyor — recency_relevance'ın tanımı da bu (DESIGN_NOTES §1.4).
+sinyal zaten rank ağırlığı (2B'nin `_rank_weight`'i). Recency skor bileşeni Aşama 2'de
+kaldırıldı; dönemsellik ileride current-taste kavramına taşınacak (V2 spec §6).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from collections.abc import Iterable
 
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.metadata.models import Tag
-from app.services.music.models import TimeRange
 from app.services.recommendation.models import UserProfile
 from app.services.recommendation.vectors import normalize_vector
 
@@ -35,8 +34,6 @@ def build_profile(
 ) -> UserProfile:
     taste: dict[str, float] = {}
     affinity: dict[str, float] = {}
-    recent: dict[str, float] = {}
-    all_time: dict[str, float] = {}
     known_tracks: set[str] = set()
     known_artists: set[str] = set()
     artist_vectors: dict[str, dict[str, float]] = {}
@@ -51,11 +48,6 @@ def build_profile(
                 # En güçlü sinyal kazanıyor: sanatçı bir aralıkta kuyrukta, başka
                 # aralıkta zirvede olabilir.
                 affinity[artist_id] = max(affinity.get(artist_id, 0.0), item.weight)
-
-                if snapshot.time_range is TimeRange.short_term:
-                    recent[artist_id] = max(recent.get(artist_id, 0.0), item.weight)
-                elif snapshot.time_range is TimeRange.long_term:
-                    all_time[artist_id] = max(all_time.get(artist_id, 0.0), item.weight)
 
                 tags = tags_by_artist.get(artist_id)
                 if not tags:
@@ -74,8 +66,6 @@ def build_profile(
         taste_vector=normalize_vector(taste),
         artist_affinity=affinity,
         artist_tag_vectors=artist_vectors,
-        recent_artist_weight=recent,
-        all_time_artist_weight=all_time,
         known_track_ids=frozenset(known_tracks),
         known_artist_ids=frozenset(known_artists),
     )

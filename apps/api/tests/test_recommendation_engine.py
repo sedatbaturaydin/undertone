@@ -48,8 +48,6 @@ PROFILE = UserProfile(
     taste_vector={"calm": 1.0},
     artist_affinity={"a0": 1.0},
     artist_tag_vectors={"a0": {"calm": 1.0}},
-    recent_artist_weight={"a0": 1.0},
-    all_time_artist_weight={"a0": 1.0},
     known_track_ids=frozenset({"t0"}),
     known_artist_ids=frozenset({"a0"}),
 )

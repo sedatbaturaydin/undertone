@@ -68,8 +68,6 @@ PROFILE = UserProfile(
         "dacus": {"indie_rock": 1.0, "melancholic": 0.6},
         "mitski": {"indie_rock": 1.0, "intimate": 0.8, "nostalgic": 0.5},
     },
-    recent_artist_weight={"bridgers": 1.0, "dacus": 0.5},
-    all_time_artist_weight={"bridgers": 0.8, "mitski": 1.0},
     known_track_ids=frozenset({"indie1", "indie3"}),
     known_artist_ids=frozenset({"bridgers", "dacus", "mitski"}),
 )

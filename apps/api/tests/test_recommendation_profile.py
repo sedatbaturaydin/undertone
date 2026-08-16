@@ -1,6 +1,6 @@
 """Snapshot'lardan kullanıcı profili.
 
-Profil motorun en yüksek ağırlıklı sinyalinin (taste_similarity 0.35) girdisi; burada
+Profil motorun en yüksek ağırlıklı sinyalinin (taste_fit 0.45 (taban)) girdisi; burada
 yapılan bir hata her skoru sessizce kaydırır. Rank ağırlıkları, short/long term ayrımı
 ve etiketsiz sanatçının atlanması bu yüzden ayrı ayrı sabitleniyor.
 """
@@ -95,21 +95,14 @@ def test_affinity_takes_max_across_snapshots() -> None:
     assert profile.artist_affinity["a1"] == pytest.approx(1.0)
 
 
-def test_recent_and_all_time_weights_are_separate() -> None:
-    """recency_relevance bu ikisinin oranı; karışırlarsa bileşen anlamsızlaşır."""
-    profile = build_profile(
-        [
-            artist_snapshot(TimeRange.short_term, ["a1"]),
-            artist_snapshot(TimeRange.long_term, ["a2"]),
-        ],
-        TAGS,
-        CONF,
-    )
+def test_profile_has_no_dead_recency_fields() -> None:
+    """Aşama 2 (V2 spec §12): recency skordan çıktı; alanlar da ölü kalmasın.
+    Recency ileride current-taste kavramıyla dönecek (spec §6) — o gün yeniden
+    tasarlanır, bugün taşınmaz."""
+    profile = build_profile([], {}, {})
 
-    assert profile.recent_artist_weight.get("a1", 0) > 0
-    assert profile.recent_artist_weight.get("a2", 0) == 0
-    assert profile.all_time_artist_weight.get("a2", 0) > 0
-    assert profile.all_time_artist_weight.get("a1", 0) == 0
+    assert not hasattr(profile, "recent_artist_weight")
+    assert not hasattr(profile, "all_time_artist_weight")
 
 
 def test_artists_without_tags_are_skipped_in_vector_but_kept_in_affinity() -> None:

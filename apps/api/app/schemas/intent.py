@@ -41,7 +41,7 @@ class PromptIntent(BaseModel):
     # LLM şemasının enum'u, savunma olarak da schema.py'nin dönüşümü garanti eder.
     semantic_tags: dict[str, float]
     # V2 spec §4.3 soft negatif: "ama dramatik olmasın". Sert dışlamanın
-    # (excluded_*) aksine adayı elemez, prompt_similarity'den düşer. Default boş:
+    # (excluded_*) aksine adayı elemez, prompt_fit'ten düşer. Default boş:
     # eski parsed_intent_json kayıtları alansız parse olmalı.
     negative_semantics: dict[str, float] = Field(default_factory=dict)
     intensity_curve: IntensityCurve
