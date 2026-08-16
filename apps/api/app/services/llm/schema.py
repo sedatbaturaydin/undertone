@@ -30,15 +30,13 @@ SYSTEM_PROMPT = (
     "- Never invent artists or exclusions the user did not express.\n"
     "- semantic_tags weights are in [0,1] and mean how central that quality is "
     "to the request.\n"
-    # 2026-08-15: mood-only isteklerde preferred_genres boş kalıyordu ve aday
-    # havuzunu prompt'a bağlayan tek kaldıraç (genre araması) hiç ateşlenmiyordu;
-    # iki zıt prompt aynı 25 parçayı üretti. Çıkarım bilinçli olarak yalnızca
-    # preferred_genres için serbest — sanatçı ve dışlama hâlâ icat edilemez.
-    "- preferred_genres: include genres the user named, and otherwise infer up "
-    "to 3 genres from the allowed list that clearly fit the requested mood and "
-    "energy (e.g. aggressive or energetic -> punk, hard_rock, metal; calm or "
-    "acoustic -> folk, indie_folk, ambient). Leave it empty only when the "
-    "request carries no stylistic signal at all.\n"
+    # 2026-08-16 (V2 spec §2.2): mood -> genre cikarimi kaldirildi. 2026-08-15'te
+    # genre aramasini beslemek icin eklenmisti; o kaynak kalkti (98103b9) ve boslugu
+    # benzer-sanatci tohumlari + JIT etiketleme dolduruyor. Cikarim "agresif ama
+    # metal istemiyorum" gibi isteklere yanlis genre enjekte ediyordu.
+    "- preferred_genres: only genres the user explicitly named. Do NOT infer "
+    "genres from mood or energy; a mood word (aggressive, calm, dreamy) is not "
+    "a genre. Leave the list empty when the user names no genre.\n"
     "- excluded_genres only if the user explicitly ruled a style out.\n"
     # 2026-08-16: kullanıcı kısaltma yazıyor ("bcnr") ve ad çözümü birebir eşleşme
     # kullandığı için referans boşa düşüyordu; ayrıca şarkı adları sanatçı sanılıyordu.

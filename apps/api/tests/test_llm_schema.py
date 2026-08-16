@@ -83,6 +83,17 @@ def test_system_prompt_mentions_both_languages() -> None:
     assert "Turkish" in SYSTEM_PROMPT and "English" in SYSTEM_PROMPT
 
 
+def test_system_prompt_forbids_genre_inference() -> None:
+    """V2 spec §2.2/§4.2: genre yalnızca explicit. CI gerçek LLM'i çağıramadığı için
+    tripwire metin iddiası — çıkarım talimatı geri gelirse bu test kırılsın.
+
+    Çıkarım 2026-08-15'te genre aramasını beslemek için eklenmişti; o kaynak kalktı
+    (98103b9) ve boşluğu benzer-sanatçı tohumları + JIT etiketleme dolduruyor.
+    Motor tarafındaki regresyon bekçisi: test_calm_and_aggressive_prompts_differ."""
+    assert "only genres the user explicitly named" in SYSTEM_PROMPT
+    assert "infer up to 3 genres" not in SYSTEM_PROMPT
+
+
 # --- Dönüşüm ve savunma --------------------------------------------------------------
 
 
