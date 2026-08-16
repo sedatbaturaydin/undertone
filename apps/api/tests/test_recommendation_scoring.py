@@ -250,6 +250,33 @@ def test_score_all_is_deterministic_and_sorted() -> None:
     assert [s.score for s in first] == [s.score for s in second]
 
 
+def test_prompt_weights_scale_continuously_with_strength() -> None:
+    """V2 spec §5: 0.7 eşiği kalktı. 0.69 ve 0.71 ağırlıklı iki istek neredeyse aynı
+    skoru üretmeli — eski ikili anahtar burada 0.30->0.50'lik prompt sıçraması yapardı.
+
+    Tek etiketli wanted vektöründe kosinüs ağırlıktan bağımsız 1.0; skor farkı yalnızca
+    ağırlık setinden gelir, bu yüzden iddia doğrudan süreksizliği ölçer."""
+    prompt_track = track(artist_id="yeni", tags={"aggressive": 1.0})
+
+    just_below = score_track(prompt_track, PROFILE, intent(semantic_tags={"aggressive": 0.69}))
+    just_above = score_track(prompt_track, PROFILE, intent(semantic_tags={"aggressive": 0.71}))
+
+    assert abs(just_above.score - just_below.score) < 0.02
+
+
+def test_full_strength_intent_reaches_strong_weight_set() -> None:
+    """strength=1.0 karışımın strong ucudur: kalibre edilmiş uç değerler korunur."""
+    prompt_track = track(artist_id="yeni", tags={"aggressive": 1.0, "metal": 1.0})
+    taste_track = track(artist_id="a1", tags={"melancholic": 1.0, "calm": 0.5})
+
+    strong = intent(semantic_tags={"aggressive": 1.0})
+
+    assert (
+        score_track(prompt_track, PROFILE, strong).score
+        > score_track(taste_track, PROFILE, strong).score
+    )
+
+
 def test_strong_intent_uses_prompt_heavy_weights() -> None:
     """Açık ve güçlü istekte (herhangi bir tag >= 0.7) prompt ağırlığı 0.45'e çıkar:
     canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli' ilkesini

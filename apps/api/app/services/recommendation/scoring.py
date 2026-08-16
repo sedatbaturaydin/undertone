@@ -101,21 +101,19 @@ def discovery_fit(track: CandidateTrack, profile: UserProfile, intent: PromptInt
 
 
 def _weights_for(intent: PromptIntent, config: dict) -> dict:
-    """Açık ve güçlü istekte prompt-ağırlıklı set.
+    """Prompt gücüyle taban ve strong setleri arasında sürekli karışım (V2 spec §5).
 
-    Canlı A/B (2026-08-15): 0.30'luk prompt payı "açık istek pasif sinyalden
-    değerli" ilkesini taşıyamadı — güçlü bir "sert agresif" isteğinde listenin
-    17/25'i profil çekirdeği kaldı. Kullanıcı herhangi bir niteliği yüksek
-    ağırlıkla (>= strong_intent_min_weight) ifade ettiyse prompt 0.45'e çıkar;
-    fallback/belirsiz isteklerde temel set korunur.
+    Eski >= 0.7 anahtarı kaldırıldı: 0.69 ile 0.71 arasında ağırlık setinin sıçraması
+    kalibre edilemez bir süreksizlikti ve merge edilmiş referans etiketleri onu
+    yanlışlıkla tetikleyebiliyordu. Güç = en yüksek semantic tag ağırlığı; iki uç
+    (taban, strong) canlı A/B ile kalibre edilmiş değerler olarak korunuyor.
     """
     strong = config.get("weights_strong_intent")
+    base = config["weights"]
     if not strong or not intent.semantic_tags:
-        return config["weights"]
-    threshold = config.get("strong_intent_min_weight", 0.7)
-    if max(intent.semantic_tags.values()) >= threshold:
-        return strong
-    return config["weights"]
+        return base
+    strength = max(intent.semantic_tags.values())
+    return {name: value + strength * (strong[name] - value) for name, value in base.items()}
 
 
 def reference_fit(track: CandidateTrack, reference_vector: dict[str, float]) -> float:

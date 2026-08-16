@@ -1,7 +1,7 @@
 {
   "version": 1,
   "description": "Öneri motorunun ağırlıkları ve eşikleri. Kodda sabit DEĞİL: DESIGN_NOTES §1.7 bu değerlerin golden dataset üzerinde kalibre edilmesini şart koşuyor. reference.fit_share (2026-08-16, V2 spec §15): referans sanatçı vektörü artık prompt'a karıştırılmıyor; bağımsız reference_fit bileşeni toplam ağırlığın bu payını alır, kalan bileşenler (1-pay) ile ölçeklenir.",
-  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1. weights_strong_intent (2026-08-15): kullanici acik ve guclu bir istek yazdiginda (herhangi bir semantic_tag agirligi >= strong_intent_min_weight) prompt_similarity 0.45'e cikar, zevk/asinalik geriler - canli A/B'de 0.30, 'acik istek pasif sinyalden degerli' ilkesini tasiyamadi (listenin 17/25'i profil cekirdegi kaldi).",
+  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1. weights_strong_intent (2026-08-15): kullanici acik ve guclu bir istek yazdiginda (herhangi bir semantic_tag agirligi >= strong_intent_min_weight) prompt_similarity 0.45'e cikar, zevk/asinalik geriler - canli A/B'de 0.30, 'acik istek pasif sinyalden degerli' ilkesini tasiyamadi (listenin 17/25'i profil cekirdegi kaldi). strong_intent_min_weight kaldirildi (2026-08-16, V2 spec §5): ikili anahtar yerine strength = max(tag agirligi) ile taban-strong dogrusal karisim.",
   "reference": {
     "fit_share": 0.2
   },
@@ -40,6 +40,5 @@
     "artist_affinity": 0.1,
     "recency_relevance": 0.05,
     "discovery_fit": 0.15
-  },
-  "strong_intent_min_weight": 0.7
+  }
 }
