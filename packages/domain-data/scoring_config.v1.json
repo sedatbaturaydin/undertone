@@ -22,7 +22,8 @@
     "neutral_recency": 0.5
   },
   "prompt": {
-    "preferred_genre_weight": 0.5
+    "preferred_genre_weight": 0.5,
+    "inferred_semantic_multiplier": 0.35
   },
   "diversity": {
     "mmr_lambda": 0.72,

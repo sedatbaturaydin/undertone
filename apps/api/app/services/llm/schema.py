@@ -17,6 +17,7 @@ from functools import lru_cache
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
 from app.services.llm.errors import LLMResponseInvalid
 from app.services.metadata.ontology import canonical_tags, load_ontology, normalize
+from app.services.recommendation.config import scoring_config
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,9 @@ SYSTEM_PROMPT = (
     "- Never invent artists or exclusions the user did not express.\n"
     "- semantic_tags weights are in [0,1] and mean how central that quality is "
     "to the request.\n"
+    "- Each semantic tag carries source: 'explicit' when the user literally "
+    "expressed that quality, 'inferred' when you are adding an association. "
+    "Inferred tags are discounted downstream, so do not inflate their weights.\n"
     # 2026-08-16 (V2 spec §2.2): mood -> genre cikarimi kaldirildi. 2026-08-15'te
     # genre aramasini beslemek icin eklenmisti; o kaynak kalkti (98103b9) ve boslugu
     # benzer-sanatci tohumlari + JIT etiketleme dolduruyor. Cikarim "agresif ama
@@ -78,8 +82,11 @@ def intent_json_schema() -> dict:
                     "properties": {
                         "tag": {"type": "string", "enum": sorted(canonical_tags())},
                         "weight": {"type": "number"},
+                        # V2 spec §4.1: kullanıcının yazdığı ile modelin eklediği
+                        # çağrışım ayrışsın diye zorunlu alan.
+                        "source": {"type": "string", "enum": ["explicit", "inferred"]},
                     },
-                    "required": ["tag", "weight"],
+                    "required": ["tag", "weight", "source"],
                 },
             },
             "intensity_curve": {
@@ -134,6 +141,7 @@ def _canonical_tag(raw_tag: str) -> str | None:
 
 
 def _tags_to_dict(items: object) -> dict[str, float]:
+    multiplier = float(scoring_config()["prompt"]["inferred_semantic_multiplier"])
     tags: dict[str, float] = {}
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
@@ -146,6 +154,10 @@ def _tags_to_dict(items: object) -> dict[str, float]:
             logger.warning("Ontology dışı etiket atıldı: %s", raw_tag)
             continue
         weight = _clamp(item.get("weight"))
+        # İskonto parse'ta (V2 spec §4.1): PromptIntent düz dict kalır. Alan yoksa
+        # explicit varsayılır — eski kayıtların davranışı değişmesin.
+        if item.get("source") == "inferred":
+            weight *= multiplier
         # Yinelenen etikette en yüksek ağırlık kazanır (spec §4 sapma 3).
         tags[canonical] = max(tags.get(canonical, 0.0), weight)
     return tags

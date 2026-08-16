@@ -18,8 +18,8 @@ from app.services.metadata.ontology import canonical_tags, load_ontology
 def valid_raw(**overrides) -> dict:
     raw = {
         "semantic_tags": [
-            {"tag": "melancholic", "weight": 0.85},
-            {"tag": "slowcore", "weight": 0.6},
+            {"tag": "melancholic", "weight": 0.85, "source": "explicit"},
+            {"tag": "slowcore", "weight": 0.6, "source": "explicit"},
         ],
         "intensity_curve": {"start": 0.2, "end": 0.55, "shape": "gradual_rise"},
         "discovery_ratio": 0.4,
@@ -175,3 +175,53 @@ def test_missing_required_field_raises_invalid() -> None:
 def test_non_dict_raises_invalid() -> None:
     with pytest.raises(LLMResponseInvalid):
         to_prompt_intent(["liste"], default_length=25)  # type: ignore[arg-type]
+
+
+# --- Semantic tag source ayrımı (V2 spec §4.1) -----------------------------------------------
+
+
+def test_semantic_tag_schema_requires_source() -> None:
+    item = intent_json_schema()["properties"]["semantic_tags"]["items"]
+
+    assert item["properties"]["source"]["enum"] == ["explicit", "inferred"]
+    assert "source" in item["required"]
+
+
+def test_inferred_tag_weight_is_discounted() -> None:
+    """V2 spec §4.1: model'in eklediği çağrışım, kullanıcının yazdığıyla aynı güçte
+    olamaz. İskonto parse'ta: PromptIntent düz dict kalır, motor source taşımaz."""
+    from app.services.recommendation.config import scoring_config
+
+    multiplier = scoring_config()["prompt"]["inferred_semantic_multiplier"]
+    raw = valid_raw(
+        semantic_tags=[
+            {"tag": "melancholic", "weight": 0.9, "source": "explicit"},
+            {"tag": "dreamy", "weight": 0.8, "source": "inferred"},
+        ]
+    )
+
+    intent = to_prompt_intent(raw, default_length=25)
+
+    assert intent.semantic_tags["melancholic"] == pytest.approx(0.9)
+    assert intent.semantic_tags["dreamy"] == pytest.approx(0.8 * multiplier)
+
+
+def test_missing_source_defaults_to_explicit() -> None:
+    """Savunma: eski kayıtlı yanıtlarda source yok; explicit varsaymak bugünkü
+    davranışı (tam ağırlık) korur."""
+    raw = valid_raw(semantic_tags=[{"tag": "calm", "weight": 0.8}])
+
+    assert to_prompt_intent(raw, default_length=25).semantic_tags == {"calm": 0.8}
+
+
+def test_duplicate_tag_keeps_max_after_discount() -> None:
+    """Yinelenen etikette max, iskonto SONRASI ağırlıkla seçilir: inferred 1.0 (->0.35)
+    explicit 0.5'e yenilmeli."""
+    raw = valid_raw(
+        semantic_tags=[
+            {"tag": "calm", "weight": 1.0, "source": "inferred"},
+            {"tag": "calm", "weight": 0.5, "source": "explicit"},
+        ]
+    )
+
+    assert to_prompt_intent(raw, default_length=25).semantic_tags == {"calm": 0.5}
