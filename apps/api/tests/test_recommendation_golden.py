@@ -84,8 +84,6 @@ def make_intent(**overrides) -> PromptIntent:
         "semantic_tags": {},
         "intensity_curve": IntensityCurve(start=0.3, end=0.6, shape=IntensityShape.gradual_rise),
         "discovery_ratio": 0.3,
-        "familiarity_ratio": 0.7,
-        "contexts": [],
         "preferred_genres": [],
         "excluded_genres": [],
         "reference_artists": [],
@@ -97,13 +95,14 @@ def make_intent(**overrides) -> PromptIntent:
     return PromptIntent(**base)
 
 
-def run(intent: PromptIntent, length: int = 8) -> list[str]:
+def run(intent: PromptIntent, length: int = 8, reference_vector: dict | None = None) -> list[str]:
     result = generate_playlist(
         RecommendationRequest(
             user_profile=PROFILE,
             prompt_intent=intent,
             candidates=CANDIDATES,
             playlist_length=length,
+            reference_vector=reference_vector or {},
         )
     )
     return [s.track.provider_track_id for s in result.tracks]
@@ -176,6 +175,32 @@ def test_excluded_artist_never_appears() -> None:
     picked = run(make_intent(semantic_tags={"melancholic": 1.0}, excluded_artists=["bridgers"]))
 
     assert "indie1" not in picked and "indie2" not in picked
+
+
+def test_negative_semantics_change_ranking_in_engine() -> None:
+    """Sert istek + "metal olmasın": metal parçalar listenin başından çekilmeli.
+
+    Eğri kasıtlı olarak flat/yüksek (0.85 sabit): varsayılan gradual_rise(0.3->0.6)
+    kullanılsaydı metal'in track_intensity'si (~0.92) eğrinin ulaştığı en yüksek
+    hedeften zaten uzak kalır, `sequence()` onu skorlamadan BAĞIMSIZ olarak listenin
+    kuyruğuna iterdi — iddia hiçbir şey kanıtlamazdı (negatif hiç uygulanmasa bile
+    geçerdi; ilk incelemede tam da bu tespit edildi). Flat/yüksek eğride metal'in
+    intensity'si hedefe zaten yakın, yani başta kalışı/çekilişi yalnızca
+    prompt_similarity'deki negatif cezaya bağlı.
+    """
+    curve = IntensityCurve(start=0.85, end=0.85, shape=IntensityShape.flat)
+    base = run(make_intent(semantic_tags={"aggressive": 0.8}, intensity_curve=curve))
+    negated = run(
+        make_intent(
+            semantic_tags={"aggressive": 0.8},
+            negative_semantics={"metal": 1.0},
+            intensity_curve=curve,
+        )
+    )
+
+    assert {"metal1", "metal2"} & set(base[:4])
+    assert not ({"metal1", "metal2"} & set(negated[:4]))
+    assert negated != base
 
 
 def test_artist_quota_holds_on_real_shaped_data() -> None:
@@ -270,8 +295,6 @@ def test_calm_prompt_prefers_acoustic_over_live() -> None:
         semantic_tags={"calm": 0.9, "mellow": 0.8},
         intensity_curve=IntensityCurve(start=0.2, end=0.3, shape=IntensityShape.flat),
         discovery_ratio=0.5,
-        familiarity_ratio=0.5,
-        contexts=[],
         preferred_genres=[],
         excluded_genres=[],
         reference_artists=[],
@@ -293,6 +316,16 @@ def test_calm_prompt_prefers_acoustic_over_live() -> None:
     scores = {item.track.provider_track_id: item.score for item in result.tracks}
 
     assert scores["v-ac"] > scores["v-live"]
+
+
+def test_reference_vector_pulls_reference_like_tracks() -> None:
+    """Gojira-referanslı istek: metal/sert parçalar referanssız koşuma göre listeye girmeli."""
+    ref = {"metal": 1.0, "aggressive": 1.0, "intense": 1.0}
+    without = run(make_intent(semantic_tags={"melancholic": 0.4}))
+    with_ref = run(make_intent(semantic_tags={"melancholic": 0.4}), reference_vector=ref)
+
+    assert {"metal1", "metal2", "rock2"} & set(with_ref)
+    assert with_ref != without
 
 
 def test_untagged_track_gains_no_vector_from_version_signal() -> None:

@@ -62,6 +62,9 @@ class RecommendationRequest:
     prompt_intent: PromptIntent
     candidates: list[CandidateTrack]
     playlist_length: int
+    # V2 spec §15: referans sanatçı vektörü prompt'a KARIŞMAZ, bağımsız skorlanır.
+    # Boş dict = referanssız istek; pipeline cache'ten çözer, saf katman yalnızca okur.
+    reference_vector: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

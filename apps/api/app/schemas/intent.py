@@ -40,10 +40,15 @@ class PromptIntent(BaseModel):
     # music_ontology.v2.json'daki 53 etiketten gelebilir; bunu üretim tarafında
     # LLM şemasının enum'u, savunma olarak da schema.py'nin dönüşümü garanti eder.
     semantic_tags: dict[str, float]
+    # V2 spec §4.3 soft negatif: "ama dramatik olmasın". Sert dışlamanın
+    # (excluded_*) aksine adayı elemez, prompt_similarity'den düşer. Default boş:
+    # eski parsed_intent_json kayıtları alansız parse olmalı.
+    negative_semantics: dict[str, float] = Field(default_factory=dict)
     intensity_curve: IntensityCurve
     discovery_ratio: float = Field(ge=0, le=1)
-    familiarity_ratio: float = Field(ge=0, le=1)
-    contexts: list[str]
+    # familiarity_ratio ve contexts kaldırıldı (2026-08-16, V2 spec §4.5): parse
+    # ediliyor ama hiç tüketilmiyorlardı; eski kayıtlar extra='ignore' ile parse
+    # olmaya devam eder.
     preferred_genres: list[str]
     excluded_genres: list[str]
     reference_artists: list[str]

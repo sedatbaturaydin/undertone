@@ -6,6 +6,6 @@
 {"prompt": "upbeat indie pop for a summer road trip with friends", "expected_any": ["uplifting", "energetic"], "forbidden": ["dark", "melancholic"]}
 {"prompt": "something dreamy and ambient to fall asleep to, no metal please", "expected_any": ["dreamy", "calm"], "expected_excluded_genres": ["metal"]}
 {"prompt": "nostalgic 90s alternative rock, nothing too heavy", "expected_any": ["nostalgic"], "forbidden": ["intense"]}
-{"prompt": "sert, enerjik, agresif bir şeyler", "expected_any": ["aggressive", "energetic", "intense"], "forbidden": ["calm"], "expected_preferred_genres_any": ["punk", "metal", "hard_rock", "rock", "grunge"]}
-{"prompt": "sakin, akustik, umutlu bir şeyler", "expected_any": ["calm", "hopeful"], "forbidden": ["aggressive"], "expected_preferred_genres_any": ["folk", "indie_folk", "ambient", "slowcore", "lo_fi"]}
+{"prompt": "sert, enerjik, agresif bir şeyler", "expected_any": ["aggressive", "energetic", "intense"], "forbidden": ["calm"], "expected_preferred_genres_empty": true}
+{"prompt": "sakin, akustik, umutlu bir şeyler", "expected_any": ["calm", "hopeful"], "forbidden": ["aggressive"], "expected_preferred_genres_empty": true}
 {"prompt": "bcnr sunglasses hissiyatında şeyler", "expected_any": ["intense", "aggressive", "energetic"], "expected_reference_artists": ["Black Country, New Road"]}

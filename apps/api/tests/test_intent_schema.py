@@ -22,8 +22,6 @@ def test_fallback_is_neutral_and_marked() -> None:
     assert intent.intensity_curve.shape is IntensityShape.flat
     assert intent.intensity_curve.start == intent.intensity_curve.end == 0.5
     assert intent.discovery_ratio == pytest.approx(0.3)
-    assert intent.familiarity_ratio == pytest.approx(0.7)
-    assert intent.contexts == []
     assert intent.preferred_genres == []
     assert intent.reference_artists == []
     assert intent.playlist_length == 25
@@ -49,3 +47,26 @@ def test_intent_roundtrips_through_json() -> None:
     again = PromptIntent.model_validate(intent.model_dump(mode="json"))
 
     assert again == intent
+
+
+def test_old_persisted_intent_json_still_parses() -> None:
+    """parsed_intent_json'daki eski kayıtlar familiarity_ratio/contexts taşıyor;
+    pydantic default extra='ignore' ile alanlar sessizce atlanmalı."""
+    old = {
+        "semantic_tags": {"calm": 0.5},
+        "intensity_curve": {"start": 0.3, "end": 0.6, "shape": "gradual_rise"},
+        "discovery_ratio": 0.3,
+        "familiarity_ratio": 0.7,
+        "contexts": ["walking"],
+        "preferred_genres": [],
+        "excluded_genres": [],
+        "reference_artists": [],
+        "excluded_artists": [],
+        "playlist_length": 25,
+        "source": "openai",
+    }
+
+    intent = PromptIntent.model_validate(old)
+
+    assert intent.discovery_ratio == 0.3
+    assert not hasattr(intent, "familiarity_ratio")

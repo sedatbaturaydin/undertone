@@ -29,8 +29,6 @@ def intent(**overrides) -> PromptIntent:
         "semantic_tags": {"melancholic": 1.0, "calm": 0.5},
         "intensity_curve": IntensityCurve(start=0.3, end=0.6, shape=IntensityShape.gradual_rise),
         "discovery_ratio": 0.5,
-        "familiarity_ratio": 0.5,
-        "contexts": [],
         "preferred_genres": [],
         "excluded_genres": [],
         "reference_artists": [],
@@ -250,13 +248,42 @@ def test_score_all_is_deterministic_and_sorted() -> None:
     assert [s.score for s in first] == [s.score for s in second]
 
 
+def test_prompt_weights_scale_continuously_with_strength() -> None:
+    """V2 spec §5: 0.7 eşiği kalktı. 0.69 ve 0.71 ağırlıklı iki istek neredeyse aynı
+    skoru üretmeli — eski ikili anahtar burada 0.30->0.50'lik prompt sıçraması yapardı.
+
+    Tek etiketli wanted vektöründe kosinüs ağırlıktan bağımsız 1.0; skor farkı yalnızca
+    ağırlık setinden gelir, bu yüzden iddia doğrudan süreksizliği ölçer."""
+    prompt_track = track(artist_id="yeni", tags={"aggressive": 1.0})
+
+    just_below = score_track(prompt_track, PROFILE, intent(semantic_tags={"aggressive": 0.69}))
+    just_above = score_track(prompt_track, PROFILE, intent(semantic_tags={"aggressive": 0.71}))
+
+    assert abs(just_above.score - just_below.score) < 0.02
+
+
+def test_full_strength_intent_reaches_strong_weight_set() -> None:
+    """strength=1.0 karışımın strong ucudur: kalibre edilmiş uç değerler korunur."""
+    prompt_track = track(artist_id="yeni", tags={"aggressive": 1.0, "metal": 1.0})
+    taste_track = track(artist_id="a1", tags={"melancholic": 1.0, "calm": 0.5})
+
+    strong = intent(semantic_tags={"aggressive": 1.0})
+
+    assert (
+        score_track(prompt_track, PROFILE, strong).score
+        > score_track(taste_track, PROFILE, strong).score
+    )
+
+
 def test_strong_intent_uses_prompt_heavy_weights() -> None:
-    """Açık ve güçlü istekte (herhangi bir tag >= 0.7) prompt ağırlığı 0.45'e çıkar:
-    canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli' ilkesini
-    taşıyamadığını gösterdi — listenin 17/25'i profil çekirdeği kalıyordu.
+    """V2 spec §5: taban ve strong ağırlık setleri arasında strength = max(semantic_tags
+    ağırlığı) ile sürekli lerp yapılır. strength=1.0 uçta tam strong set (prompt_similarity
+    0.45) kullanılır — canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli'
+    ilkesini taşıyamadığını gösterdi. strength=0.5 orta noktada iki set karışır ve zevk
+    tarafı (taste_similarity ağırlıklı) hâlâ baskın kalır.
 
     Kurgu: prompt'a tam uyan ama zevke uzak aday, zevke tam uyan ama prompt'a uymayan
-    adayı GÜÇLÜ intentte geçmeli; zayıf intentte (0.5) geçememeli."""
+    adayı GÜÇLÜ intentte (strength=1.0) geçmeli; orta intentte (strength=0.5) geçememeli."""
     profile = UserProfile(
         taste_vector={"slowcore": 1.0},
         artist_tag_vectors={},
@@ -289,3 +316,93 @@ def test_strong_intent_uses_prompt_heavy_weights() -> None:
 
     assert strong_scores["p1"] > strong_scores["t1"], "güçlü istekte prompt kazanmalı"
     assert weak_scores["p1"] < weak_scores["t1"], "zayıf istekte zevk ağırlığı korunmalı"
+
+
+# --- reference_fit --------------------------------------------------------------------
+
+
+def test_reference_fit_scores_similarity_to_reference_vector() -> None:
+    """Referans vektörüne yakın aday, uzak adaydan yüksek reference_fit almalı."""
+    ref = {"punk": 1.0, "intense": 0.8}
+    yakin = score_track(track(tags={"punk": 1.0}), PROFILE, intent(), reference_vector=ref)
+    uzak = score_track(track(tags={"ambient": 1.0}), PROFILE, intent(), reference_vector=ref)
+
+    assert yakin.components["reference_fit"] > uzak.components["reference_fit"]
+
+
+def test_reference_absent_keeps_v1_components() -> None:
+    """Referanssız istekte skor V1 ile bit bit aynı kalmalı; yeni bileşen görünmemeli."""
+    scored = score_track(track(), PROFILE, intent())
+
+    assert "reference_fit" not in scored.components
+
+
+def test_reference_share_blends_into_total() -> None:
+    """Referans varken pay yeniden dağıtılır: yeni_toplam = (1-pay)*eski + pay*reference_fit.
+
+    Aday etiketleri referans vektörünün birebir aynısı -> reference_fit = 1.0,
+    confidence = 1.0 olduğundan formül doğrudan doğrulanabilir."""
+    share = scoring_config()["reference"]["fit_share"]
+    ref = dict(track().tags)
+
+    base = score_track(track(), PROFILE, intent())
+    with_ref = score_track(track(), PROFILE, intent(), reference_vector=ref)
+
+    assert with_ref.score == pytest.approx((1.0 - share) * base.score + share * 1.0)
+
+
+def test_negative_semantics_demote_matching_tracks() -> None:
+    """V2 spec §4.3: soft negatif, eşleşen adayı düşürür ama listeden atmaz."""
+    yogun = track(tags={"intense": 1.0, "melancholic": 0.6})
+    sade = track(tags={"melancholic": 1.0})
+    neg = intent(semantic_tags={"melancholic": 0.8}, negative_semantics={"intense": 0.7})
+
+    assert prompt_similarity(yogun, neg) < prompt_similarity(sade, neg)
+
+
+def test_negative_only_intent_starts_from_neutral() -> None:
+    """Pozitifsiz istek ("X olmasın"): taban nötr, negatif oradan düşer ve 0'da kırpılır."""
+    hedef = track(tags={"intense": 1.0})
+    temiz = track(tags={"calm": 1.0})
+    neg = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
+    neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
+
+    assert prompt_similarity(hedef, neg) == 0.0
+    assert prompt_similarity(temiz, neg) == pytest.approx(neutral)
+
+
+def test_negative_semantics_do_not_hard_filter() -> None:
+    """Negatif yumuşaktır: sert filtre yalnızca excluded_artists/excluded_genres."""
+    hedef = track(tags={"intense": 1.0})
+
+    assert filter_reason(hedef, intent(negative_semantics={"intense": 1.0})) is None
+
+
+def test_negative_strength_scales_the_penalty() -> None:
+    """Spec §4.3: hafif "çok da olmasın" (0.3), kesin "olmasın"dan (1.0) daha az düşürmeli.
+    Kosinüs ölçekten bağımsız olduğundan güç ayrıca çarpılmak zorunda."""
+    hedef = track(tags={"intense": 1.0})
+    hafif = intent(semantic_tags={}, negative_semantics={"intense": 0.3})
+    kesin = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
+
+    assert prompt_similarity(hedef, hafif) > prompt_similarity(hedef, kesin)
+
+
+def test_reference_cannot_alter_the_intent_weight_blend() -> None:
+    """V2 spec §2.3 yan etki regresyonu: referans vektörü ağırlık setine DOKUNAMAZ.
+
+    Referansa dik adayda (reference_fit = 0) skor tam olarak (1-pay)×referanssız skor
+    olmalı — yani referansın tek etkisi kendi payı. Eski merge'de 0.9'luk referans
+    etiketi (×0.8 = 0.72 >= 0.7) strong seti tetikler, prompt_similarity'yi de
+    değiştirir ve bu eşitlik bozulurdu. İddia _weights_for'un iç haline (eşik ya da
+    karışım) bağımlı değil; Task 2'den sonra da geçerli kalır."""
+    share = scoring_config()["reference"]["fit_share"]
+    weak = intent(semantic_tags={"aggressive": 0.5})
+    ref = {"punk": 0.9}  # aday etiketleriyle kesişmiyor -> reference_fit = 0
+    cand = track(tags={"melancholic": 1.0})
+
+    base = score_track(cand, PROFILE, weak)
+    with_ref = score_track(cand, PROFILE, weak, reference_vector=ref)
+
+    assert with_ref.components["reference_fit"] == 0.0
+    assert with_ref.score == pytest.approx((1.0 - share) * base.score)

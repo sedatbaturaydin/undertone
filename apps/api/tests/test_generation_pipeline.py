@@ -18,8 +18,6 @@ INTENT = PromptIntent(
     semantic_tags={"melancholic": 0.8, "mellow": 0.6},
     intensity_curve=IntensityCurve(start=0.3, end=0.5, shape=IntensityShape.gradual_rise),
     discovery_ratio=0.5,
-    familiarity_ratio=0.5,
-    contexts=[],
     preferred_genres=["indie_folk"],
     excluded_genres=[],
     reference_artists=[],
@@ -336,7 +334,7 @@ def test_missing_candidate_artists_get_live_jit_tags() -> None:
 
 def test_reference_artist_steers_intent_and_seeds() -> None:
     """reference_artists artık TÜKETİLİYOR (ölü alan, 2026-08-15'te bulundu):
-    referansın vektörü prompt'a karışır ve tohum çapası referansa kayar.
+    referans bağımsız reference_fit olarak skorlanır ve tohum çapası referansa kayar.
 
     Kurgu: intent 'bcnr' referanslı ama semantic_tags'i zayıf; cache'te BCNR
     (punk/intense) ve iki aday tohum var — biri BCNR-komşusu (punk), biri zevk-komşusu
