@@ -289,3 +289,56 @@ def test_strong_intent_uses_prompt_heavy_weights() -> None:
 
     assert strong_scores["p1"] > strong_scores["t1"], "güçlü istekte prompt kazanmalı"
     assert weak_scores["p1"] < weak_scores["t1"], "zayıf istekte zevk ağırlığı korunmalı"
+
+
+# --- reference_fit --------------------------------------------------------------------
+
+
+def test_reference_fit_scores_similarity_to_reference_vector() -> None:
+    """Referans vektörüne yakın aday, uzak adaydan yüksek reference_fit almalı."""
+    ref = {"punk": 1.0, "intense": 0.8}
+    yakin = score_track(track(tags={"punk": 1.0}), PROFILE, intent(), reference_vector=ref)
+    uzak = score_track(track(tags={"ambient": 1.0}), PROFILE, intent(), reference_vector=ref)
+
+    assert yakin.components["reference_fit"] > uzak.components["reference_fit"]
+
+
+def test_reference_absent_keeps_v1_components() -> None:
+    """Referanssız istekte skor V1 ile bit bit aynı kalmalı; yeni bileşen görünmemeli."""
+    scored = score_track(track(), PROFILE, intent())
+
+    assert "reference_fit" not in scored.components
+
+
+def test_reference_share_blends_into_total() -> None:
+    """Referans varken pay yeniden dağıtılır: yeni_toplam = (1-pay)*eski + pay*reference_fit.
+
+    Aday etiketleri referans vektörünün birebir aynısı -> reference_fit = 1.0,
+    confidence = 1.0 olduğundan formül doğrudan doğrulanabilir."""
+    share = scoring_config()["reference"]["fit_share"]
+    ref = dict(track().tags)
+
+    base = score_track(track(), PROFILE, intent())
+    with_ref = score_track(track(), PROFILE, intent(), reference_vector=ref)
+
+    assert with_ref.score == pytest.approx((1.0 - share) * base.score + share * 1.0)
+
+
+def test_reference_cannot_alter_the_intent_weight_blend() -> None:
+    """V2 spec §2.3 yan etki regresyonu: referans vektörü ağırlık setine DOKUNAMAZ.
+
+    Referansa dik adayda (reference_fit = 0) skor tam olarak (1-pay)×referanssız skor
+    olmalı — yani referansın tek etkisi kendi payı. Eski merge'de 0.9'luk referans
+    etiketi (×0.8 = 0.72 >= 0.7) strong seti tetikler, prompt_similarity'yi de
+    değiştirir ve bu eşitlik bozulurdu. İddia _weights_for'un iç haline (eşik ya da
+    karışım) bağımlı değil; Task 2'den sonra da geçerli kalır."""
+    share = scoring_config()["reference"]["fit_share"]
+    weak = intent(semantic_tags={"aggressive": 0.5})
+    ref = {"punk": 0.9}  # aday etiketleriyle kesişmiyor -> reference_fit = 0
+    cand = track(tags={"melancholic": 1.0})
+
+    base = score_track(cand, PROFILE, weak)
+    with_ref = score_track(cand, PROFILE, weak, reference_vector=ref)
+
+    assert with_ref.components["reference_fit"] == 0.0
+    assert with_ref.score == pytest.approx((1.0 - share) * base.score)

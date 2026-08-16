@@ -97,13 +97,14 @@ def make_intent(**overrides) -> PromptIntent:
     return PromptIntent(**base)
 
 
-def run(intent: PromptIntent, length: int = 8) -> list[str]:
+def run(intent: PromptIntent, length: int = 8, reference_vector: dict | None = None) -> list[str]:
     result = generate_playlist(
         RecommendationRequest(
             user_profile=PROFILE,
             prompt_intent=intent,
             candidates=CANDIDATES,
             playlist_length=length,
+            reference_vector=reference_vector or {},
         )
     )
     return [s.track.provider_track_id for s in result.tracks]
@@ -293,6 +294,16 @@ def test_calm_prompt_prefers_acoustic_over_live() -> None:
     scores = {item.track.provider_track_id: item.score for item in result.tracks}
 
     assert scores["v-ac"] > scores["v-live"]
+
+
+def test_reference_vector_pulls_reference_like_tracks() -> None:
+    """Gojira-referanslı istek: metal/sert parçalar referanssız koşuma göre listeye girmeli."""
+    ref = {"metal": 1.0, "aggressive": 1.0, "intense": 1.0}
+    without = run(make_intent(semantic_tags={"melancholic": 0.4}))
+    with_ref = run(make_intent(semantic_tags={"melancholic": 0.4}), reference_vector=ref)
+
+    assert {"metal1", "metal2", "rock2"} & set(with_ref)
+    assert with_ref != without
 
 
 def test_untagged_track_gains_no_vector_from_version_signal() -> None:

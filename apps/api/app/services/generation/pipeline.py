@@ -49,6 +49,7 @@ _COMPONENT_LABELS = {
     "artist_affinity": "dinlediğin sanatçı",
     "recency_relevance": "son dönemde dinlediğin",
     "discovery_fit": "keşif dengesine uygun",
+    "reference_fit": "referansına benzer",
 }
 
 
@@ -118,12 +119,12 @@ async def run(
 
     profile = build_profile(snapshots, tags_by_artist, confidence_by_artist)
 
-    # Referans sanatçılar (Faz 3'ten beri çıkarılıyordu ama TÜKETİLMİYORDU; ölü alan
-    # 2026-08-15'te bulundu): "BCNR gibi" diyen kullanıcının referansı üç yerde iş
-    # görür — (1) vektörü prompt vektörüne karışır, (2) benzer-sanatçı tohumlarının
-    # çapası olur, (3) profildeyse kataloğu bütçe kesmesine kurban gitmez.
+    # Referans sanatçılar (V2 spec §15): "BCNR gibi" diyen kullanıcının referansı üç
+    # yerde iş görür — (1) bağımsız reference_fit skoru, (2) benzer-sanatçı
+    # tohumlarının çapası, (3) profildeyse kataloğu bütçe kesmesine kurban gitmez.
+    # Vektör prompt'a KARIŞMAZ: eski %80 merge hem "X gibi ama sakin" isteğini tek
+    # eksene indiriyor hem de strong-intent eşiğini yanlışlıkla tetikliyordu (§2.3).
     config = candidate_config()
-    effective_intent = intent
     reference_vector: dict[str, float] = {}
     reference_ids: list[str] = []
     if artists is not None and intent.reference_artists:
@@ -133,12 +134,6 @@ async def run(
             for artist in references.values():
                 for tag, weight in artist.tags.items():
                     reference_vector[tag] = max(reference_vector.get(tag, 0.0), weight)
-            # Referans vektörü prompt etiketlerini EZMEZ, tamamlar: kullanıcının
-            # açıkça yazdığı duygu üstün kalır (0.8 çarpanı bu yüzden).
-            merged = dict(effective_intent.semantic_tags)
-            for tag, weight in reference_vector.items():
-                merged[tag] = max(merged.get(tag, 0.0), weight * 0.8)
-            effective_intent = effective_intent.model_copy(update={"semantic_tags": merged})
 
     # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
     # etiketlerini taşıyan cache sanatçıları arasından çapa vektörüne en yakınlar.
@@ -148,7 +143,7 @@ async def run(
     if artists is not None:
         filter_tags = list(
             dict.fromkeys(
-                [*reference_vector, *effective_intent.semantic_tags, *intent.preferred_genres]
+                [*reference_vector, *intent.semantic_tags, *intent.preferred_genres]
             )
         )
         if not filter_tags:
@@ -234,10 +229,11 @@ async def run(
     result = generate_playlist(
         RecommendationRequest(
             user_profile=profile,
-            prompt_intent=effective_intent,
+            prompt_intent=intent,
             candidates=candidates,
             # 4A notu: motorun uzunluğu ile intent'inki eşitlenmeli.
             playlist_length=intent.playlist_length,
+            reference_vector=reference_vector,
         )
     )
 

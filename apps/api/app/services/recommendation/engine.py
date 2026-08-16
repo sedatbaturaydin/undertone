@@ -22,7 +22,12 @@ def generate_playlist(request: RecommendationRequest) -> RecommendationResult:
         metadata["reason"] = "no_candidates"
         return RecommendationResult(tracks=[], metadata=metadata)
 
-    scored, filtered = score_all(request.candidates, request.user_profile, request.prompt_intent)
+    scored, filtered = score_all(
+        request.candidates,
+        request.user_profile,
+        request.prompt_intent,
+        request.reference_vector or None,
+    )
     metadata["filtered"] = filtered
 
     if not scored:

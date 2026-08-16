@@ -118,8 +118,21 @@ def _weights_for(intent: PromptIntent, config: dict) -> dict:
     return config["weights"]
 
 
+def reference_fit(track: CandidateTrack, reference_vector: dict[str, float]) -> float:
+    """Adayın referans sanatçı vektörüne benzerliği (V2 spec §15).
+
+    Prompt'tan bağımsız: "BCNR gibi ama daha sakin" isteğinde sakinlik prompt_similarity'nin,
+    BCNR yakınlığı bu bileşenin işi. Eski çözüm (vektörü prompt'a %80 ile karıştırmak)
+    ikisini aynı eksende yarıştırıyor ve strong-intent eşiğini yanlışlıkla tetikliyordu.
+    """
+    return cosine(reference_vector, track.tags)
+
+
 def score_track(
-    track: CandidateTrack, profile: UserProfile, intent: PromptIntent
+    track: CandidateTrack,
+    profile: UserProfile,
+    intent: PromptIntent,
+    reference_vector: dict[str, float] | None = None,
 ) -> ScoredTrack:
     components = {
         "taste_similarity": taste_similarity(track, profile),
@@ -129,7 +142,14 @@ def score_track(
         "discovery_fit": discovery_fit(track, profile, intent),
     }
     config = scoring_config()
-    weights = _weights_for(intent, config)
+    weights = dict(_weights_for(intent, config))
+    if reference_vector:
+        # Pay yeniden dağıtımı: mevcut kalibre edilmiş set bozulmaz, yalnızca
+        # (1-pay) ile ölçeklenir — toplam 1 kalır.
+        share = float(config["reference"]["fit_share"])
+        weights = {name: value * (1.0 - share) for name, value in weights.items()}
+        weights["reference_fit"] = share
+        components["reference_fit"] = reference_fit(track, reference_vector)
     total = sum(weights[name] * value for name, value in components.items())
 
     # DESIGN_NOTES §1.7: metadata'sı zayıf parça zayıflatılır ama sıfırlanmaz.
@@ -140,7 +160,10 @@ def score_track(
 
 
 def score_all(
-    candidates: list[CandidateTrack], profile: UserProfile, intent: PromptIntent
+    candidates: list[CandidateTrack],
+    profile: UserProfile,
+    intent: PromptIntent,
+    reference_vector: dict[str, float] | None = None,
 ) -> tuple[list[ScoredTrack], dict[str, int]]:
     """Filtreler, puanlar, sıralar. İkinci dönüş değeri şeffaflık için filtre kırılımı."""
     counts = {"excluded_artist": 0, "excluded_genre": 0}
@@ -153,7 +176,7 @@ def score_all(
         if reason is not None:
             counts[reason] += 1
             continue
-        kept.append(score_track(track, profile, intent))
+        kept.append(score_track(track, profile, intent, reference_vector))
 
     # Eşit skorlarda provider_track_id: determinizm zorunlu (TECH_STACK §5.8).
     kept.sort(key=lambda s: (-s.score, s.track.provider_track_id))

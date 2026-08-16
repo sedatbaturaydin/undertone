@@ -336,7 +336,7 @@ def test_missing_candidate_artists_get_live_jit_tags() -> None:
 
 def test_reference_artist_steers_intent_and_seeds() -> None:
     """reference_artists artık TÜKETİLİYOR (ölü alan, 2026-08-15'te bulundu):
-    referansın vektörü prompt'a karışır ve tohum çapası referansa kayar.
+    referans bağımsız reference_fit olarak skorlanır ve tohum çapası referansa kayar.
 
     Kurgu: intent 'bcnr' referanslı ama semantic_tags'i zayıf; cache'te BCNR
     (punk/intense) ve iki aday tohum var — biri BCNR-komşusu (punk), biri zevk-komşusu
