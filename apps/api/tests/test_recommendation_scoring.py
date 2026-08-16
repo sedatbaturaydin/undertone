@@ -1,8 +1,9 @@
-"""Beş skor bileşeni, sert filtreler ve confidence cezası.
+"""Dört skor bileşeni (taste_fit, prompt_fit, reference_fit, novelty_fit), sert
+filtreler ve confidence cezası.
 
 Her bileşen izole sınanıyor: kalibrasyonda (Faz 6) hangisinin kaydığını görebilmek
-için. Çift sayım yasağı (DESIGN_NOTES §1.1) ve etiketsiz parçanın çifte cezası
-(§1.7) özellikle sabitleniyor — ikisi de sessizce bozulabilecek kurallar.
+için. Etiketsiz parçanın çifte cezası (§1.7) özellikle sabitleniyor — sessizce
+bozulabilecek bir kural.
 """
 
 from __future__ import annotations
@@ -13,14 +14,12 @@ from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, Pro
 from app.services.recommendation.config import scoring_config
 from app.services.recommendation.models import CandidateTrack, UserProfile
 from app.services.recommendation.scoring import (
-    artist_affinity,
-    discovery_fit,
     filter_reason,
-    prompt_similarity,
-    recency_relevance,
+    novelty_fit,
+    prompt_fit,
     score_all,
     score_track,
-    taste_similarity,
+    taste_fit,
 )
 
 
@@ -89,88 +88,89 @@ def test_track_without_tags_passes_genre_filter() -> None:
     assert filter_reason(track(tags={}), intent(excluded_genres=["metal"])) is None
 
 
-# --- taste_similarity ----------------------------------------------------------------
+# --- taste_fit -------------------------------------------------------------------------
 
 
-def test_taste_similarity_combines_cosine_and_nearest_artist() -> None:
+def test_taste_fit_combines_cosine_and_nearest_artist() -> None:
     """Kullanıcının listesinde OLMAYAN sanatçı, en yakın sanatçıdan puan alır."""
     yakin = track(artist_id="yeni", tags={"melancholic": 1.0})
 
-    score = taste_similarity(yakin, PROFILE)
+    score = taste_fit(yakin, PROFILE)
 
     assert 0.0 < score <= 1.0
 
 
-def test_nearest_artist_component_is_zero_for_known_artist() -> None:
-    """DESIGN_NOTES §1.1 çift sayım yasağı: listedeki sanatçı artist_affinity'nin işi.
-
-    Aynı etiketlere sahip iki parça: biri tanıdık sanatçıdan, biri yabancıdan.
-    Yabancı olan nearest_artist bileşeninden puan alır, tanıdık olan almaz.
+def test_known_artist_keeps_nearest_artist_signal() -> None:
+    """Affinity skordan çıkınca eski dış koruma bilinen sanatçıyı cezalandırırdı
+    (V2 spec §12 + plan kararı 2): artık bilinen ve yabancı sanatçı, zevkteki
+    DİĞER sanatçılara benzerliğiyle simetrik ölçülür. Kendini-atlama durur —
+    sanatçı kendi vektörüyle eşleşip beleş 1.0 alamaz.
     """
+    profile = UserProfile(
+        taste_vector={"melancholic": 1.0},
+        artist_affinity={"a1": 1.0, "a3": 0.8},
+        artist_tag_vectors={"a1": {"melancholic": 1.0}, "a3": {"melancholic": 1.0}},
+        known_track_ids=frozenset(),
+        known_artist_ids=frozenset({"a1", "a3"}),
+    )
     tanidik = track(artist_id="a1", tags={"melancholic": 1.0})
     yabanci = track(artist_id="yeni", tags={"melancholic": 1.0})
 
-    assert taste_similarity(yabanci, PROFILE) > taste_similarity(tanidik, PROFILE)
+    # tanidik a3 ile, yabanci a1/a3 ile eşleşir -> ikisi de aynı nearest'ı alır.
+    assert taste_fit(tanidik, profile) == pytest.approx(taste_fit(yabanci, profile))
 
 
-def test_taste_similarity_is_zero_without_tags() -> None:
-    assert taste_similarity(track(tags={}), PROFILE) == 0.0
+def test_nearest_artist_skips_self() -> None:
+    """Tek sanatçılı profilde o sanatçının kendi parçası nearest'tan puan alamaz."""
+    profile = UserProfile(
+        taste_vector={"melancholic": 1.0},
+        artist_affinity={"a1": 1.0},
+        artist_tag_vectors={"a1": {"melancholic": 1.0}},
+        known_track_ids=frozenset(),
+        known_artist_ids=frozenset({"a1"}),
+    )
+    kendi = track(artist_id="a1", tags={"melancholic": 1.0})
+    yabanci = track(artist_id="yeni", tags={"melancholic": 1.0})
+
+    assert taste_fit(kendi, profile) < taste_fit(yabanci, profile)
 
 
-# --- prompt_similarity ---------------------------------------------------------------
+def test_taste_fit_is_zero_without_tags() -> None:
+    assert taste_fit(track(tags={}), PROFILE) == 0.0
 
 
-def test_prompt_similarity_matches_intent_tags() -> None:
-    assert prompt_similarity(track(tags={"melancholic": 1.0}), intent()) > 0.5
+# --- prompt_fit --------------------------------------------------------------------
 
 
-def test_prompt_similarity_is_neutral_without_tags() -> None:
+def test_prompt_fit_matches_intent_tags() -> None:
+    assert prompt_fit(track(tags={"melancholic": 1.0}), intent()) > 0.5
+
+
+def test_prompt_fit_is_neutral_without_tags() -> None:
     """DESIGN_NOTES §1.7: etiketsiz parça nötr alır, sıfır değil."""
     neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
 
-    assert prompt_similarity(track(tags={}), intent()) == pytest.approx(neutral)
+    assert prompt_fit(track(tags={}), intent()) == pytest.approx(neutral)
 
 
-def test_prompt_similarity_is_neutral_when_intent_has_no_tags() -> None:
+def test_prompt_fit_is_neutral_when_intent_has_no_tags() -> None:
     """fallback intent (Faz 3) semantic_tags'i boş bırakıyor."""
     neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
 
-    assert prompt_similarity(track(), intent(semantic_tags={})) == pytest.approx(neutral)
+    assert prompt_fit(track(), intent(semantic_tags={})) == pytest.approx(neutral)
 
 
 def test_preferred_genres_strengthen_the_prompt_vector() -> None:
     """Faz 3 bu alanı çıkarıyor; tüketilmezse ölü kalırdı."""
     slowcore = track(tags={"slowcore": 1.0})
 
-    without = prompt_similarity(slowcore, intent())
-    with_pref = prompt_similarity(slowcore, intent(preferred_genres=["slowcore"]))
+    without = prompt_fit(slowcore, intent())
+    with_pref = prompt_fit(slowcore, intent(preferred_genres=["slowcore"]))
 
     assert with_pref > without
 
 
-# --- artist_affinity / recency / discovery -------------------------------------------
-
-
-def test_artist_affinity_reads_profile() -> None:
-    assert artist_affinity(track(artist_id="a1"), PROFILE) == pytest.approx(1.0)
-    assert artist_affinity(track(artist_id="a2"), PROFILE) == pytest.approx(0.3)
-    assert artist_affinity(track(artist_id="hic"), PROFILE) == 0.0
-
-
-def test_recency_prefers_currently_played_artists() -> None:
-    """a1 son dönemde güçlü (0.9) ama all-time zayıf (0.3) -> yüksek recency."""
-    assert recency_relevance(track(artist_id="a1"), PROFILE) == pytest.approx(1.0)
-
-
-def test_recency_is_low_for_old_favourites() -> None:
-    """a2 yalnızca all-time'da güçlü -> düşük recency."""
-    assert recency_relevance(track(artist_id="a2"), PROFILE) < 0.5
-
-
-def test_recency_is_neutral_for_unknown_artist() -> None:
-    neutral = scoring_config()["metadata"]["neutral_recency"]
-
-    assert recency_relevance(track(artist_id="hic"), PROFILE) == pytest.approx(neutral)
+# --- novelty_fit ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -181,12 +181,12 @@ def test_recency_is_neutral_for_unknown_artist() -> None:
         ("yeni", "hic", 1.0),   # ikisi de yeni
     ],
 )
-def test_discovery_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> None:
+def test_novelty_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> None:
     """discovery_ratio ile yeniliğin farkı ne kadar azsa skor o kadar yüksek."""
     candidate = track(track_id=track_id, artist_id=artist_id)
 
-    tam_uyum = discovery_fit(candidate, PROFILE, intent(discovery_ratio=beklenen_yenilik))
-    zit = discovery_fit(candidate, PROFILE, intent(discovery_ratio=1.0 - beklenen_yenilik))
+    tam_uyum = novelty_fit(candidate, PROFILE, intent(discovery_ratio=beklenen_yenilik))
+    zit = novelty_fit(candidate, PROFILE, intent(discovery_ratio=1.0 - beklenen_yenilik))
 
     assert tam_uyum == pytest.approx(1.0)
     if beklenen_yenilik != 0.5:
@@ -196,17 +196,17 @@ def test_discovery_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> Non
 # --- Birleştirme ---------------------------------------------------------------------
 
 
-def test_score_track_reports_all_components() -> None:
-    scored = score_track(track(), PROFILE, intent())
+def test_score_track_reports_four_component_vocabulary() -> None:
+    """V2 spec §12: relevance = prompt_fit + taste_fit (+ reference_fit) + novelty_fit.
+    Affinity ve recency burada BULUNMAZ (canlı A/B 2026-08-15: 17/25 profil çekirdeği)."""
+    referanssiz = score_track(track(), PROFILE, intent())
+    referansli = score_track(track(), PROFILE, intent(), reference_vector={"punk": 1.0})
 
-    assert set(scored.components) == {
-        "taste_similarity",
-        "prompt_similarity",
-        "artist_affinity",
-        "recency_relevance",
-        "discovery_fit",
+    assert set(referanssiz.components) == {"taste_fit", "prompt_fit", "novelty_fit"}
+    assert set(referansli.components) == {
+        "taste_fit", "prompt_fit", "novelty_fit", "reference_fit",
     }
-    assert 0.0 <= scored.score <= 1.0
+    assert 0.0 <= referanssiz.score <= 1.0
 
 
 def test_confidence_penalty_applies() -> None:
@@ -275,47 +275,37 @@ def test_full_strength_intent_reaches_strong_weight_set() -> None:
     )
 
 
-def test_strong_intent_uses_prompt_heavy_weights() -> None:
-    """V2 spec §5: taban ve strong ağırlık setleri arasında strength = max(semantic_tags
-    ağırlığı) ile sürekli lerp yapılır. strength=1.0 uçta tam strong set (prompt_similarity
-    0.45) kullanılır — canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli'
-    ilkesini taşıyamadığını gösterdi. strength=0.5 orta noktada iki set karışır ve zevk
-    tarafı (taste_similarity ağırlıklı) hâlâ baskın kalır.
-
-    Kurgu: prompt'a tam uyan ama zevke uzak aday, zevke tam uyan ama prompt'a uymayan
-    adayı GÜÇLÜ intentte (strength=1.0) geçmeli; orta intentte (strength=0.5) geçememeli."""
+def test_weight_blend_shifts_between_taste_and_prompt() -> None:
+    """Zayıf istekte (0.1) zevk tarafı, tam güçte (1.0) prompt tarafı kazanmalı.
+    Elle doğrulanmış (plan kararı 1'in setleriyle): s=0.1'de taste adayı ~0.43 vs
+    prompt adayı ~0.37; s=1.0'da ~0.31 vs ~0.50."""
     profile = UserProfile(
         taste_vector={"slowcore": 1.0},
         artist_tag_vectors={},
         artist_affinity={"tanidik": 1.0},
-        recent_artist_weight={"tanidik": 1.0},
-        all_time_artist_weight={"tanidik": 1.0},
         known_track_ids=frozenset(),
         known_artist_ids=frozenset({"tanidik"}),
     )
-    prompt_fit = CandidateTrack(
+    prompt_track = CandidateTrack(
         provider_track_id="p1", name="Sert", artist_id="yeni", artist_name="Yeni",
         tags={"aggressive": 1.0, "metal": 1.0}, tag_confidence=1.0,
     )
-    taste_fit = CandidateTrack(
+    taste_track = CandidateTrack(
         provider_track_id="t1", name="Sakin", artist_id="tanidik", artist_name="Tanıdık",
         tags={"slowcore": 1.0}, tag_confidence=1.0,
     )
 
+    weak = intent(semantic_tags={"aggressive": 0.1})
     strong = intent(semantic_tags={"aggressive": 1.0})
-    weak = intent(semantic_tags={"aggressive": 0.5})
 
-    strong_scores = {
-        t.track.provider_track_id: t.score
-        for t in (score_track(prompt_fit, profile, strong), score_track(taste_fit, profile, strong))
-    }
-    weak_scores = {
-        t.track.provider_track_id: t.score
-        for t in (score_track(prompt_fit, profile, weak), score_track(taste_fit, profile, weak))
-    }
-
-    assert strong_scores["p1"] > strong_scores["t1"], "güçlü istekte prompt kazanmalı"
-    assert weak_scores["p1"] < weak_scores["t1"], "zayıf istekte zevk ağırlığı korunmalı"
+    assert (
+        score_track(taste_track, profile, weak).score
+        > score_track(prompt_track, profile, weak).score
+    ), "zayıf istekte zevk kazanmalı"
+    assert (
+        score_track(prompt_track, profile, strong).score
+        > score_track(taste_track, profile, strong).score
+    ), "güçlü istekte prompt kazanmalı"
 
 
 # --- reference_fit --------------------------------------------------------------------
@@ -357,7 +347,7 @@ def test_negative_semantics_demote_matching_tracks() -> None:
     sade = track(tags={"melancholic": 1.0})
     neg = intent(semantic_tags={"melancholic": 0.8}, negative_semantics={"intense": 0.7})
 
-    assert prompt_similarity(yogun, neg) < prompt_similarity(sade, neg)
+    assert prompt_fit(yogun, neg) < prompt_fit(sade, neg)
 
 
 def test_negative_only_intent_starts_from_neutral() -> None:
@@ -367,8 +357,8 @@ def test_negative_only_intent_starts_from_neutral() -> None:
     neg = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
     neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
 
-    assert prompt_similarity(hedef, neg) == 0.0
-    assert prompt_similarity(temiz, neg) == pytest.approx(neutral)
+    assert prompt_fit(hedef, neg) == 0.0
+    assert prompt_fit(temiz, neg) == pytest.approx(neutral)
 
 
 def test_negative_semantics_do_not_hard_filter() -> None:
@@ -385,7 +375,7 @@ def test_negative_strength_scales_the_penalty() -> None:
     hafif = intent(semantic_tags={}, negative_semantics={"intense": 0.3})
     kesin = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
 
-    assert prompt_similarity(hedef, hafif) > prompt_similarity(hedef, kesin)
+    assert prompt_fit(hedef, hafif) > prompt_fit(hedef, kesin)
 
 
 def test_reference_cannot_alter_the_intent_weight_blend() -> None:
@@ -393,7 +383,7 @@ def test_reference_cannot_alter_the_intent_weight_blend() -> None:
 
     Referansa dik adayda (reference_fit = 0) skor tam olarak (1-pay)×referanssız skor
     olmalı — yani referansın tek etkisi kendi payı. Eski merge'de 0.9'luk referans
-    etiketi (×0.8 = 0.72 >= 0.7) strong seti tetikler, prompt_similarity'yi de
+    etiketi (×0.8 = 0.72 >= 0.7) strong seti tetikler, prompt_fit'i de
     değiştirir ve bu eşitlik bozulurdu. İddia _weights_for'un iç haline (eşik ya da
     karışım) bağımlı değil; Task 2'den sonra da geçerli kalır."""
     share = scoring_config()["reference"]["fit_share"]

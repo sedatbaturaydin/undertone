@@ -60,7 +60,7 @@ def test_config_has_expected_weights_summing_to_one() -> None:
 
     assert "popularity_fit" not in weights, "Spotify popularity alanını kaldırdı"
     assert sum(weights.values()) == pytest.approx(1.0)
-    assert weights["prompt_similarity"] == pytest.approx(0.30)
+    assert weights["prompt_fit"] == pytest.approx(0.4)
 
 
 def test_taste_sub_weights_sum_to_one() -> None:

@@ -39,16 +39,14 @@ from app.services.recommendation.track_semantics import (
     confidence_penalty,
 )
 
-# Açıklamada gösterilecek bileşen sayısı. Beşinin tamamı kullanıcıya gürültü;
+# Açıklamada gösterilecek bileşen sayısı. Dördünün tamamı kullanıcıya gürültü;
 # en güçlü ikisi "neden bu parça" sorusunu cevaplıyor.
 EXPLANATION_COMPONENTS = 2
 
 _COMPONENT_LABELS = {
-    "taste_similarity": "zevkine yakın",
-    "prompt_similarity": "isteğine uygun",
-    "artist_affinity": "dinlediğin sanatçı",
-    "recency_relevance": "son dönemde dinlediğin",
-    "discovery_fit": "keşif dengesine uygun",
+    "taste_fit": "zevkine yakın",
+    "prompt_fit": "isteğine uygun",
+    "novelty_fit": "keşif dengesine uygun",
     "reference_fit": "referansına benzer",
 }
 

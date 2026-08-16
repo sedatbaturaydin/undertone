@@ -178,10 +178,4 @@ def test_components_survive_to_the_result() -> None:
     """Skorun neden o olduğu görünmezse kalibrasyon yapılamaz."""
     result = generate_playlist(request([candidate("t1", "a1")], length=1))
 
-    assert set(result.tracks[0].components) == {
-        "taste_similarity",
-        "prompt_similarity",
-        "artist_affinity",
-        "recency_relevance",
-        "discovery_fit",
-    }
+    assert set(result.tracks[0].components) == {"taste_fit", "prompt_fit", "novelty_fit"}

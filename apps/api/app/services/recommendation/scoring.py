@@ -1,10 +1,13 @@
-"""Altı skor bileşeni (reference_fit dahil), sert filtreler ve confidence cezası.
+"""Dört skor bileşeni (V2 spec §12): prompt_fit, taste_fit, reference_fit, novelty_fit.
 
 Her bileşen ayrı fonksiyon: izole test edilebilsin ve Faz 6 kalibrasyonunda hangisinin
 kaydığı görülebilsin. Hepsi [0,1] üretir.
 
-`popularity_fit` YOK: Spotify track nesnesinden `popularity` alanını kaldırdı (canlı
-ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi.
+`artist_affinity` ve `recency_relevance` YOK (Aşama 2): canlı A/B (2026-08-15) pasif
+sinyallerin listeyi profil çekirdeğine kilitlediğini gösterdi (17/25). Affinity aday
+üretiminde yaşamaya devam ediyor (candidates._top_artist_ids); recency ileride current
+taste kavramına taşınacak (spec §6). `popularity_fit` de YOK: Spotify `popularity`
+alanını kaldırdı (canlı ölçüm 2026-08-08), veri kaynağı yok.
 """
 
 from __future__ import annotations
@@ -42,23 +45,24 @@ def filter_reason(track: CandidateTrack, intent: PromptIntent) -> str | None:
     )
 
 
-def taste_similarity(track: CandidateTrack, profile: UserProfile) -> float:
+def taste_fit(track: CandidateTrack, profile: UserProfile) -> float:
     config = scoring_config()["taste"]
     tag_part = cosine(profile.taste_vector, track.tags)
 
-    # DESIGN_NOTES §1.1 çift sayım yasağı: aday zaten kullanıcının sanatçısıysa bu
-    # bileşen 0 döner — o durum artist_affinity'nin işi.
+    # Eski "bilinen sanatçıda nearest=0" koruması affinity bileşeniyle çift sayımı
+    # önlemek içindi (DESIGN_NOTES §1.1). Affinity skordan çıkınca (Aşama 2) koruma,
+    # bilinen sanatçıyı cezalandıran gizli önyargıya dönüşüyordu — kalktı. Kendini
+    # atlama duruyor: sanatçı kendi vektörüyle eşleşip beleş 1.0 alamaz.
     nearest = 0.0
-    if track.artist_id not in profile.artist_affinity:
-        for artist_id, vector in profile.artist_tag_vectors.items():
-            if artist_id == track.artist_id:
-                continue
-            nearest = max(nearest, cosine(vector, track.tags))
+    for artist_id, vector in profile.artist_tag_vectors.items():
+        if artist_id == track.artist_id:
+            continue
+        nearest = max(nearest, cosine(vector, track.tags))
 
     return config["tag_cosine_weight"] * tag_part + config["nearest_artist_weight"] * nearest
 
 
-def prompt_similarity(track: CandidateTrack, intent: PromptIntent) -> float:
+def prompt_fit(track: CandidateTrack, intent: PromptIntent) -> float:
     """Pozitif eşleşme eksi soft-negatif ceza (V2 spec §4.3), [0,1]'e kırpılır."""
     config = scoring_config()
     neutral = config["metadata"]["neutral_prompt_similarity"]
@@ -89,23 +93,7 @@ def prompt_similarity(track: CandidateTrack, intent: PromptIntent) -> float:
     return max(0.0, positive - multiplier * strength * cosine(intent.negative_semantics, track.tags))
 
 
-def artist_affinity(track: CandidateTrack, profile: UserProfile) -> float:
-    return profile.artist_affinity.get(track.artist_id, 0.0)
-
-
-def recency_relevance(track: CandidateTrack, profile: UserProfile) -> float:
-    """Son dönem ağırlığının all-time ağırlığına oranı (DESIGN_NOTES §1.4)."""
-    config = scoring_config()
-    recent = profile.recent_artist_weight.get(track.artist_id, 0.0)
-    all_time = profile.all_time_artist_weight.get(track.artist_id, 0.0)
-    if recent == 0.0 and all_time == 0.0:
-        # Hiç bilinmeyen sanatçı: nötr. 0 vermek onu cezalandırırdı ve keşif
-        # discovery_fit'in işi.
-        return config["metadata"]["neutral_recency"]
-    return min(recent / (all_time + config["epsilon"]), 1.0)
-
-
-def discovery_fit(track: CandidateTrack, profile: UserProfile, intent: PromptIntent) -> float:
+def novelty_fit(track: CandidateTrack, profile: UserProfile, intent: PromptIntent) -> float:
     """Üç kademeli yenilik: parça biliniyor (0), sanatçı tanıdık (0.5), ikisi de yeni (1)."""
     if track.provider_track_id in profile.known_track_ids:
         novelty = 0.0
@@ -139,11 +127,11 @@ def _weights_for(intent: PromptIntent, config: dict) -> dict:
 def reference_fit(track: CandidateTrack, reference_vector: dict[str, float]) -> float:
     """Adayın referans sanatçı vektörüne benzerliği (V2 spec §15).
 
-    Prompt'tan bağımsız: "BCNR gibi ama daha sakin" isteğinde sakinlik prompt_similarity'nin,
+    Prompt'tan bağımsız: "BCNR gibi ama daha sakin" isteğinde sakinlik prompt_fit'in,
     BCNR yakınlığı bu bileşenin işi. Eski çözüm (vektörü prompt'a %80 ile karıştırmak)
     ikisini aynı eksende yarıştırıyor ve strong-intent eşiğini yanlışlıkla tetikliyordu.
 
-    Etiketsiz aday burada 0 alır, prompt_similarity'deki gibi nötr değil — "etiketsiz
+    Etiketsiz aday burada 0 alır, prompt_fit'teki gibi nötr değil — "etiketsiz
     vektör etiketsiz kalır" (cosine boş kümede 0 döner). Referansa yakınlık kanıtlanamaz;
     bu Faz 6 kalibrasyonunda yeniden değerlendirilecek bilinçli bir tercih.
     """
@@ -157,11 +145,9 @@ def score_track(
     reference_vector: dict[str, float] | None = None,
 ) -> ScoredTrack:
     components = {
-        "taste_similarity": taste_similarity(track, profile),
-        "prompt_similarity": prompt_similarity(track, intent),
-        "artist_affinity": artist_affinity(track, profile),
-        "recency_relevance": recency_relevance(track, profile),
-        "discovery_fit": discovery_fit(track, profile, intent),
+        "taste_fit": taste_fit(track, profile),
+        "prompt_fit": prompt_fit(track, intent),
+        "novelty_fit": novelty_fit(track, profile, intent),
     }
     config = scoring_config()
     weights = dict(_weights_for(intent, config))

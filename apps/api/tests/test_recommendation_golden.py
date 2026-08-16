@@ -140,9 +140,9 @@ def test_discovery_ratio_shifts_the_balance_toward_novel_tracks() -> None:
 
     1. Sonuç listesi **skor sırası değil**, intensity eğrisine göre dizilim — bir parça
        ilk üçe skorundan değil yoğunluk uyumundan gelebiliyor.
-    2. `discovery_fit` ağırlığı 0.10 (DESIGN_NOTES §1.5). Diğer dört bileşeni tutan
+    2. `novelty_fit` ağırlığı 0.15 (V2 spec §12 + plan kararı 1). Diğer bileşenleri tutan
        tanıdık bir parçanın, zayıf eşleşen yeni bir parçayı geçmesi **tasarım gereği**;
-       aksi 0.10'luk bir bileşene 1.0 gücü vermek olurdu.
+       aksi 0.15'lik bir bileşene 1.0 gücü vermek olurdu.
 
     Doğru iddia: oran değiştiğinde tanıdık ile yeni arasındaki skor farkı daralmalı.
     Ölçüm (2026-08-08): +0.394 → +0.205.
@@ -186,7 +186,7 @@ def test_negative_semantics_change_ranking_in_engine() -> None:
     kuyruğuna iterdi — iddia hiçbir şey kanıtlamazdı (negatif hiç uygulanmasa bile
     geçerdi; ilk incelemede tam da bu tespit edildi). Flat/yüksek eğride metal'in
     intensity'si hedefe zaten yakın, yani başta kalışı/çekilişi yalnızca
-    prompt_similarity'deki negatif cezaya bağlı.
+    prompt_fit'teki negatif cezaya bağlı.
     """
     curve = IntensityCurve(start=0.85, end=0.85, shape=IntensityShape.flat)
     base = run(make_intent(semantic_tags={"aggressive": 0.8}, intensity_curve=curve))
@@ -212,7 +212,7 @@ def test_artist_quota_holds_on_real_shaped_data() -> None:
 
 
 def test_untagged_tracks_do_not_dominate() -> None:
-    """Etiketsiz parçalar nötr prompt_similarity alıyor ama confidence cezası yiyor;
+    """Etiketsiz parçalar nötr prompt_fit alıyor ama confidence cezası yiyor;
     zengin metadata'lı iyi eşleşmelerin önüne geçmemeliler."""
     picked = run(make_intent(semantic_tags={"melancholic": 1.0}), length=5)
 
