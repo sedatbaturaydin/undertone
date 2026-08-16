@@ -22,6 +22,36 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
+def _configure_logging() -> None:
+    """Uygulama logger'larına handler bağlar.
+
+    Uvicorn yalnızca KENDİ logger'larını (`uvicorn.*`) yapılandırıyor; kök logger
+    handler'sız kaldığı için `app.*` altındaki her `logger.info` sessizce
+    düşüyordu. Canlı bulgu (2026-08-16): üretim tamamlandı satırı ve içindeki tüm
+    teşhis verisi (allocations, final_source_distribution, coverage_swaps,
+    tagged_candidate_ratio, budget/quota tükenmesi) hiçbir yere yazılmıyordu —
+    yani gözlemlenebilirlik diye eklenen her şey ölüydü.
+
+    `force` YOK ve kök logger'a yalnızca handler yoksa dokunuyoruz: uvicorn'un
+    kendi biçimlendirmesi bozulmasın, testler kendi caplog kurulumlarını
+    sürdürebilsin.
+    """
+    root = logging.getLogger()
+    if not root.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        )
+        root.addHandler(handler)
+    root.setLevel(logging.INFO if settings.app_env != "development" else logging.DEBUG)
+    # Kütüphane gürültüsü teşhis satırlarını boğmasın.
+    for noisy in ("httpx", "httpcore", "sqlalchemy.engine", "asyncio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+_configure_logging()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Metadata zenginleştirme işçisini uygulama ömrü boyunca çalıştırır.
