@@ -84,3 +84,11 @@ def test_deep_cut_is_whole_artist_multiple_and_ratio_is_clamped() -> None:
 
 def test_allocation_is_deterministic() -> None:
     assert alloc(0.42, refs=1) == alloc(0.42, refs=1)
+
+
+def test_negative_reference_count_is_floored() -> None:
+    """Savunma: hatalı çağıran -1 geçse bile hiçbir tahsis negatif olamaz."""
+    result = alloc(0.5, refs=-1)
+
+    assert result == alloc(0.5, refs=0)
+    assert all(value >= 0 for value in result.values())

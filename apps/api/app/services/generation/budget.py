@@ -51,6 +51,7 @@ def source_budget(
     sanatçıya yuvarlanır (sanatçı başına 1 albüm listesi + albums_per_artist
     parça çağrısı); artıklar komşuya akar — arama çağrısı en bölünebilir birim.
     """
+    reference_count = max(0, reference_count)  # Savunma: çağıran hatasıyla gelen negatif sayı tahsisi negatife düşürmesin.
     total = int(config["max_spotify_calls"])
     per_artist = 1 + int(config["albums_per_artist"])
     saved = min(int(config["saved_call_share"]), total)
