@@ -77,6 +77,7 @@ def test_describer_separates_artists_that_share_a_vector_today() -> None:
     # Bilinen bir sanatçıda model 'unknown' diyorsa prompt ya da model zayıf demektir.
     assert by_mbid["live-3"].familiarity in {"high", "medium"}, "Clairo bilinmeli"
 
-    # Zıt uçlar: metal grubu ile bedroom pop aynı vektöre düşemez.
-    if vectors["live-3"] and vectors["live-4"]:
-        assert cosine(vectors["live-3"], vectors["live-4"]) < 0.5
+    # Zıt uçlar: metal grubu ile bedroom pop aynı vektöre düşemez. Koşul YOK
+    # (aynı bulgu): cosine() boş vektörde 0.0 döner (null-safe), ikisi de tanınmış
+    # sanatçı olduğu için bu iddia koşulsuz tutulmalı.
+    assert cosine(vectors["live-3"], vectors["live-4"]) < 0.5

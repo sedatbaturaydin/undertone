@@ -1,9 +1,16 @@
-"""OpenAI chat completions üzerinden prompt yorumlama.
+"""OpenAI chat completions üstünde iki istemci: prompt yorumlama ve sanatçı betimleme.
 
-Düz httpx (kullanıcı kararı, 2026-08-08): yeni bağımlılık yok, Spotify/MusicBrainz/
-Wikidata istemcileriyle aynı zaman aşımı/IPv4/test deseni. İstemci kurulumu
-spotify/http.py'dekiyle aynı gerekçeyle yerel: paketler arası import sınırı korunuyor
-(metadata/http.py de aynı nedenle kendi kopyasını taşıyor).
+`OpenAIPromptInterpreter` kullanıcı prompt'unu `PromptIntent`'e çevirir;
+`OpenAIArtistDescriber` sanatçı listesini mood/energy etiketine (spec:
+llm-sanatci-betimlemesi §7.2). İkisi `_build_client`/`_post_with_single_retry`'i
+paylaşır: aynı zaman aşımı/IPv4/tek-retry/test-transport deseni, Spotify/
+MusicBrainz/Wikidata istemcileriyle tutarlı.
+
+İstemci kurulumu spotify/http.py'dekiyle aynı gerekçeyle burada yerel tutuluyor
+(metadata/http.py de kendi kopyasını taşıyor): paket sınırları arası bağımlılık
+azaltılıyor. Tek yönlü istisna burada bilinçli: `OpenAIArtistDescriber` DTO/şema
+için `app.services.metadata.*`'yı import ediyor (describe.py, models.py) — yön
+yalnızca llm → metadata, tersi yok.
 
 Loglanan şey user metni DEĞİL (TECH_STACK §6.5): model, token sayıları, süre, sonuç.
 """

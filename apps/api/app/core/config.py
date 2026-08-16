@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     llm_describe_batch_size: int = 20
     llm_describe_daily_limit: int = 2000
     llm_describe_min_distinct_tags: int = 3
+    # Devre kesici (spec: llm-sanatci-betimlemesi son inceleme §Fix 1): günlük tavan
+    # yalnızca DAMGALANAN hedefleri sayar, ÇAĞRILANI değil — model sistematik olarak
+    # kimseyi damgalamazsa tavan hiç dolmaz. Ardışık bu kadar verimsiz turdan sonra
+    # betimleme durur, soğuma süresi dolunca tek bir deneme daha yapılır.
+    llm_describe_max_idle_rounds: int = 3
+    llm_describe_cooldown_seconds: float = 900.0
 
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
