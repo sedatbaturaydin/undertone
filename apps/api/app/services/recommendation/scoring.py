@@ -163,7 +163,9 @@ def score_track(
     # V2 spec §17: çarpan yerine additif belirsizlik cezası. Eski formül
     # (total × (0.7 + 0.3 × conf)) yüksek skorlu adayı mutlak değerde daha çok
     # kesiyordu; ceza artık skordan bağımsız ve breakdown'da görünür (spec §27).
-    # 0.08 tavanı spec §35 başlangıç değeri — Faz 6 golden kalibrasyonuna tabi.
+    # Tavan golden'la kalibre edildi (2026-08-16, 0.10): spec §35'in 0.08'i
+    # test_untagged_tracks_do_not_dominate değişmezini koruyamadı; Faz 6'da
+    # yeniden ölçülecek.
     penalty = float(config["uncertainty"]["max_penalty"]) * (1.0 - track.tag_confidence)
     components["uncertainty_penalty"] = penalty
     adjusted = max(0.0, total - penalty)
