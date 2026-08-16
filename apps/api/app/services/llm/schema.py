@@ -42,9 +42,15 @@ SYSTEM_PROMPT = (
     # genre aramasini beslemek icin eklenmisti; o kaynak kalkti (98103b9) ve boslugu
     # benzer-sanatci tohumlari + JIT etiketleme dolduruyor. Cikarim "agresif ama
     # metal istemiyorum" gibi isteklere yanlis genre enjekte ediyordu.
-    "- preferred_genres: only genres the user explicitly named. Do NOT infer "
-    "genres from mood or energy; a mood word (aggressive, calm, dreamy) is not "
-    "a genre. Leave the list empty when the user names no genre.\n"
+    # 2026-08-16 canlı golden: kural yalnızca mood/enerji çıkarımını yasaklıyordu,
+    # model referans SANATÇIDAN çıkardı ("bcnr" -> alternative, indie_rock).
+    # Spec §4.2: referansın genre'ı reference_fit'in işi, preferred_genres'e yazılmaz.
+    "- preferred_genres: ONLY genres the user literally typed as a genre word. "
+    "Do NOT infer genres from anything else — not from mood or energy (a mood "
+    "word like aggressive, calm, dreamy is not a genre), and not from a "
+    "referenced artist or song (naming an artist is NOT naming their genre; "
+    "the reference is handled separately downstream). Leave the list empty "
+    "when the user names no genre.\n"
     "- excluded_genres only if the user explicitly ruled a style out.\n"
     "- negative_semantics: qualities the user explicitly does NOT want "
     "('ama dramatik olmasin' -> a negative tag). Never invent negatives. These "
@@ -53,8 +59,9 @@ SYSTEM_PROMPT = (
     # kullandığı için referans boşa düşüyordu; ayrıca şarkı adları sanatçı sanılıyordu.
     "- reference_artists / excluded_artists only if the user named them. Write "
     "canonical full artist names (expand abbreviations: 'bcnr' -> 'Black Country, "
-    "New Road'). A referenced SONG title is not an artist; put the song's mood "
-    "into semantic_tags instead.\n"
+    "New Road'). A referenced SONG title is not an artist; put the song's own "
+    "MOOD and character into semantic_tags (how it feels: intense, tender, "
+    "chaotic...), not the genre labels of the artist who recorded it.\n"
     "- playlist_length only if the user asked for a specific track count, "
     "otherwise null.\n"
     # 2026-08-15: tek tip sert/sakin isteklerde model yükselen eğri üretiyordu ve

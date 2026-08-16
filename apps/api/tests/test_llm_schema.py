@@ -87,8 +87,15 @@ def test_system_prompt_forbids_genre_inference() -> None:
 
     Çıkarım 2026-08-15'te genre aramasını beslemek için eklenmişti; o kaynak kalktı
     (98103b9) ve boşluğu benzer-sanatçı tohumları + JIT etiketleme dolduruyor.
-    Motor tarafındaki regresyon bekçisi: test_calm_and_aggressive_prompts_differ."""
-    assert "only genres the user explicitly named" in SYSTEM_PROMPT
+    Motor tarafındaki regresyon bekçisi: test_calm_and_aggressive_prompts_differ.
+
+    İki yasak da ayrı ayrı sabitleniyor: canlı golden (2026-08-16) ilk sürümün
+    yalnızca mood/enerji çıkarımını yasakladığını, modelin ise referans
+    SANATÇIDAN genre türettiğini gösterdi ("bcnr" -> alternative, indie_rock).
+    Spec §4.2 referansın genre'ını reference_fit'e bırakıyor."""
+    assert "ONLY genres the user literally typed as a genre word" in SYSTEM_PROMPT
+    assert "not from mood or energy" in SYSTEM_PROMPT
+    assert "not from a referenced artist or song" in SYSTEM_PROMPT
     assert "infer up to 3 genres" not in SYSTEM_PROMPT
 
 
