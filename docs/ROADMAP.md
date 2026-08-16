@@ -894,6 +894,10 @@ ayarlanacak):**
 - **`send_with_retry` bağlantı havuzu** (`http.py` + `client.py`/`oauth.py`/
   `provider.py`): şu an çağrı başına yeni `AsyncClient`, yani her çağrıda TCP+TLS
   el sıkışması. Eşzamanlılık sonrası önemi azaldı ama duruyor.
+- **Cache çözünürlüğü (2026-08-16 tabanı):** 22.354 sanatçı / 1.155 farklı vektör
+  (vektör başına 19,4). LLM betimlemesi doldurması sonrası aynı script
+  (`apps/api/scripts/measure_resolution.py`) tekrar koşulacak; hedef en az 3 kat
+  farklı vektör (spec: llm-sanatci-betimlemesi §10).
 
 **Bu faza gelenler:**
 
