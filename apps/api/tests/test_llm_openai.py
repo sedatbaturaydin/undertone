@@ -17,8 +17,6 @@ RAW_OK = {
     "semantic_tags": [{"tag": "melancholic", "weight": 0.8}],
     "intensity_curve": {"start": 0.2, "end": 0.5, "shape": "gradual_rise"},
     "discovery_ratio": 0.4,
-    "familiarity_ratio": 0.6,
-    "contexts": ["late_night"],
     "preferred_genres": [],
     "excluded_genres": [],
     "reference_artists": [],

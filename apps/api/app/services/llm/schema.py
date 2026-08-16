@@ -61,8 +61,7 @@ SYSTEM_PROMPT = (
     "curve at the matching level (aggressive -> flat around 0.8-0.9, calm -> "
     "flat around 0.2-0.3); use rising or falling shapes only when the user "
     "describes a progression.\n"
-    "- discovery_ratio is how much the user wants unfamiliar music; "
-    "familiarity_ratio how much they want familiar music."
+    "- discovery_ratio is how much the user wants unfamiliar music."
 )
 
 
@@ -120,8 +119,6 @@ def intent_json_schema() -> dict:
                 "required": ["start", "end", "shape"],
             },
             "discovery_ratio": {"type": "number"},
-            "familiarity_ratio": {"type": "number"},
-            "contexts": _enum_array(dims["context"]),
             "preferred_genres": _enum_array(dims["genre"]),
             "excluded_genres": _enum_array(dims["genre"]),
             "reference_artists": {"type": "array", "items": {"type": "string"}},
@@ -133,8 +130,6 @@ def intent_json_schema() -> dict:
             "negative_semantics",
             "intensity_curve",
             "discovery_ratio",
-            "familiarity_ratio",
-            "contexts",
             "preferred_genres",
             "excluded_genres",
             "reference_artists",
@@ -233,8 +228,6 @@ def to_prompt_intent(raw: dict, *, default_length: int) -> PromptIntent:
                 shape=shape,
             ),
             discovery_ratio=_clamp(raw["discovery_ratio"]),
-            familiarity_ratio=_clamp(raw["familiarity_ratio"]),
-            contexts=_known_values(raw["contexts"], dims["context"]),
             preferred_genres=_known_values(raw["preferred_genres"], dims["genre"]),
             excluded_genres=_known_values(raw["excluded_genres"], dims["genre"]),
             reference_artists=_clean_artists(raw["reference_artists"]),

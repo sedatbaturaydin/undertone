@@ -29,8 +29,6 @@ def intent(**overrides) -> PromptIntent:
         "semantic_tags": {"melancholic": 1.0, "calm": 0.5},
         "intensity_curve": IntensityCurve(start=0.3, end=0.6, shape=IntensityShape.gradual_rise),
         "discovery_ratio": 0.5,
-        "familiarity_ratio": 0.5,
-        "contexts": [],
         "preferred_genres": [],
         "excluded_genres": [],
         "reference_artists": [],

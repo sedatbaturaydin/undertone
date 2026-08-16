@@ -46,8 +46,9 @@ class PromptIntent(BaseModel):
     negative_semantics: dict[str, float] = Field(default_factory=dict)
     intensity_curve: IntensityCurve
     discovery_ratio: float = Field(ge=0, le=1)
-    familiarity_ratio: float = Field(ge=0, le=1)
-    contexts: list[str]
+    # familiarity_ratio ve contexts kaldırıldı (2026-08-16, V2 spec §4.5): parse
+    # ediliyor ama hiç tüketilmiyorlardı; eski kayıtlar extra='ignore' ile parse
+    # olmaya devam eder.
     preferred_genres: list[str]
     excluded_genres: list[str]
     reference_artists: list[str]

@@ -23,8 +23,6 @@ def valid_raw(**overrides) -> dict:
         ],
         "intensity_curve": {"start": 0.2, "end": 0.55, "shape": "gradual_rise"},
         "discovery_ratio": 0.4,
-        "familiarity_ratio": 0.6,
-        "contexts": ["walking"],
         "preferred_genres": ["slowcore"],
         "excluded_genres": [],
         "reference_artists": ["Phoebe Bridgers"],
@@ -64,13 +62,12 @@ def test_tag_enum_comes_from_ontology() -> None:
     assert len(tag_enum) == len(set(tag_enum))
 
 
-def test_genre_and_context_enums_come_from_dimensions() -> None:
+def test_genre_enums_come_from_dimensions() -> None:
     schema = intent_json_schema()
     dims = load_ontology().dimensions
 
     assert set(schema["properties"]["preferred_genres"]["items"]["enum"]) == set(dims["genre"])
     assert set(schema["properties"]["excluded_genres"]["items"]["enum"]) == set(dims["genre"])
-    assert set(schema["properties"]["contexts"]["items"]["enum"]) == set(dims["context"])
 
 
 def test_playlist_length_is_nullable() -> None:
@@ -139,14 +136,12 @@ def test_weights_and_ratios_are_clamped() -> None:
     raw = valid_raw(
         semantic_tags=[{"tag": "calm", "weight": 1.7}],
         discovery_ratio=-0.2,
-        familiarity_ratio=1.4,
     )
 
     intent = to_prompt_intent(raw, default_length=25)
 
     assert intent.semantic_tags == {"calm": 1.0}
     assert intent.discovery_ratio == 0.0
-    assert intent.familiarity_ratio == 1.0
 
 
 def test_artist_lists_are_sanitized() -> None:
