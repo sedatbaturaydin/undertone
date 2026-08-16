@@ -179,3 +179,29 @@ def test_components_survive_to_the_result() -> None:
     assert set(result.tracks[0].components) == {
         "taste_fit", "prompt_fit", "novelty_fit", "uncertainty_penalty",
     }
+
+
+def test_engine_reports_coverage_swaps() -> None:
+    """Motor metadata'sı takas sayısını taşımalı (spec §28 gözlemlenebilirlik)."""
+    candidates = [candidate(f"t{i}", f"a{i}") for i in range(10)]
+
+    result = generate_playlist(request(candidates, length=5))
+
+    assert "coverage_swaps" in result.metadata
+    assert isinstance(result.metadata["coverage_swaps"], int)
+
+
+def test_engine_reports_coverage_deficit_before_and_after() -> None:
+    """Fix 2: sayaç tek başına takasın işe yarayıp yaramadığını söylemiyor —
+    havuz tükenip eksiklik açık kalmış olabilir. Takas öncesi/sonrası toplam
+    eksiklik farkı etkinin gerçek ölçüsüdür (V2 spec §28/§29-6.4). Takas listeyi
+    ASLA kötüleştirmemeli: after <= before."""
+    candidates = [candidate(f"t{i}", f"a{i}") for i in range(10)]
+
+    result = generate_playlist(request(candidates, length=5))
+
+    assert "coverage_deficit_before" in result.metadata
+    assert "coverage_deficit_after" in result.metadata
+    assert isinstance(result.metadata["coverage_deficit_before"], float)
+    assert isinstance(result.metadata["coverage_deficit_after"], float)
+    assert result.metadata["coverage_deficit_after"] <= result.metadata["coverage_deficit_before"]
