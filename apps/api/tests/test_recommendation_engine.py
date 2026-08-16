@@ -179,3 +179,13 @@ def test_components_survive_to_the_result() -> None:
     assert set(result.tracks[0].components) == {
         "taste_fit", "prompt_fit", "novelty_fit", "uncertainty_penalty",
     }
+
+
+def test_engine_reports_coverage_swaps() -> None:
+    """Motor metadata'sı takas sayısını taşımalı (spec §28 gözlemlenebilirlik)."""
+    candidates = [candidate(f"t{i}", f"a{i}") for i in range(10)]
+
+    result = generate_playlist(request(candidates, length=5))
+
+    assert "coverage_swaps" in result.metadata
+    assert isinstance(result.metadata["coverage_swaps"], int)

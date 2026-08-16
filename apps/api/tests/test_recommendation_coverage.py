@@ -10,7 +10,9 @@ from __future__ import annotations
 import pytest
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
+from app.services.recommendation.config import scoring_config
 from app.services.recommendation.coverage import (
+    apply_coverage_swaps,
     coverage_deficits,
     coverage_report,
     weakest_coverage,
@@ -35,14 +37,20 @@ def intent(**overrides) -> PromptIntent:
     return PromptIntent(**base)
 
 
-def item(track_id: str, tags: dict[str, float], score: float = 0.5) -> ScoredTrack:
+def item(
+    track_id: str,
+    tags: dict[str, float],
+    score: float = 0.5,
+    artist: str | None = None,
+    album: str | None = None,
+) -> ScoredTrack:
     return ScoredTrack(
         track=CandidateTrack(
-            provider_track_id=track_id, name=track_id, artist_id=f"a-{track_id}",
-            artist_name=f"A {track_id}", tags=tags, tag_confidence=1.0,
+            provider_track_id=track_id, name=track_id,
+            artist_id=artist or f"a-{track_id}", artist_name=artist or f"A {track_id}",
+            album_name=album, tags=tags, tag_confidence=1.0,
         ),
-        score=score,
-        components={},
+        score=score, components={},
     )
 
 
@@ -99,3 +107,85 @@ def test_empty_inputs_are_safe() -> None:
     assert coverage_report([], intent()) == {}
     assert coverage_report([item("t1", {"melancholic": 1.0})], intent(semantic_tags={})) == {}
     assert weakest_coverage([], intent(), min_deficit=0.15) is None
+
+
+def test_swap_replaces_weakest_track_with_coverage_gainer() -> None:
+    """V2 spec §22: eksik nitelik (intimate) taşıyan aday, o niteliği taşımayan
+    EN DÜŞÜK skorlu parçayla yer değişir; uzunluk korunur."""
+    playlist = [
+        item("iyi", {"melancholic": 1.0}, score=0.80),
+        item("zayif", {"melancholic": 0.9}, score=0.60),
+    ]
+    pool = [item("kapsayan", {"melancholic": 0.8, "intimate": 1.0}, score=0.58)]
+
+    result, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == 1
+    assert [i.track.provider_track_id for i in result] == ["iyi", "kapsayan"]
+
+
+def test_swap_is_rejected_when_relevance_drop_is_too_large() -> None:
+    """Spec §22 madde 4: toplam relevance ciddi düşüyorsa takas yapılmaz."""
+    playlist = [item("iyi", {"melancholic": 1.0}, score=0.80),
+                item("zayif", {"melancholic": 0.9}, score=0.60)]
+    pool = [item("ucuz", {"melancholic": 0.8, "intimate": 1.0}, score=0.20)]
+
+    result, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == 0
+    assert [i.track.provider_track_id for i in result] == ["iyi", "zayif"]
+
+
+def test_swap_respects_artist_and_album_quotas() -> None:
+    """Spec §22 madde 5: takas sonrası çeşitlilik kısıtları yeniden doğrulanır —
+    kotayı bozacak aday, kapsamayı artırsa bile alınmaz."""
+    playlist = [
+        item("a1", {"melancholic": 1.0}, score=0.80, artist="sanatci1", album="X"),
+        item("a2", {"melancholic": 0.9}, score=0.70, artist="sanatci1", album="Y"),
+        item("b1", {"melancholic": 0.9}, score=0.60, artist="sanatci2", album="Z"),
+    ]
+    # Kotayı bozar (sanatci1'in 3. parçası) — kapsama kazandırsa da reddedilmeli.
+    pool = [item("a3", {"melancholic": 0.8, "intimate": 1.0}, score=0.59,
+                 artist="sanatci1", album="W")]
+
+    result, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == 0
+    assert "a3" not in [i.track.provider_track_id for i in result]
+
+
+def test_swaps_are_capped() -> None:
+    """MAX_COVERAGE_SWAPS = 3: havuz daha fazlasını mümkün kılsa da durulur."""
+    playlist = [item(f"z{i}", {"melancholic": 0.9}, score=0.60 - i * 0.001) for i in range(6)]
+    pool = [
+        item(f"k{i}", {"melancholic": 0.9, "intimate": 1.0, "atmospheric": 1.0},
+             score=0.59, artist=f"ka{i}")
+        for i in range(6)
+    ]
+
+    _, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == scoring_config()["coverage"]["max_swaps"]
+
+
+def test_no_swap_when_coverage_is_already_good() -> None:
+    playlist = [item("t1", {"melancholic": 0.9, "intimate": 0.8, "atmospheric": 0.7})]
+    pool = [item("p1", {"melancholic": 1.0, "intimate": 1.0, "atmospheric": 1.0}, score=0.9)]
+
+    _, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == 0
+
+
+def test_swap_pass_is_deterministic() -> None:
+    playlist = [item("z1", {"melancholic": 0.9}, score=0.6),
+                item("z2", {"melancholic": 0.9}, score=0.6)]
+    pool = [item("k1", {"melancholic": 0.9, "intimate": 1.0}, score=0.58),
+            item("k2", {"melancholic": 0.9, "intimate": 1.0}, score=0.58)]
+
+    first = apply_coverage_swaps(playlist, pool, intent())
+    second = apply_coverage_swaps(playlist, pool, intent())
+
+    assert [i.track.provider_track_id for i in first[0]] == [
+        i.track.provider_track_id for i in second[0]
+    ]

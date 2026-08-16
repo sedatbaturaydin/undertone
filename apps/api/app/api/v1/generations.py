@@ -75,6 +75,7 @@ _LOGGED_METADATA_KEYS = (
     "tagged_candidate_ratio",
     "allocations",
     "final_source_distribution",
+    "coverage_swaps",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir

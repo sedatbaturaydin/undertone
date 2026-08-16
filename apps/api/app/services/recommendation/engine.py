@@ -1,7 +1,7 @@
 """Öneri motorunun giriş noktası (TECH_STACK §5.3).
 
-Dört adım: filtrele+puanla → çeşitlendir → dizi → raporla. Her adım ayrı modülde;
-burası yalnızca sırayı ve `metadata`'yı kuruyor.
+Beş adım: filtrele+puanla → çeşitlendir → kapsama takası → dizi → raporla. Her
+adım ayrı modülde; burası yalnızca sırayı ve `metadata`'yı kuruyor.
 
 İSTİSNA FIRLATMAZ: her sınır durumu bir sonuç ve sebep kodu döndürür (spec §6).
 Üretim akışı motor yüzünden düşmemeli (MVP §8.10).
@@ -9,6 +9,7 @@ burası yalnızca sırayı ve `metadata`'yı kuruyor.
 
 from __future__ import annotations
 
+from app.services.recommendation.coverage import apply_coverage_swaps
 from app.services.recommendation.diversity import select_diverse
 from app.services.recommendation.models import RecommendationRequest, RecommendationResult
 from app.services.recommendation.scoring import score_all
@@ -36,6 +37,14 @@ def generate_playlist(request: RecommendationRequest) -> RecommendationResult:
 
     selected, diversity_counts = select_diverse(scored, request.playlist_length)
     metadata.update(diversity_counts)
+
+    # Playlist-level kapsama (V2 spec §21-22): MMR "birbirine benzemesin" der ama
+    # istenen niteliklerden biri listede hiç temsil edilmeyebilir. Havuz = seçilmeyen
+    # skorlu adaylar; takas sıralama ÖNCESİ, çünkü sıralama nihai listeyi varsayar.
+    chosen_ids = {item.track.provider_track_id for item in selected}
+    swap_pool = [item for item in scored if item.track.provider_track_id not in chosen_ids]
+    selected, coverage_swaps = apply_coverage_swaps(selected, swap_pool, request.prompt_intent)
+    metadata["coverage_swaps"] = coverage_swaps
 
     ordered, sequencing_counts = sequence(selected, request.prompt_intent.intensity_curve)
     metadata.update(sequencing_counts)
