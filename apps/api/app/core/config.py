@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     wikidata_sweep_query_interval_seconds: float = 10.0
     wikidata_sweep_max_artists: int = 500_000
 
+    # --- LLM sanatçı betimlemesi (spec: llm-sanatci-betimlemesi) ---
+    # Varsayılan KAPALI: OpenAI çağrısı maliyetli, önce ölçülüp bilinçli açılır.
+    llm_describe_enabled: bool = False
+    llm_describe_batch_size: int = 20
+    llm_describe_daily_limit: int = 2000
+    llm_describe_min_distinct_tags: int = 3
+
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
     # aşımına uğrayana kadar (~12 sn) bekliyor ve her dış servis çağrısı bu kadar
