@@ -58,10 +58,21 @@ def test_describer_separates_artists_that_share_a_vector_today() -> None:
 
     # Asıl iddia: bugün kosinüsleri 1.0 olan iki sanatçı artık ayrışıyor.
     snail, green = vectors["live-1"], vectors["live-2"]
-    if snail and green:
-        assert cosine(snail, green) < 0.95, (
-            f"Snail Mail ve Greenskeepers hâlâ ayrışmıyor: {snail} vs {green}"
-        )
+
+    # Koruma YOK (inceleme bulgusu): cosine() boş vektörde zaten 0.0 döner, yani
+    # koşul gereksizdi ve iddiayı sessizce atlıyordu. Üstelik ikisi de boş dönerse
+    # vektörler AYNI (boş) olur — "ayrıştılar" demek yanlış olurdu.
+    assert snail != green, (
+        f"iki sanatçı hâlâ aynı vektöre sahip: {snail} vs {green}"
+    )
+    assert cosine(snail, green) < 0.95, (
+        f"Snail Mail ve Greenskeepers ayrışmıyor: {snail} vs {green}"
+    )
+    # Bu probun hedef vakası Snail Mail: model onu bilmiyorsa özellik kullanıcının
+    # asıl şikâyetini (Snail Mail yerine alakasız indie rock geliyor) çözemez.
+    assert by_mbid["live-1"].familiarity in {"high", "medium"}, (
+        f"Snail Mail bilinmeli, familiarity={by_mbid['live-1'].familiarity}"
+    )
 
     # Bilinen bir sanatçıda model 'unknown' diyorsa prompt ya da model zayıf demektir.
     assert by_mbid["live-3"].familiarity in {"high", "medium"}, "Clairo bilinmeli"

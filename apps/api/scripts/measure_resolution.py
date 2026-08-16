@@ -26,15 +26,21 @@ async def main() -> None:
     )
     total = sum(signatures.values())
     empty = signatures.get("[]", 0)
+    # "En az bir LLM etiketi taşıyan" — sanatçının TAMAMEN LLM ile betimlendiği
+    # anlamına gelmez; merge_tags Wikidata gözlenmiş etiketleri koruyabilir, LLM
+    # yalnızca mood/energy ekler (spec: llm-sanatci-betimlemesi §5).
     llm_rows = sum(
         1 for tags in rows if any(t.get("source") == "llm" for t in (tags or []))
     )
 
-    print(f"sanatçı            : {total}")
-    print(f"farklı vektör      : {len(signatures)}")
-    print(f"vektör başına      : {total / max(len(signatures), 1):.1f}")
-    print(f"etiketsiz          : {empty} (%{100 * empty / max(total, 1):.1f})")
-    print(f"LLM betimlenmiş    : {llm_rows} (%{100 * llm_rows / max(total, 1):.1f})")
+    print(f"sanatçı                       : {total}")
+    print(f"farklı vektör                 : {len(signatures)}")
+    print(f"vektör başına                 : {total / max(len(signatures), 1):.1f}")
+    print(f"etiketsiz                     : {empty} (%{100 * empty / max(total, 1):.1f})")
+    print(
+        f"en az 1 LLM etiketi taşıyan   : {llm_rows} "
+        f"(%{100 * llm_rows / max(total, 1):.1f})"
+    )
     print("\nen kalabalık 5 vektör:")
     for sig, count in signatures.most_common(5):
         print(f"  {count:>5}  {json.loads(sig)}")
