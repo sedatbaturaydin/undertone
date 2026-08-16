@@ -58,12 +58,11 @@ def _deep_cut_ceiling(discovery_ratio: float) -> int:
 
 class FakeCatalog:
     # Asama 5 (V2 spec §20) albüm kotasından (1 parça/albüm) önce tek albüm yeterliydi;
-    # artık her sanatçıya max_tracks_per_artist(2)'nin ALTINDA kalmayacak sayıda (3)
-    # farklı albüm veriyoruz — yoksa albüm kotası, testlerin varsaydığı sanatçı
-    # kotasından ÖNCE devreye girip playlist'i beklenenden kısa keserdi. Albüm başına
-    # TEK parça: havuz-genişletme kapasitesi (`select_diverse`) yalnızca sanatçı
-    # kotasını sayıyor (bu görev kapsamı dışı — brief "aynen kalır" dedi), yani aynı
-    # albümden 2 parça havuzun başında yığılırsa kapasite hesabı yanlış iyimser olur.
+    # artık her sanatçıya `production albums_per_artist = 3` ayarına denk gelmek için
+    # 3 farklı albüm veriyoruz — böylece albüm kotası bu testlerin odaklandığı sanatçı
+    # kotasını maskelemez (farklı albümlerden alınan parçalar sanatçı kotasını doldurur).
+    # Albüm başına TEK parça. Çok-parçalı-tek-albüm durumu `test_pool_expansion_accounts_for_album_quota`
+    # ile kapsanıyor.
     async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
         return [
             ProviderAlbum(provider_id=f"al-{artist_id}-{n}", name=f"Albüm {n}", album_type="album")
@@ -355,6 +354,8 @@ def test_pipeline_metadata_is_logged_without_personal_data(
         # Fix 1) — dict değerler beyaz listeye eklenip JSON'a çevrilerek loglanıyor.
         "allocations",
         "final_source_distribution",
+        "album_quota_skipped",
+        "source_cap_relaxed",
     ):
         assert key in lines[0]
     assert prompt not in lines[0]

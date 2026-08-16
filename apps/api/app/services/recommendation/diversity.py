@@ -75,6 +75,8 @@ def select_diverse(
     # bulgusu): yalnızca sanatçı sayan naif kapasite, havuz penceresi aynı albümde
     # yığılınca fazla iyimser kalıp listeyi kısaltabiliyordu — artık bir aday
     # kapasiteye yalnızca HER İKİ kota da altındaysa katkı yapıyor.
+    # Kaynak tavanı kapasiteye girmez: gevşetilebilir olduğundan listeyi kısaltamaz
+    # (ikinci geçiş doldurur).
     pool_counts: dict[str, int] = {}
     pool_albums: dict[tuple[str, str], int] = {}
     capacity = 0
@@ -160,6 +162,8 @@ def select_diverse(
         _pick(enforce_source_cap=False)
         counts["source_cap_relaxed"] = len(selected) - filled_before_relax
 
+    # İki sayac bağımsız "kaç kalan aday X yüzünden bloklandı" ölçümüdür;
+    # TOPLANMAMALIDIR — aynı aday ikisine birden girebilir.
     counts["artist_quota_skipped"] = sum(
         1
         for candidate in remaining
