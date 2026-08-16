@@ -76,6 +76,8 @@ _LOGGED_METADATA_KEYS = (
     "allocations",
     "final_source_distribution",
     "coverage_swaps",
+    "coverage_deficit_before",
+    "coverage_deficit_after",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir

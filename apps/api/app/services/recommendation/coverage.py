@@ -11,6 +11,8 @@ gerçeği notu) — track-level semantik veri gelene kadar ölçüm kabadır.
 
 from __future__ import annotations
 
+import math
+
 from app.schemas.intent import PromptIntent
 from app.services.recommendation.config import scoring_config
 from app.services.recommendation.models import ScoredTrack
@@ -30,6 +32,12 @@ def coverage_report(playlist: list[ScoredTrack], intent: PromptIntent) -> dict[s
 def coverage_deficits(playlist: list[ScoredTrack], intent: PromptIntent) -> dict[str, float]:
     """İstenen ağırlık ile agrega arasındaki eksiklik; fazlalık 0'a kırpılır."""
     report = coverage_report(playlist, intent)
+    # `if report else {}` çökme koruması: boş playlist/etiketsiz intent'te `report`
+    # boş dict olur. Bu guard olmasa boş `report` yine de `intent.semantic_tags`
+    # üzerinden TAM AĞIRLIKTA eksiklik üretirdi (her etiket 0'dan başlar sanılıp
+    # weight-0=weight); `weakest_coverage` o zaman bir etiket döndürür ve takas
+    # döngüsündeki `min(current, ...)` BOŞ listede ValueError fırlatır — motorun
+    # asla-fırlatmaz sözleşmesini (spec §6) bozar.
     return {
         tag: max(0.0, weight - report.get(tag, 0.0))
         for tag, weight in intent.semantic_tags.items()
@@ -51,9 +59,23 @@ def weakest_coverage(
 
 
 def _quota_ok(
-    candidate: ScoredTrack, playlist: list[ScoredTrack], victim: ScoredTrack, config: dict
+    candidate: ScoredTrack,
+    playlist: list[ScoredTrack],
+    victim: ScoredTrack,
+    config: dict,
+    source_cap: int,
 ) -> bool:
-    """Takas sonrası sanatçı ve albüm kotaları hâlâ sağlanıyor mu (spec §22 madde 5)."""
+    """Takas sonrası sanatçı/albüm kotaları VE kaynak tavanı hâlâ sağlanıyor mu
+    (spec §22 madde 5: "diversity constraints", çoğul).
+
+    Kaynak tavanı kontrolü MONOTONİK kurulur, sert bir yeniden-kısıtlama değil:
+    bir takas, zaten tavanda/üstünde olan bir `source_type`'ın sayısını
+    ARTIRAMAZ. Sert bir "tavanı asla aşma" kontrolü, Aşama 5'te `select_diverse`
+    havuzun tek-kaynaklı olduğu köşe durumunda BİLİNÇLİ OLARAK gevşettiği tavanla
+    (spec §20, plan kararı 3) çelişirdi — o gevşemeyi burada geri almak listeyi
+    kısaltmadan bırakılan bir tasarım kararını bozar. Aynı kaynaktan takas nötrdür
+    (sayıyı değiştirmez) ve "unknown" muaftır (Aşama 5 ile aynı istisna).
+    """
     others = [item for item in playlist if item is not victim]
     artist_count = sum(
         1 for item in others if item.track.artist_id == candidate.track.artist_id
@@ -61,15 +83,25 @@ def _quota_ok(
     if artist_count >= int(config["max_tracks_per_artist"]):
         return False
     album = candidate.track.album_name
-    if album is None:
-        return True
-    album_count = sum(
-        1
-        for item in others
-        if item.track.album_name == album
-        and item.track.artist_id == candidate.track.artist_id
-    )
-    return album_count < int(config["max_tracks_per_album"])
+    if album is not None:
+        album_count = sum(
+            1
+            for item in others
+            if item.track.album_name == album
+            and item.track.artist_id == candidate.track.artist_id
+        )
+        if album_count >= int(config["max_tracks_per_album"]):
+            return False
+    if (
+        candidate.track.source_type != "unknown"
+        and candidate.track.source_type != victim.track.source_type
+    ):
+        source_count = sum(
+            1 for item in others if item.track.source_type == candidate.track.source_type
+        )
+        if source_count >= source_cap:
+            return False
+    return True
 
 
 def apply_coverage_swaps(
@@ -94,6 +126,9 @@ def apply_coverage_swaps(
     current = list(playlist)
     available = list(pool)
     swaps = 0
+    # Uzunluk takas boyunca korunur (her takas 1 çıkar/1 koyar), yani mevcut
+    # playlist uzunluğu = istenen uzunluk; tavan bunun üzerinden TEK SEFER hesaplanır.
+    source_cap = max(1, math.ceil(len(playlist) * diversity_config["max_source_share"]))
 
     while swaps < max_swaps:
         weakest = weakest_coverage(current, intent, min_deficit=min_deficit)
@@ -119,7 +154,7 @@ def apply_coverage_swaps(
             for item in available
             if item.track.tags.get(tag, 0.0) > victim.track.tags.get(tag, 0.0)
             and victim.score - item.score <= max_drop
-            and _quota_ok(item, current, victim, diversity_config)
+            and _quota_ok(item, current, victim, diversity_config, source_cap)
         ]
         if not candidates:
             break
@@ -133,6 +168,8 @@ def apply_coverage_swaps(
         )
 
         current = [winner if item is victim else item for item in current]
+        # Eşitlikle kaldırıyor ama kopya olamaz: aday toplama provider_track_id'ye
+        # göre dedup edilmiş, yani bu her zaman TAM istenen öğeyi kaldırır.
         available.remove(winner)
         swaps += 1
 

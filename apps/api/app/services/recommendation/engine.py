@@ -9,7 +9,7 @@ adım ayrı modülde; burası yalnızca sırayı ve `metadata`'yı kuruyor.
 
 from __future__ import annotations
 
-from app.services.recommendation.coverage import apply_coverage_swaps
+from app.services.recommendation.coverage import apply_coverage_swaps, coverage_deficits
 from app.services.recommendation.diversity import select_diverse
 from app.services.recommendation.models import RecommendationRequest, RecommendationResult
 from app.services.recommendation.scoring import score_all
@@ -43,8 +43,20 @@ def generate_playlist(request: RecommendationRequest) -> RecommendationResult:
     # skorlu adaylar; takas sıralama ÖNCESİ, çünkü sıralama nihai listeyi varsayar.
     chosen_ids = {item.track.provider_track_id for item in selected}
     swap_pool = [item for item in scored if item.track.provider_track_id not in chosen_ids]
+    # Sayaç (coverage_swaps) tek başına takasın işe yarayıp yaramadığını söylemiyor:
+    # "0 eksiklik zaten iyiydi" ile "havuz tükendi, eksiklik hâlâ açık" ayırt
+    # edilemez. Toplam eksiklik farkı (öncesi - sonrası) etkinin gerçek ölçüsüdür
+    # (V2 spec §28 gözlemlenebilirlik / §29-6.4).
+    deficit_before = round(
+        sum(coverage_deficits(selected, request.prompt_intent).values()), 4
+    )
     selected, coverage_swaps = apply_coverage_swaps(selected, swap_pool, request.prompt_intent)
+    deficit_after = round(
+        sum(coverage_deficits(selected, request.prompt_intent).values()), 4
+    )
     metadata["coverage_swaps"] = coverage_swaps
+    metadata["coverage_deficit_before"] = deficit_before
+    metadata["coverage_deficit_after"] = deficit_after
 
     ordered, sequencing_counts = sequence(selected, request.prompt_intent.intensity_curve)
     metadata.update(sequencing_counts)
