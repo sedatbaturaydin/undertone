@@ -396,6 +396,71 @@ def test_reference_artist_steers_intent_and_seeds() -> None:
     assert "Punk Komşu" in catalog.searched
 
 
+def test_reference_artist_not_searched_as_own_neighbor() -> None:
+    """Referans sanatçı küresel cache'te de kayıtlı olabilir (süpürme onu da işlemiş
+    olabilir): kendi etiket vektörüne kosinüsü 1.0 olduğundan dışlanmazsa
+    `reference_seeds`in tepesine oturur — hem kendi kataloğu (reference_artist payı)
+    hem de kendi adına yapılan bir arama çağrısı (yanlışlıkla `reference_neighbor`
+    etiketiyle) israf edilir. Referansın kendisi hiçbir tohum listesine giremez
+    (kendi kataloğu zaten rezervli)."""
+    from app.services.metadata.models import CachedArtist
+
+    intent = INTENT.model_copy(update={"reference_artists": ["bcnr"]})
+
+    class SeedRepo(FakeArtistRepo):
+        async def cached_artists_by_name(self, provider: str, names: list[str]):
+            assert names == ["bcnr"]
+            return {
+                "bcnr": CachedArtist(
+                    provider_artist_id="a-bcnr",
+                    name="Black Country, New Road",
+                    tags={"punk": 1.0, "intense": 0.8},
+                )
+            }
+
+        async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+            return [
+                # Referansın kendisi cache'te de var: kendine kosinüsü 1.0, dışlanmazsa
+                # reference_seeds'in tepesine oturur.
+                CachedArtist(
+                    provider_artist_id="a-bcnr",
+                    name="Black Country, New Road",
+                    tags={"punk": 1.0, "intense": 0.8},
+                ),
+                CachedArtist(provider_artist_id="a-punk", name="Punk Komşu", tags={"punk": 1.0}),
+            ]
+
+    class SeedCatalog(FakeCatalog):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searched: list[str] = []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            self.searched.append(query.artist_name)
+            return [
+                ProviderTrack(
+                    provider_id=f"s-{query.artist_name}",
+                    name=f"Parça {query.artist_name}",
+                    artist_names=[query.artist_name],
+                    artist_provider_ids=["a-punk"],
+                    album_name="Albüm",
+                    album_type="album",
+                )
+            ]
+
+    catalog = SeedCatalog()
+    repo = SeedRepo(
+        {"a-punk": [Tag(value="punk", weight=1.0, source=TagSource.wikidata)]}, {"a-punk": 0.9}
+    )
+
+    asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
+
+    assert "Black Country, New Road" not in catalog.searched, (
+        "referans kendi komşusu olarak aranmamalı"
+    )
+    assert "Punk Komşu" in catalog.searched, "gerçek komşu hâlâ aranmalı"
+
+
 def test_high_discovery_searches_wildcard_seeds() -> None:
     """Yüksek keşif isteğinde zevke uzak cache sanatçısı da aranmalı (V2 spec §10).
 

@@ -344,10 +344,35 @@ def test_pipeline_metadata_is_logged_without_personal_data(
         "from_deep_cut",
         "candidate_count",
         "tagged_candidate_ratio",
+        # V2 spec §28: nihai kaynak dağılımı üretim loguna ulaşmalı (final inceleme
+        # Fix 1) — dict değerler beyaz listeye eklenip JSON'a çevrilerek loglanıyor.
+        "allocations",
+        "final_source_distribution",
     ):
         assert key in lines[0]
     assert prompt not in lines[0]
     assert TEST_USER_ID not in lines[0]
+
+
+def test_loggable_metadata_serializes_whitelisted_dicts_only() -> None:
+    """`allocations`/`final_source_distribution` JSON'a çevrilip loglanır; beyaz
+    listede olmayan rastgele bir sözlük alanı yine de düşürülür (gizlilik ilkesi
+    korunuyor — bkz. `_LOGGED_METADATA_KEYS` üstündeki yorum)."""
+    from app.api.v1.generations import _loggable_metadata
+
+    metadata: dict[str, object] = {
+        "allocations": {"wildcard": 14, "deep_cut": 16},
+        "final_source_distribution": {"user_saved": 1, "wildcard": 3},
+        "candidate_count": 5,
+        "some_other_dict": {"secret": "should-not-leak"},
+    }
+
+    result = _loggable_metadata(metadata)
+
+    assert result["allocations"] == '{"deep_cut": 16, "wildcard": 14}'
+    assert result["final_source_distribution"] == '{"user_saved": 1, "wildcard": 3}'
+    assert result["candidate_count"] == 5
+    assert "some_other_dict" not in result
 
 
 # --- JIT zenginleştirme: üretim anında best-effort tamamlama (spec §4.4) -----------

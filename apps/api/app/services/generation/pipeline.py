@@ -149,7 +149,12 @@ async def run(
     # kaynaktan aranıp çağrı israf etmesin. Seçim sırası ref → wildcard → taste:
     # wildcard havuzun UZAK ucundan, taste YAKIN ucundan seçer; küçük havuzda
     # taste önce seçseydi tüm havuzu yutup wildcard'ı aç bırakırdı (politikanın
-    # yeni kaldıracı wildcard — kıt olan o korunur).
+    # yeni kaldıracı wildcard — kıt olan o korunur). Referansın kendisi hiçbir
+    # tohum listesine giremez (kendi kataloğu zaten rezervli): küresel cache'te
+    # kendi etiket vektörüyle de kayıtlı olabilir (süpürme onu da işlemiş olabilir),
+    # kendine kosinüsü 1.0 olduğundan dışlanmazsa reference_seeds'in tepesine
+    # oturur ve hem kendi kataloğunu hem de kendi adına yapılan bir arama çağrısını
+    # (yanlışlıkla `reference_neighbor` etiketiyle) israf eder (final inceleme Fix 2).
     reference_seeds: list[CachedArtist] = []
     taste_seeds: list[CachedArtist] = []
     wildcard_seeds: list[CachedArtist] = []
@@ -166,13 +171,18 @@ async def run(
             cached = await artists.artists_matching_tags(
                 provider, filter_tags, limit=int(config.get("similar_candidate_pool", 1000))
             )
+            taken: set[str] = set(reference_ids)
+            # Etiketsiz referansta (reference_vector boş) reference_neighbor payı boş
+            # kalır ve harcanmaz — `from_reference_neighbor=0` ile teşhis edilebilir;
+            # kalibrasyonda vektör-farkındalıklı bölüşüm düşünülebilir.
             if reference_vector:
                 reference_seeds = select_similar_seeds(
-                    cached, profile,
+                    [a for a in cached if a.provider_artist_id not in taken],
+                    profile,
                     limit=int(allocations["reference_neighbor"]),
                     anchor=reference_vector,
                 )
-            taken = {a.provider_artist_id for a in reference_seeds}
+            taken |= {a.provider_artist_id for a in reference_seeds}
             wildcard_seeds = select_wildcard_seeds(
                 cached, profile,
                 limit=int(allocations["wildcard"]),
