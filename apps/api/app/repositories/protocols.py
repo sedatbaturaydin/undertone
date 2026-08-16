@@ -23,6 +23,7 @@ from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
     CachedArtist,
+    DescribeTarget,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
@@ -196,6 +197,22 @@ class ArtistMetadataRepository(Protocol):
 
         Metadata'sı yazılmamış id'ler sonuçta yer almaz.
         """
+        ...
+
+    async def low_resolution_artists(
+        self, *, limit: int, min_distinct: int
+    ) -> list[DescribeTarget]:
+        """Ayırt edici etiketi `min_distinct`ten az olan, henüz denenmemiş sanatçılar."""
+        ...
+
+    async def save_llm_description(
+        self, mbid: str, *, tags: list[Tag], descriptors: dict, familiarity: str
+    ) -> None:
+        """Birleştirilmiş etiketleri ve betimleme izlerini yazar; denendi olarak damgalar."""
+        ...
+
+    async def llm_attempts_since(self, moment: datetime) -> int:
+        """Günlük tavan için: `moment`tan beri denenmiş sanatçı sayısı."""
         ...
 
 

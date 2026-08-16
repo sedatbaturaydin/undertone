@@ -22,6 +22,8 @@ from app.repositories.sql import (
     SqlEnrichmentJobRepository,
     SqlSweepStateRepository,
 )
+from app.services.llm.openai import OpenAIArtistDescriber
+from app.services.metadata.backfill import DescribeCircuitBreaker
 from app.services.metadata.enrichment import ArtistEnricher, enrich_via_spotify, run_round
 from app.services.metadata.models import ArtistRef
 from app.services.metadata.musicbrainz import MusicBrainzIdentityProvider
@@ -186,17 +188,55 @@ def build_worker(settings: Settings) -> EnrichmentWorker | None:
             max_artists=settings.wikidata_sweep_max_artists,
         )
 
+    # Betimleyici üç kapıdan geçerse kurulur: bayrak açık, API anahtarı var, model
+    # belli. Süpürmeyle aynı desen — yapılandırma eksikse sessizce devre dışı.
+    # `circuit`, işçi ömrü boyunca paylaşılan tek örnek: ardışık verimsiz tur
+    # sayacının anlamlı olması için idle_tick çağrıları arasında hayatta kalmalı
+    # (bkz. `DescribeCircuitBreaker` docstring'i — stamp-vs-call açığı).
+    describer: OpenAIArtistDescriber | None = None
+    circuit: DescribeCircuitBreaker | None = None
+    if settings.llm_describe_enabled and settings.openai_api_key:
+        describer = OpenAIArtistDescriber(
+            settings.openai_api_key,
+            settings.llm_model or "gpt-4.1-mini",
+            prefer_ipv4=prefer_ipv4,
+        )
+        circuit = DescribeCircuitBreaker(
+            max_idle_rounds=settings.llm_describe_max_idle_rounds,
+            cooldown_seconds=settings.llm_describe_cooldown_seconds,
+        )
+    elif settings.llm_describe_enabled:
+        logger.warning("LLM betimlemesi kapalı: OPENAI_API_KEY boş")
+
     async def idle_tick() -> bool:
+        """Boşta kalma zinciri: önce süpürme, o iş bulamazsa betimleme.
+
+        İlk iş bulan `True` döner ve tur biter — iki ağ işini aynı turda
+        koşturmak boşta kalma anının amacına (ucuz olmak) aykırı olurdu.
+        """
         maker = get_sessionmaker()
-        if sweeper is None or maker is None:
+        if maker is None:
             return False
-        async with maker() as session:
-            return await sweeper.advance_if_due(
-                SqlSweepStateRepository(session), SqlArtistMetadataRepository(session)
-            )
+        if sweeper is not None:
+            async with maker() as session:
+                if await sweeper.advance_if_due(
+                    SqlSweepStateRepository(session), SqlArtistMetadataRepository(session)
+                ):
+                    return True
+        if describer is not None and circuit is not None:
+            async with maker() as session:
+                written = await circuit.run(
+                    describer,
+                    SqlArtistMetadataRepository(session),
+                    batch_size=settings.llm_describe_batch_size,
+                    min_distinct=settings.llm_describe_min_distinct_tags,
+                    daily_limit=settings.llm_describe_daily_limit,
+                )
+                return written > 0
+        return False
 
     return EnrichmentWorker(
         run_round=one_round,
         recover_stale=recover,
-        idle_hook=idle_tick if sweeper is not None else None,
+        idle_hook=idle_tick if (sweeper is not None or describer is not None) else None,
     )

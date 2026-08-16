@@ -256,6 +256,34 @@ async def test_idle_hook_error_does_not_kill_worker() -> None:
     assert len(hook_calls) == 2  # hata ikinci turu engellemedi
 
 
+def test_idle_hook_runs_only_when_queue_is_empty() -> None:
+    """Zincir sözleşmesi: kuyruk iş verdiyse boşta kalma görevi çalışmaz."""
+    calls: list[str] = []
+
+    async def busy_round() -> int:
+        calls.append("round")
+        return 0 if len(calls) > 1 else 1
+
+    async def idle() -> bool:
+        calls.append("idle")
+        return False
+
+    stop = asyncio.Event()
+
+    async def sleeper(_: float) -> None:
+        stop.set()
+
+    worker = EnrichmentWorker(
+        run_round=busy_round,
+        recover_stale=_noop_recover,
+        idle_hook=idle,
+        sleeper=sleeper,
+    )
+    asyncio.run(worker.run_forever(stop))
+
+    assert calls == ["round", "round", "idle"]
+
+
 async def test_cancellation_propagates() -> None:
     """Lifespan kapanışta görevi iptal ediyor; işçi bunu yutmamalı."""
 

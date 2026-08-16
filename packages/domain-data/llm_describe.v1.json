@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "description": "LLM sanatçı betimlemesinin kalite düğmeleri. İşletim düğmeleri (enabled, batch_size, daily_limit, min_distinct_tags) .env'de; burada yalnızca kalibrasyona tabi değerler var.",
+  "familiarity_weights": {
+    "high": 1.0,
+    "medium": 0.7
+  },
+  "max_tags_per_artist": 5
+}

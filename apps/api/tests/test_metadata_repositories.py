@@ -442,6 +442,102 @@ async def test_sql_save_metadata_is_idempotent(sql_metadata) -> None:
 
 
 @requires_db
+async def test_sql_low_resolution_artists_counts_only_distinctive_tags(sql_metadata) -> None:
+    """En riskli yeni sorgu: correlated jsonb_array_elements alt sorgusu.
+
+    Snail Mail şekli (1 ayırt edici) hedef, Clairo şekli (4 ayırt edici) değil
+    (spec §3, `test_is_low_resolution_counts_only_distinctive_tags` ile aynı veri)."""
+    _, artists, _ = sql_metadata
+    snail_mail = str(uuid.uuid4())
+    clairo = str(uuid.uuid4())
+    await artists.save_metadata(
+        make_metadata(
+            snail_mail,
+            tags=[
+                Tag("indie_rock", 1.0, TagSource.wikidata),
+                Tag("driving", 0.3, TagSource.derived),
+                Tag("melancholic", 0.18, TagSource.derived),
+            ],
+        )
+    )
+    await artists.save_metadata(
+        make_metadata(
+            clairo,
+            tags=[
+                Tag(g, 1.0, TagSource.wikidata)
+                for g in ("folk", "indie_pop", "indie_rock", "lo_fi")
+            ],
+        )
+    )
+
+    targets = await artists.low_resolution_artists(limit=10, min_distinct=3)
+
+    assert [t.mbid for t in targets] == [snail_mail]
+
+
+@requires_db
+async def test_sql_low_resolution_artists_includes_empty_tags(sql_metadata) -> None:
+    """`coalesce`in savunduğu vaka: jsonb_array_elements sıfır satır, count(*) sıfır."""
+    _, artists, _ = sql_metadata
+    mbid = str(uuid.uuid4())
+    await artists.save_metadata(
+        ArtistMetadata(
+            mbid=mbid,
+            name="Boş Etiket",
+            tags=[],
+            raw_genres=[],
+            confidence=0.5,
+            sources=["musicbrainz"],
+            mapping_version=1,
+        )
+    )
+
+    targets = await artists.low_resolution_artists(limit=10, min_distinct=3)
+
+    assert [t.mbid for t in targets] == [mbid]
+    assert targets[0].tags == []
+
+
+@requires_db
+async def test_sql_save_llm_description_negative_cache_excludes_and_preserves_tags(
+    sql_metadata,
+) -> None:
+    """low/unknown durumunda tags_json'a DOKUNULMAZ ama sanatçı bir daha hedef olmaz."""
+    _, artists, _ = sql_metadata
+    mbid = str(uuid.uuid4())
+    await artists.save_metadata(
+        make_metadata(mbid, tags=[Tag("indie_rock", 1.0, TagSource.wikidata)])
+    )
+
+    await artists.save_llm_description(
+        mbid, tags=[], descriptors={"rationale": "x"}, familiarity="unknown"
+    )
+
+    targets = await artists.low_resolution_artists(limit=10, min_distinct=3)
+    assert mbid not in [t.mbid for t in targets]
+
+    fetched = await artists.get_metadata(mbid)
+    assert fetched is not None
+    assert [(t.value, t.source) for t in fetched.tags] == [("indie_rock", TagSource.wikidata)]
+
+
+@requires_db
+async def test_sql_llm_attempts_since_counts_the_stamp(sql_metadata) -> None:
+    _, artists, _ = sql_metadata
+    mbid = str(uuid.uuid4())
+    await artists.save_metadata(make_metadata(mbid))
+    moment = datetime.now(UTC)
+
+    assert await artists.llm_attempts_since(moment) == 0
+
+    await artists.save_llm_description(mbid, tags=[], descriptors={}, familiarity="unknown")
+
+    assert await artists.llm_attempts_since(moment) == 1
+    future = datetime.now(UTC) + timedelta(seconds=60)
+    assert await artists.llm_attempts_since(future) == 0
+
+
+@requires_db
 async def test_sql_enqueue_is_idempotent_via_partial_index(sql_metadata) -> None:
     """Kısmi UNIQUE index bekleyen ikinci işi engelliyor."""
     _, _, jobs = sql_metadata

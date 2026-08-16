@@ -1,9 +1,16 @@
-"""OpenAI chat completions üzerinden prompt yorumlama.
+"""OpenAI chat completions üstünde iki istemci: prompt yorumlama ve sanatçı betimleme.
 
-Düz httpx (kullanıcı kararı, 2026-08-08): yeni bağımlılık yok, Spotify/MusicBrainz/
-Wikidata istemcileriyle aynı zaman aşımı/IPv4/test deseni. İstemci kurulumu
-spotify/http.py'dekiyle aynı gerekçeyle yerel: paketler arası import sınırı korunuyor
-(metadata/http.py de aynı nedenle kendi kopyasını taşıyor).
+`OpenAIPromptInterpreter` kullanıcı prompt'unu `PromptIntent`'e çevirir;
+`OpenAIArtistDescriber` sanatçı listesini mood/energy etiketine (spec:
+llm-sanatci-betimlemesi §7.2). İkisi `_build_client`/`_post_with_single_retry`'i
+paylaşır: aynı zaman aşımı/IPv4/tek-retry/test-transport deseni, Spotify/
+MusicBrainz/Wikidata istemcileriyle tutarlı.
+
+İstemci kurulumu spotify/http.py'dekiyle aynı gerekçeyle burada yerel tutuluyor
+(metadata/http.py de kendi kopyasını taşıyor): paket sınırları arası bağımlılık
+azaltılıyor. Tek yönlü istisna burada bilinçli: `OpenAIArtistDescriber` DTO/şema
+için `app.services.metadata.*`'yı import ediyor (describe.py, models.py) — yön
+yalnızca llm → metadata, tersi yok.
 
 Loglanan şey user metni DEĞİL (TECH_STACK §6.5): model, token sayıları, süre, sonuç.
 """
@@ -14,6 +21,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
 
 import httpx
 
@@ -21,6 +29,15 @@ from app.schemas.intent import PromptIntent
 from app.services.llm.errors import LLMResponseInvalid
 from app.services.llm.fallback import fallback_intent
 from app.services.llm.schema import SYSTEM_PROMPT, intent_json_schema, to_prompt_intent
+from app.services.metadata.describe import (
+    SYSTEM_PROMPT as DESCRIBE_SYSTEM_PROMPT,
+)
+from app.services.metadata.describe import (
+    ArtistDescription,
+    describe_json_schema,
+    to_artist_descriptions,
+)
+from app.services.metadata.models import DescribeTarget
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +49,60 @@ LLM_TIMEOUT_SECONDS = 15.0
 
 # 429'daki Retry-After tavanı: kullanıcı senkron bekliyor, daha fazlası bekletilemez.
 _MAX_RETRY_AFTER_SECONDS = 10.0
+
+
+def _build_client(
+    api_key: str,
+    prefer_ipv4: bool,
+    transport: httpx.AsyncBaseTransport | None,
+) -> httpx.AsyncClient:
+    """`OpenAIPromptInterpreter` ve `OpenAIArtistDescriber` ortak istemci kurulumu.
+
+    Tek yerde tutuluyor ki IPv4/timeout/test-transport davranışı iki sınıfta
+    ayrışmasın (spec: llm-sanatci-betimlemesi §7.2).
+    """
+    headers = {"Authorization": f"Bearer {api_key}"}
+    timeout = httpx.Timeout(LLM_TIMEOUT_SECONDS)
+    if transport is not None:
+        return httpx.AsyncClient(timeout=timeout, headers=headers, transport=transport)
+    if not prefer_ipv4:
+        return httpx.AsyncClient(timeout=timeout, headers=headers)
+    # AF_INET'e indirger; AAAA zaman aşımı beklenmez (ROADMAP "Ortam notu").
+    return httpx.AsyncClient(
+        timeout=timeout,
+        headers=headers,
+        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+    )
+
+
+async def _post_with_single_retry(
+    client_factory: Callable[[], httpx.AsyncClient], body: dict
+) -> dict:
+    """429/5xx'te tek deneme daha; ikinci başarısızlıkta hata çağırana çıkar.
+
+    Her iki sınıf da bunu kullanır: retry davranışı iki yerde ayrışmasın diye
+    (spec: llm-sanatci-betimlemesi §7.2).
+    """
+    for attempt in (0, 1):
+        async with client_factory() as client:
+            response = await client.post(API_URL, json=body)
+        if response.status_code == httpx.codes.OK:
+            return response.json()
+        retryable = response.status_code == 429 or response.status_code >= 500
+        if attempt == 1 or not retryable:
+            raise httpx.HTTPStatusError(
+                f"OpenAI {response.status_code} döndü",
+                request=response.request,
+                response=response,
+            )
+        if response.status_code == 429:
+            raw = response.headers.get("Retry-After", "1")
+            try:
+                delay = float(raw)
+            except ValueError:
+                delay = 1.0
+            await asyncio.sleep(min(max(delay, 0.0), _MAX_RETRY_AFTER_SECONDS))
+    raise AssertionError("erişilemez")  # for döngüsü her yolda return/raise eder
 
 
 class OpenAIPromptInterpreter:
@@ -47,20 +118,6 @@ class OpenAIPromptInterpreter:
         self._model = model
         self._prefer_ipv4 = prefer_ipv4
         self._transport = transport
-
-    def _client(self) -> httpx.AsyncClient:
-        headers = {"Authorization": f"Bearer {self._api_key}"}
-        timeout = httpx.Timeout(LLM_TIMEOUT_SECONDS)
-        if self._transport is not None:
-            return httpx.AsyncClient(timeout=timeout, headers=headers, transport=self._transport)
-        if not self._prefer_ipv4:
-            return httpx.AsyncClient(timeout=timeout, headers=headers)
-        # AF_INET'e indirger; AAAA zaman aşımı beklenmez (ROADMAP "Ortam notu").
-        return httpx.AsyncClient(
-            timeout=timeout,
-            headers=headers,
-            transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
-        )
 
     def _body(self, prompt: str) -> dict:
         return {
@@ -82,7 +139,10 @@ class OpenAIPromptInterpreter:
     async def interpret(self, prompt: str, *, playlist_length: int) -> PromptIntent:
         started = time.monotonic()
         try:
-            payload = await self._call_with_single_retry(prompt)
+            payload = await _post_with_single_retry(
+                lambda: _build_client(self._api_key, self._prefer_ipv4, self._transport),
+                self._body(prompt),
+            )
             raw = json.loads(payload["choices"][0]["message"]["content"])
             intent = to_prompt_intent(raw, default_length=playlist_length)
         except (
@@ -110,27 +170,85 @@ class OpenAIPromptInterpreter:
         )
         return intent
 
-    async def _call_with_single_retry(self, prompt: str) -> dict:
-        """429/5xx'te tek deneme daha; ikinci başarısızlıkta hata çağırana çıkar
-        (interpret fallback'e çevirir)."""
-        body = self._body(prompt)
-        for attempt in (0, 1):
-            async with self._client() as client:
-                response = await client.post(API_URL, json=body)
-            if response.status_code == httpx.codes.OK:
-                return response.json()
-            retryable = response.status_code == 429 or response.status_code >= 500
-            if attempt == 1 or not retryable:
-                raise httpx.HTTPStatusError(
-                    f"OpenAI {response.status_code} döndü",
-                    request=response.request,
-                    response=response,
-                )
-            if response.status_code == 429:
-                raw = response.headers.get("Retry-After", "1")
-                try:
-                    delay = float(raw)
-                except ValueError:
-                    delay = 1.0
-                await asyncio.sleep(min(max(delay, 0.0), _MAX_RETRY_AFTER_SECONDS))
-        raise AssertionError("erişilemez")  # for döngüsü her yolda return/raise eder
+
+class OpenAIArtistDescriber:
+    """Sanatçı mood/energy betimlemesi (spec: llm-sanatci-betimlemesi §7.2).
+
+    `OpenAIPromptInterpreter`'ın kardeşi: aynı istemci kurulumu, aynı tek-retry,
+    aynı loglama ilkesi. Fark, tek prompt yerine sanatçı LİSTESİ alması —
+    maliyetin çoğu sistem prompt'unda, gruplayınca sanatçı başına maliyet düşüyor.
+
+    İstisna fırlatmaz: zenginleştirme hattının ilkesi, kaynak hatası turu
+    düşürmez. Hata → boş liste + log.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    def _body(self, targets: list[DescribeTarget]) -> dict:
+        listing = "\n".join(f"{t.mbid}\t{t.name}" for t in targets)
+        return {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": DESCRIBE_SYSTEM_PROMPT},
+                {"role": "user", "content": f"Artists (id, name):\n{listing}"},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "artist_descriptions",
+                    "strict": True,
+                    "schema": describe_json_schema(),
+                },
+            },
+        }
+
+    async def describe(self, targets: list[DescribeTarget]) -> list[ArtistDescription]:
+        if not targets:
+            return []
+        started = time.monotonic()
+        requested = {t.mbid: t.name for t in targets}
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(self._api_key, self._prefer_ipv4, self._transport),
+                self._body(targets),
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+            descriptions = to_artist_descriptions(raw, requested=requested)
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Sanatçı betimlemesi alınamadı: %s (%d sanatçı, %.1f sn)",
+                type(exc).__name__,
+                len(targets),
+                time.monotonic() - started,
+            )
+            return []
+
+        usage = payload.get("usage") or {}
+        written = sum(1 for d in descriptions if d.tags)
+        logger.info(
+            "llm betimleme: model=%s sanatçı=%d yazılan=%d girdi=%s çıktı=%s süre=%.1fsn",
+            self._model,
+            len(targets),
+            written,
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+        )
+        return descriptions
