@@ -13,6 +13,7 @@ from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, Pro
 def fallback_intent(playlist_length: int) -> PromptIntent:
     return PromptIntent(
         semantic_tags={},
+        negative_semantics={},
         intensity_curve=IntensityCurve(start=0.5, end=0.5, shape=IntensityShape.flat),
         discovery_ratio=0.3,
         familiarity_ratio=0.7,

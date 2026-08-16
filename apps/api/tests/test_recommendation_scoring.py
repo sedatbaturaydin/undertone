@@ -351,6 +351,33 @@ def test_reference_share_blends_into_total() -> None:
     assert with_ref.score == pytest.approx((1.0 - share) * base.score + share * 1.0)
 
 
+def test_negative_semantics_demote_matching_tracks() -> None:
+    """V2 spec §4.3: soft negatif, eşleşen adayı düşürür ama listeden atmaz."""
+    yogun = track(tags={"intense": 1.0, "melancholic": 0.6})
+    sade = track(tags={"melancholic": 1.0})
+    neg = intent(semantic_tags={"melancholic": 0.8}, negative_semantics={"intense": 0.7})
+
+    assert prompt_similarity(yogun, neg) < prompt_similarity(sade, neg)
+
+
+def test_negative_only_intent_starts_from_neutral() -> None:
+    """Pozitifsiz istek ("X olmasın"): taban nötr, negatif oradan düşer ve 0'da kırpılır."""
+    hedef = track(tags={"intense": 1.0})
+    temiz = track(tags={"calm": 1.0})
+    neg = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
+    neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
+
+    assert prompt_similarity(hedef, neg) == 0.0
+    assert prompt_similarity(temiz, neg) == pytest.approx(neutral)
+
+
+def test_negative_semantics_do_not_hard_filter() -> None:
+    """Negatif yumuşaktır: sert filtre yalnızca excluded_artists/excluded_genres."""
+    hedef = track(tags={"intense": 1.0})
+
+    assert filter_reason(hedef, intent(negative_semantics={"intense": 1.0})) is None
+
+
 def test_reference_cannot_alter_the_intent_weight_blend() -> None:
     """V2 spec §2.3 yan etki regresyonu: referans vektörü ağırlık setine DOKUNAMAZ.
 

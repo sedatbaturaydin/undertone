@@ -179,6 +179,17 @@ def test_excluded_artist_never_appears() -> None:
     assert "indie1" not in picked and "indie2" not in picked
 
 
+def test_negative_semantics_change_ranking_in_engine() -> None:
+    """Sert istek + "metal olmasın": metal parçalar listenin önünden çekilmeli."""
+    base = run(make_intent(semantic_tags={"aggressive": 0.8}))
+    negated = run(
+        make_intent(semantic_tags={"aggressive": 0.8}, negative_semantics={"metal": 1.0})
+    )
+
+    assert {"metal1", "metal2"} & set(base)
+    assert not ({"metal1", "metal2"} & set(negated[:4]))
+
+
 def test_artist_quota_holds_on_real_shaped_data() -> None:
     picked = run(make_intent(semantic_tags={"melancholic": 1.0}), length=20)
 

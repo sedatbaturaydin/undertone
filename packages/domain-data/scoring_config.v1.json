@@ -23,7 +23,8 @@
   },
   "prompt": {
     "preferred_genre_weight": 0.5,
-    "inferred_semantic_multiplier": 0.35
+    "inferred_semantic_multiplier": 0.35,
+    "negative_semantic_multiplier": 1.0
   },
   "diversity": {
     "mmr_lambda": 0.72,

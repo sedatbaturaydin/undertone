@@ -30,6 +30,7 @@ def valid_raw(**overrides) -> dict:
         "reference_artists": ["Phoebe Bridgers"],
         "excluded_artists": [],
         "playlist_length": None,
+        "negative_semantics": [],
     }
     raw.update(overrides)
     return raw
@@ -225,3 +226,25 @@ def test_duplicate_tag_keeps_max_after_discount() -> None:
     )
 
     assert to_prompt_intent(raw, default_length=25).semantic_tags == {"calm": 0.5}
+
+
+# --- Negative semantics (V2 spec §4.3) ---------------------------------------------
+
+
+def test_negative_semantics_convert_to_dict() -> None:
+    """V2 spec §4.3: "melankolik ama dramatik olmasın" -> pozitif + negatif ayrı."""
+    raw = valid_raw(negative_semantics=[{"tag": "intense", "weight": 0.7}])
+
+    intent = to_prompt_intent(raw, default_length=25)
+
+    assert intent.negative_semantics == {"intense": 0.7}
+
+
+def test_negative_semantics_default_to_empty() -> None:
+    """Eski parsed_intent_json kayıtları alanı taşımıyor; model default'la parse olmalı."""
+    from app.schemas.intent import PromptIntent
+
+    old = to_prompt_intent(valid_raw(), default_length=25).model_dump()
+    del old["negative_semantics"]
+
+    assert PromptIntent.model_validate(old).negative_semantics == {}

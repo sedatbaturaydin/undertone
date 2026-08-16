@@ -59,18 +59,29 @@ def taste_similarity(track: CandidateTrack, profile: UserProfile) -> float:
 
 
 def prompt_similarity(track: CandidateTrack, intent: PromptIntent) -> float:
-    neutral = scoring_config()["metadata"]["neutral_prompt_similarity"]
-    if not track.tags or not (intent.semantic_tags or intent.preferred_genres):
-        # Etiketsiz parça ya da etiketsiz intent (fallback): nötr, sıfır değil.
+    """Pozitif eşleşme eksi soft-negatif ceza (V2 spec §4.3), [0,1]'e kırpılır."""
+    config = scoring_config()
+    neutral = config["metadata"]["neutral_prompt_similarity"]
+    if not track.tags:
+        # Etiketsiz parça: nötr, sıfır değil (DESIGN_NOTES §1.7). Negatif de
+        # uygulanmaz — parçanın negatif taşıdığı kanıtlanamaz.
         return neutral
 
-    wanted = dict(intent.semantic_tags)
-    genre_weight = scoring_config()["prompt"]["preferred_genre_weight"]
-    for genre in intent.preferred_genres:
-        # Faz 3 bu alanı çıkarıyor; tüketilmezse ölü kalırdı.
-        wanted[genre] = max(wanted.get(genre, 0.0), genre_weight)
+    if intent.semantic_tags or intent.preferred_genres:
+        wanted = dict(intent.semantic_tags)
+        genre_weight = config["prompt"]["preferred_genre_weight"]
+        for genre in intent.preferred_genres:
+            # Faz 3 bu alanı çıkarıyor; tüketilmezse ölü kalırdı.
+            wanted[genre] = max(wanted.get(genre, 0.0), genre_weight)
+        positive = cosine(wanted, track.tags)
+    else:
+        # Pozitifsiz istek (fallback ya da yalnızca "X olmasın"): taban nötr.
+        positive = neutral
 
-    return cosine(wanted, track.tags)
+    if not intent.negative_semantics:
+        return positive
+    multiplier = config["prompt"]["negative_semantic_multiplier"]
+    return max(0.0, positive - multiplier * cosine(intent.negative_semantics, track.tags))
 
 
 def artist_affinity(track: CandidateTrack, profile: UserProfile) -> float:

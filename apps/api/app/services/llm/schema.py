@@ -42,6 +42,9 @@ SYSTEM_PROMPT = (
     "genres from mood or energy; a mood word (aggressive, calm, dreamy) is not "
     "a genre. Leave the list empty when the user names no genre.\n"
     "- excluded_genres only if the user explicitly ruled a style out.\n"
+    "- negative_semantics: qualities the user explicitly does NOT want "
+    "('ama dramatik olmasin' -> a negative tag). Never invent negatives. These "
+    "soften the score; use excluded_genres/excluded_artists only for outright bans.\n"
     # 2026-08-16: kullanıcı kısaltma yazıyor ("bcnr") ve ad çözümü birebir eşleşme
     # kullandığı için referans boşa düşüyordu; ayrıca şarkı adları sanatçı sanılıyordu.
     "- reference_artists / excluded_artists only if the user named them. Write "
@@ -89,6 +92,20 @@ def intent_json_schema() -> dict:
                     "required": ["tag", "weight", "source"],
                 },
             },
+            "negative_semantics": {
+                # semantic_tags ile aynı {tag, weight} şekli; source yok — negatif
+                # tanım gereği explicit'tir, model negatif icat edemez.
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "tag": {"type": "string", "enum": sorted(canonical_tags())},
+                        "weight": {"type": "number"},
+                    },
+                    "required": ["tag", "weight"],
+                },
+            },
             "intensity_curve": {
                 "type": "object",
                 "additionalProperties": False,
@@ -113,6 +130,7 @@ def intent_json_schema() -> dict:
         },
         "required": [
             "semantic_tags",
+            "negative_semantics",
             "intensity_curve",
             "discovery_ratio",
             "familiarity_ratio",
@@ -206,6 +224,9 @@ def to_prompt_intent(raw: dict, *, default_length: int) -> PromptIntent:
 
         return PromptIntent(
             semantic_tags=_tags_to_dict(raw["semantic_tags"]),
+            # raw.get, raw[...] DEĞİL: eski kayıtlı yanıtlar (ör. tests/golden_prompts.jsonl)
+            # alanı taşımıyor; KeyError tüm yanıtı LLMResponseInvalid'e düşürürdü.
+            negative_semantics=_tags_to_dict(raw.get("negative_semantics", [])),
             intensity_curve=IntensityCurve(
                 start=_clamp(curve_raw.get("start")),
                 end=_clamp(curve_raw.get("end")),
