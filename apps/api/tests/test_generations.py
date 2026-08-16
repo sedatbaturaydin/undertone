@@ -57,23 +57,29 @@ def _deep_cut_ceiling(discovery_ratio: float) -> int:
 
 
 class FakeCatalog:
+    # Asama 5 (V2 spec §20) albüm kotasından (1 parça/albüm) önce tek albüm yeterliydi;
+    # artık her sanatçıya `production albums_per_artist = 3` ayarına denk gelmek için
+    # 3 farklı albüm veriyoruz — böylece albüm kotası bu testlerin odaklandığı sanatçı
+    # kotasını maskelemez (farklı albümlerden alınan parçalar sanatçı kotasını doldurur).
+    # Albüm başına TEK parça. Çok-parçalı-tek-albüm durumu `test_pool_expansion_accounts_for_album_quota`
+    # ile kapsanıyor.
     async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
         return [
-            ProviderAlbum(provider_id=f"al-{artist_id}", name="Albüm", album_type="album")
+            ProviderAlbum(provider_id=f"al-{artist_id}-{n}", name=f"Albüm {n}", album_type="album")
+            for n in range(3)
         ]
 
     async def get_album_tracks(self, album: ProviderAlbum) -> list[ProviderTrack]:
-        artist_id = album.provider_id.removeprefix("al-")
+        artist_id, _, album_index = album.provider_id.removeprefix("al-").rpartition("-")
         return [
             ProviderTrack(
-                provider_id=f"t-{artist_id}-{i}",
-                name=f"Parça {artist_id}-{i}",
+                provider_id=f"t-{artist_id}-{album_index}",
+                name=f"Parça {artist_id}-{album_index}",
                 artist_names=[f"Sanatçı {artist_id}"],
                 artist_provider_ids=[artist_id],
                 album_name=album.name,
                 album_type=album.album_type,
             )
-            for i in range(5)
         ]
 
     async def get_saved_tracks(self, limit: int = 50) -> list[ProviderTrack]:
@@ -348,6 +354,8 @@ def test_pipeline_metadata_is_logged_without_personal_data(
         # Fix 1) — dict değerler beyaz listeye eklenip JSON'a çevrilerek loglanıyor.
         "allocations",
         "final_source_distribution",
+        "album_quota_skipped",
+        "source_cap_relaxed",
     ):
         assert key in lines[0]
     assert prompt not in lines[0]

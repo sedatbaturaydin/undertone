@@ -57,6 +57,8 @@ _LOGGED_METADATA_KEYS = (
     "candidate_count",
     "filtered",
     "artist_quota_skipped",
+    "album_quota_skipped",
+    "source_cap_relaxed",
     "artist_gap_relaxed",
     "short_by",
     "average_confidence",
