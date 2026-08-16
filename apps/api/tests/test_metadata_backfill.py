@@ -115,6 +115,37 @@ def test_daily_limit_stops_the_round() -> None:
     assert describer.calls == [], "tavan dolduysa LLM'e hiç çıkılmamalı"
 
 
+def test_omitted_target_is_not_stamped_and_returns_next_round() -> None:
+    """Spec: model bir hedefi hiç döndürmediyse damgalanmaz — bir sonraki turda
+    yeniden sorulur. Yanıt verilen kardeşi ise damgalanır ve havuzdan düşer."""
+    repo = InMemoryArtistMetadataRepository()
+    answered = ArtistDescription(
+        mbid="m-1",
+        familiarity="high",
+        rationale="Fısıltılı.",
+        tags=[Tag(value="intimate", weight=0.9, source=TagSource.llm)],
+        raw={"rationale": "Fısıltılı."},
+    )
+    describer = FakeDescriber({"m-1": answered})  # m-2 kasten yok
+
+    async def scenario() -> tuple[int, list[list[str]]]:
+        await repo.save_metadata(seed("m-1", "Snail Mail"))
+        await repo.save_metadata(seed("m-2", "Sessiz Kalan"))
+        first = await run_describe_round(
+            describer, repo, batch_size=20, min_distinct=3, daily_limit=1000
+        )
+        await run_describe_round(
+            describer, repo, batch_size=20, min_distinct=3, daily_limit=1000
+        )
+        return first, describer.calls
+
+    written, calls = asyncio.run(scenario())
+
+    assert written == 1, "yalnızca yanıt verilen sanatçı yazılır"
+    assert calls[0] == ["m-1", "m-2"], "ilk turda ikisi de soruldu"
+    assert calls[1] == ["m-2"], "yanıtsız kalan ikinci turda yeniden soruldu, yanıtlanan düştü"
+
+
 def test_no_targets_returns_zero_without_calling() -> None:
     repo = InMemoryArtistMetadataRepository()
     describer = FakeDescriber({})
