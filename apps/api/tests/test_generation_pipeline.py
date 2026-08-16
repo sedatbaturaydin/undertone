@@ -9,9 +9,10 @@ import pytest
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.generation.candidates import candidate_config
 from app.services.generation.errors import NoListeningData
 from app.services.generation.pipeline import run
-from app.services.metadata.models import Tag, TagSource
+from app.services.metadata.models import CachedArtist, Tag, TagSource
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
 
 INTENT = PromptIntent(
@@ -388,6 +389,128 @@ def test_reference_artist_steers_intent_and_seeds() -> None:
 
     asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
 
-    # similar_artist_count=10 > 2 aday: ikisi de tohum olabilir ama SIRA çapayı gösterir —
-    # punk komşusu önce aranmalı (referans vektörüne kosinüsü 1.0, folk'unki 0).
-    assert catalog.searched and catalog.searched[0] == "Punk Komşu"
+    # Tohum limiti allocations'tan geliyor (>= 2 aday): ikisi de tohum olabilir. Sıra
+    # iddiası kırılgan — Task 3'te birden çok arama kaynağı (reference/taste/wildcard)
+    # eşzamanlı koşacağından üyelik yeterli: çapa referansa kaydığı için punk komşusu
+    # (referans vektörüne kosinüsü 1.0, folk'unki 0) aranmalı.
+    assert "Punk Komşu" in catalog.searched
+
+
+def test_reference_artist_not_searched_as_own_neighbor() -> None:
+    """Referans sanatçı küresel cache'te de kayıtlı olabilir (süpürme onu da işlemiş
+    olabilir): kendi etiket vektörüne kosinüsü 1.0 olduğundan dışlanmazsa
+    `reference_seeds`in tepesine oturur — hem kendi kataloğu (reference_artist payı)
+    hem de kendi adına yapılan bir arama çağrısı (yanlışlıkla `reference_neighbor`
+    etiketiyle) israf edilir. Referansın kendisi hiçbir tohum listesine giremez
+    (kendi kataloğu zaten rezervli)."""
+    from app.services.metadata.models import CachedArtist
+
+    intent = INTENT.model_copy(update={"reference_artists": ["bcnr"]})
+
+    class SeedRepo(FakeArtistRepo):
+        async def cached_artists_by_name(self, provider: str, names: list[str]):
+            assert names == ["bcnr"]
+            return {
+                "bcnr": CachedArtist(
+                    provider_artist_id="a-bcnr",
+                    name="Black Country, New Road",
+                    tags={"punk": 1.0, "intense": 0.8},
+                )
+            }
+
+        async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+            return [
+                # Referansın kendisi cache'te de var: kendine kosinüsü 1.0, dışlanmazsa
+                # reference_seeds'in tepesine oturur.
+                CachedArtist(
+                    provider_artist_id="a-bcnr",
+                    name="Black Country, New Road",
+                    tags={"punk": 1.0, "intense": 0.8},
+                ),
+                CachedArtist(provider_artist_id="a-punk", name="Punk Komşu", tags={"punk": 1.0}),
+            ]
+
+    class SeedCatalog(FakeCatalog):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searched: list[str] = []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            self.searched.append(query.artist_name)
+            return [
+                ProviderTrack(
+                    provider_id=f"s-{query.artist_name}",
+                    name=f"Parça {query.artist_name}",
+                    artist_names=[query.artist_name],
+                    artist_provider_ids=["a-punk"],
+                    album_name="Albüm",
+                    album_type="album",
+                )
+            ]
+
+    catalog = SeedCatalog()
+    repo = SeedRepo(
+        {"a-punk": [Tag(value="punk", weight=1.0, source=TagSource.wikidata)]}, {"a-punk": 0.9}
+    )
+
+    asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
+
+    assert "Black Country, New Road" not in catalog.searched, (
+        "referans kendi komşusu olarak aranmamalı"
+    )
+    assert "Punk Komşu" in catalog.searched, "gerçek komşu hâlâ aranmalı"
+
+
+def test_high_discovery_searches_wildcard_seeds() -> None:
+    """Yüksek keşif isteğinde zevke uzak cache sanatçısı da aranmalı (V2 spec §10).
+
+    Havuz taste_neighbor limitini (26) aşacak kadar büyük (28) olmalı: küçük havuzda
+    taste her şeyi yutar ve test wildcard kaldırılsa da geçerdi (inceleme bulgusu,
+    bkz. RED kanıtı fix report'ta) — 27 zevke yakın + 1 zevke uzak sanatçıyla uzak
+    olan yalnızca wildcard payı (24) üzerinden erişilebilir kılınıyor.
+    """
+    intent = INTENT.model_copy(update={"discovery_ratio": 0.9})
+
+    class PoolRepo(FakeArtistRepo):
+        async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+            close = [
+                CachedArtist(
+                    provider_artist_id=f"p-yakin-{i:02d}",
+                    name=f"Zevke Yakın {i:02d}",
+                    tags={"indie_folk": 1.0, "melancholic": round(0.5 + i * 0.01, 2)},
+                )
+                for i in range(27)
+            ]
+            far = CachedArtist(
+                provider_artist_id="p-uzak", name="Zevke Uzak",
+                tags={"melancholic": 0.9, "metal": 1.0},
+            )
+            return [*close, far]
+
+    class SearchLog(FakeCatalog):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searched: list[str] = []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            self.searched.append(query.artist_name)
+            return []
+
+    catalog = SearchLog()
+    repo = PoolRepo({}, {})
+
+    asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
+
+    assert "Zevke Uzak" in catalog.searched, "wildcard tohumu aranmadı"
+
+
+def test_metadata_reports_allocations_and_final_source_distribution() -> None:
+    catalog = FakeCatalog()
+    result = asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, INTENT))
+
+    allocations = result.metadata["allocations"]
+    assert isinstance(allocations, dict)
+    assert sum(allocations.values()) == candidate_config()["max_spotify_calls"]
+    distribution = result.metadata["final_source_distribution"]
+    assert isinstance(distribution, dict)
+    assert all(isinstance(v, int) for v in distribution.values())

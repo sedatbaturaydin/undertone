@@ -8,9 +8,15 @@ Bütçe bittiğinde sessizce az aday üretmek yerine `stats`'a yazılıyor; "hav
 demek teşhis edilemez olurdu (4A'nın `short_by` raporlama ilkesi).
 
 Kaynaklar payını **önceden** alıyor (spec §5.2). Tek sayaç sırayla paylaşıldığında
-sanatçı kataloğu bütçenin tamamını yiyordu: 20 sanatçı × 4 çağrı = 80 > 60, yani
-`me/tracks` ve `search` hiç çalışmıyordu. `search`+`genre:` ise `related-artists`
+sanatçı kataloğu bütçenin tamamını yiyordu. `search`+`genre:` ise `related-artists`
 Şubat 2026'da kaldırıldığından (403) **gerçekten yeni sanatçıya açılan tek kapı**.
+
+Paylar Aşama 3'ten (V2 spec §9) itibaren **sabit değil**: `budget.source_budget`
+discovery_ratio'ya göre altı kaynağa (`saved/reference_artist/deep_cut/
+reference_neighbor/taste_neighbor/wildcard`) tam-sanatçı/tam-çağrı granülerliğinde
+tahsis hesaplıyor; `collect` bu tahsisi tüketiyor, kendi payını hesaplamıyor. Eski
+"katalog kalanı alır, aşarsa `budget.mark_short()`" mantığı bu yüzden kalktı: tahsis
+zaten tam-sanatçı geldiğinden aşım `_top_artist_ids(limit=...)` içinde önceden kesiliyor.
 
 Çağrılar sınırlı eşzamanlılıkla yapılıyor (`catalog.get_tracks`'in deseni). Determinizm
 bundan etkilenmiyor: her kaynağın payı sabit ve sanatçı sayısı paya göre **önceden**
@@ -30,6 +36,7 @@ from typing import Protocol
 from app.schemas.intent import PromptIntent
 from app.services.catalog.matching import extract_version_signals, name_key
 from app.services.catalog.models import CatalogQuery
+from app.services.generation.budget import CandidateSource
 from app.services.metadata.models import CachedArtist
 from app.services.music.models import ProviderAlbum, ProviderTrack
 from app.services.recommendation.models import UserProfile
@@ -151,19 +158,24 @@ class BudgetShare:
 class CandidateCollection:
     """Toplama sonucu: nihai aday listesi ve şeffaflık için `stats`.
 
-    `stats`'taki kaynak sayaçları (`from_artist_catalog`, `from_saved`, `from_search`)
-    yalnızca **birinci kademe** kabulü sayar (provider_track_id dedup'ından geçen
-    adaylar); ikinci kademe sürüm dedup'ı (`_dedup_by_version`) bunlardan sonra çalışır
-    ve sayaçlara dokunmaz (bkz. `collect` içindeki ilgili yorum). Bu yüzden kaynak
+    `stats`'taki kaynak sayaçları (`from_reference_artist`, `from_deep_cut`, `from_saved`,
+    `from_reference_neighbor`, `from_taste_neighbor`, `from_wildcard`) yalnızca
+    **birinci kademe** kabulü sayar (provider_track_id dedup'ından geçen adaylar);
+    ikinci kademe sürüm dedup'ı (`_dedup_by_version`) bunlardan sonra çalışır ve
+    sayaçlara dokunmaz (bkz. `collect` içindeki ilgili yorum). Bu yüzden kaynak
     sayılarının toplamı `len(tracks)`'ten büyük olabilir — aradaki fark, kaynaklar
-    arası (ör. `from_search`'ten gelen bir sürümün `from_artist_catalog`'takiyle aynı
-    dedup anahtarına çökmesi) sürüm kopyalarının sayısıdır. Havuz boyutunu okuyan bir
+    arası (ör. bir arama kaynağından gelen sürümün deep-cut'takiyle aynı dedup
+    anahtarına çökmesi) sürüm kopyalarının sayısıdır. Havuz boyutunu okuyan bir
     tüketici bunları toplamak yerine `len(tracks)`'e bakmalı.
     """
 
     tracks: list[ProviderTrack] = field(default_factory=list)
     # Şeffaflık: kaynak başına sayı, harcanan çağrı, hata sayısı, bütçe durumu.
     stats: dict[str, int | bool] = field(default_factory=dict)
+    # provider_track_id -> CandidateSource değeri; yalnızca nihai tracks kapsanır.
+    # Birinci kademe dedup'ta ilk gelen kaynak kazanır (tanıdık kaynak etiketi
+    # yenilikçi olandan önce eklenir — novelty semantiğiyle tutarlı).
+    source_by_track_id: dict[str, str] = field(default_factory=dict)
 
 
 def _version_rank(album_type: str | None) -> int:
@@ -219,16 +231,14 @@ def _dedup_by_version(tracks: list[ProviderTrack]) -> list[ProviderTrack]:
 
 
 def _top_artist_ids(
-    profile: UserProfile, limit: int, *, priority: list[str] | None = None
+    profile: UserProfile, limit: int, *, exclude: set[str] | None = None
 ) -> list[str]:
-    """Affinity'si en yüksek sanatçılar. Beraberlikte id: determinizm zorunlu.
-
-    `priority`: prompt'ta referans verilen sanatçılar başa alınır — kullanıcı adını
-    andıysa o sanatçının kataloğu bütçe kesmesine kurban gitmemeli.
-    """
+    """Affinity'si en yüksek sanatçılar (seed budget'ın sahibi — spec §6/§29-3.5).
+    Beraberlikte id: determinizm zorunlu. `exclude`: referans sanatçılar kendi
+    kaynağından (reference_artist) okunur, deep-cut payını yemez."""
+    banned = exclude or set()
     ranked = sorted(profile.artist_affinity.items(), key=lambda kv: (-kv[1], kv[0]))
-    combined: list[str] = [*(priority or []), *(artist_id for artist_id, _ in ranked)]
-    return list(dict.fromkeys(combined))[:limit]
+    return [artist_id for artist_id, _ in ranked if artist_id not in banned][:limit]
 
 
 async def _album_tracks(
@@ -347,7 +357,7 @@ async def _collect_saved(
         return [], 1
 
 
-async def _collect_similar(
+async def _collect_search(
     catalog: CatalogReader,
     seeds: list[CachedArtist],
     *,
@@ -356,13 +366,14 @@ async def _collect_similar(
     semaphore: asyncio.Semaphore,
     quota: asyncio.Event,
 ) -> tuple[list[ProviderTrack], int]:
-    """3. kaynak: benzer sanatçıların parçaları.
+    """Arama tabanlı kaynakların ortak toplayıcısı: reference_neighbor / taste_neighbor /
+    wildcard aynı mekanik, farklı tohum listesi ve etiket.
 
     Kullanıcı tanımı (2026-08-15): playlist "dinlediği sanatçılardan ve dinlediği
     sanatçıya BENZER sanatçılardan" kurulur. Tohum sanatçılar küresel cache'ten,
-    zevk vektörüne kosinüs benzerliğiyle seçilir (`select_similar_seeds`); genre'nin
-    küresel popüler şarkılarını getiren eski `genre:` araması bu tanımın tersiydi
-    (slowcore dinleyicisine Metallica) ve kaldırıldı.
+    zevk (veya referans) vektörüne kosinüs benzerliğiyle seçilir (`select_similar_seeds`
+    / `select_wildcard_seeds`); genre'nin küresel popüler şarkılarını getiren eski
+    `genre:` araması bu tanımın tersiydi (slowcore dinleyicisine Metallica) ve kaldırıldı.
     """
     granted: list[CachedArtist] = []
     for seed in seeds:
@@ -418,85 +429,141 @@ def select_similar_seeds(
     return ranked[:limit]
 
 
+def select_wildcard_seeds(
+    cached: list[CachedArtist],
+    profile: UserProfile,
+    *,
+    limit: int,
+    exclude_ids: frozenset[str] = frozenset(),
+) -> list[CachedArtist]:
+    """Zevke EN UZAK cache sanatçıları (saf) — V2 spec §10 WILDCARD.
+
+    Havuz zaten prompt etiketleriyle süzülmüş geldiğinden (artists_matching_tags)
+    "prompta makul uyum" örtük; wildcard ekseni zevk mesafesidir. related-artists
+    API'si kalktığı (Şubat 2026) ve genre araması kaldırıldığı için tek gerçekçi
+    kaynak bu. Profil sanatçıları ve diğer tohum listeleri dışlanır; artan
+    kosinüs + id ile deterministik.
+    """
+    ranked = sorted(
+        (
+            a
+            for a in cached
+            if a.provider_artist_id not in profile.artist_affinity
+            and a.provider_artist_id not in exclude_ids
+        ),
+        key=lambda a: (cosine(profile.taste_vector, a.tags), a.provider_artist_id),
+    )
+    return ranked[:limit]
+
+
 async def collect(
     catalog: CatalogReader,
     profile: UserProfile,
     intent: PromptIntent,
     *,
     budget: CallBudget,
-    similar_seeds: list[CachedArtist] | None = None,
-    priority_artist_ids: list[str] | None = None,
+    allocations: dict[str, int],
+    taste_seeds: list[CachedArtist] | None = None,
+    reference_seeds: list[CachedArtist] | None = None,
+    wildcard_seeds: list[CachedArtist] | None = None,
+    reference_artist_ids: list[str] | None = None,
 ) -> CandidateCollection:
-    """Aday havuzunu toplar. **İstisna fırlatmaz**: kaynak hatası sayılır ve geçilir."""
+    """Aday havuzunu tahsise göre toplar (V2 spec §9). İstisna fırlatmaz."""
     config = candidate_config()
+    per_artist_cost = _ARTIST_LIST_CALL + int(config["albums_per_artist"])
 
-    # Rezervasyon sırası kaynak sırası DEĞİL: küçük ve sabit paylar (kayıtlı, arama)
-    # önce ayrılıyor ki kataloğun iştahı onları yutmasın. Katalog kalanı alıyor.
-    saved_share = budget.reserve(int(config["saved_call_share"]))
-    similar_share = budget.reserve(int(config["similar_call_share"]))
-    catalog_share = budget.reserve(int(config["artist_catalog_call_share"]))
+    saved_share = budget.reserve(int(allocations["saved"]))
+    reference_catalog_share = budget.reserve(int(allocations["reference_artist"]))
+    reference_search_share = budget.reserve(int(allocations["reference_neighbor"]))
+    taste_search_share = budget.reserve(int(allocations["taste_neighbor"]))
+    wildcard_share = budget.reserve(int(allocations["wildcard"]))
+    catalog_share = budget.reserve(int(allocations["deep_cut"]))
 
-    albums_per_artist = int(config["albums_per_artist"])
-    per_artist_cost = _ARTIST_LIST_CALL + albums_per_artist
-    # Sanatçı sayısı payına göre ÖNCEDEN kesiliyor: çağrı sırasında bütçe tükenmesine
-    # bırakılsaydı hangi sanatçının elendiği eşzamanlı tamamlanma sırasına bağlı olurdu.
-    affordable_artists = catalog_share.capacity // per_artist_cost
-    artist_ids = _top_artist_ids(
-        profile, int(config["max_artists"]), priority=priority_artist_ids
+    # Kırpma alfabetik id sırasına göre deterministik (kalibrasyon notu): prompt'taki
+    # referans sırasını (ör. "X gibi ama Y de olsun") korumak bilinçli olarak tercih
+    # edilmedi — `reference_artist_ids` zaten sıralı geliyor (pipeline.py) ve id sırası
+    # üretim boyunca sabit kalıyor, prompt sırası ise kaynağa (LLM/fallback) göre
+    # değişken; hangi referansın kırpılacağının tekrarlanabilir olması önceliklendirildi.
+    reference_ids = list(reference_artist_ids or [])[: reference_catalog_share.capacity // per_artist_cost]
+    deep_artist_ids = _top_artist_ids(
+        profile, catalog_share.capacity // per_artist_cost, exclude=set(reference_ids)
     )
-    if len(artist_ids) > affordable_artists:
-        budget.mark_short()
-        artist_ids = artist_ids[:affordable_artists]
 
     semaphore = asyncio.Semaphore(int(config["fetch_concurrency"]))
     # Devre kesici: QUOTA_EXCEEDED bir kez görülünce bu üretimin kalan TÜM Spotify
     # çağrıları iptal — kota Retry-After ile geçmiyor ve her deneme tazeliyor
     # (canlı gözlem 2026-08-16).
     quota = asyncio.Event()
-    catalog_result, saved_result, similar_result = await asyncio.gather(
+    albums_per_artist = int(config["albums_per_artist"])
+    search_limit = int(config["search_limit"])
+    (
+        reference_catalog_result,
+        catalog_result,
+        saved_result,
+        reference_search_result,
+        taste_search_result,
+        wildcard_result,
+    ) = await asyncio.gather(
         _collect_artist_catalog(
-            catalog,
-            artist_ids,
-            albums_per_artist=albums_per_artist,
-            share=catalog_share,
-            semaphore=semaphore,
-            quota=quota,
+            catalog, reference_ids, albums_per_artist=albums_per_artist,
+            share=reference_catalog_share, semaphore=semaphore, quota=quota,
+        ),
+        _collect_artist_catalog(
+            catalog, deep_artist_ids, albums_per_artist=albums_per_artist,
+            share=catalog_share, semaphore=semaphore, quota=quota,
         ),
         _collect_saved(catalog, share=saved_share, semaphore=semaphore, quota=quota),
-        _collect_similar(
-            catalog,
-            similar_seeds or [],
-            limit=int(config["search_limit"]),
-            share=similar_share,
-            semaphore=semaphore,
-            quota=quota,
+        _collect_search(
+            catalog, reference_seeds or [], limit=search_limit,
+            share=reference_search_share, semaphore=semaphore, quota=quota,
+        ),
+        _collect_search(
+            catalog, taste_seeds or [], limit=search_limit,
+            share=taste_search_share, semaphore=semaphore, quota=quota,
+        ),
+        _collect_search(
+            catalog, wildcard_seeds or [], limit=search_limit,
+            share=wildcard_share, semaphore=semaphore, quota=quota,
         ),
     )
 
     collected: dict[str, ProviderTrack] = {}
+    sources: dict[str, str] = {}
     stats: dict[str, int | bool] = {
-        "from_artist_catalog": 0,
+        "from_reference_artist": 0,
+        "from_deep_cut": 0,
         "from_saved": 0,
-        "from_similar": 0,
+        "from_reference_neighbor": 0,
+        "from_taste_neighbor": 0,
+        "from_wildcard": 0,
         "source_errors": 0,
     }
 
-    def add(tracks: list[ProviderTrack], counter: str) -> None:
+    def add(tracks: list[ProviderTrack], counter: str, source: CandidateSource) -> None:
         for track in tracks:
             # Yerel dosyalar `id: null` ile geliyor ve `to_track` bunu `None` bırakıyor.
             # Tek bozuk öğe tüm üretimi düşürmemeli (sıralama anahtarı `str` bekliyor).
             if not track.provider_id or track.provider_id in collected:
                 continue
             collected[track.provider_id] = track
+            sources[track.provider_id] = source.value
             stats[counter] = int(stats[counter]) + 1
 
-    # Ekleme sırası sabit: birinci kademe dedup'ta ilk gelen kazandığından bu sıra
-    # sonucun bir parçası ve eşzamanlı tamamlanma sırasından bağımsız olmalı.
-    add(catalog_result[0], "from_artist_catalog")
-    add(saved_result[0], "from_saved")
-    add(similar_result[0], "from_similar")
+    # Ekleme sırası sabit ve tanıdıktan yeniye: dedup'ta ilk gelen etiketi kazanır.
+    # NOT: `CandidateSource` üye değerleri (ör. `user_artist_deep_cut`, `user_saved`)
+    # ile tahsis sözlüğü anahtarları (`deep_cut`, `saved`) BİLİNÇLİ olarak iki ayrı
+    # kelime dağarcığı — biri kaynak etiketi, diğeri bütçe kalemi (Task 1 review notu).
+    add(reference_catalog_result[0], "from_reference_artist", CandidateSource.reference_artist)
+    add(catalog_result[0], "from_deep_cut", CandidateSource.user_artist_deep_cut)
+    add(saved_result[0], "from_saved", CandidateSource.user_saved)
+    add(reference_search_result[0], "from_reference_neighbor", CandidateSource.reference_neighbor)
+    add(taste_search_result[0], "from_taste_neighbor", CandidateSource.taste_neighbor)
+    add(wildcard_result[0], "from_wildcard", CandidateSource.wildcard)
 
-    stats["source_errors"] = catalog_result[1] + saved_result[1] + similar_result[1]
+    stats["source_errors"] = (
+        reference_catalog_result[1] + catalog_result[1] + saved_result[1]
+        + reference_search_result[1] + taste_search_result[1] + wildcard_result[1]
+    )
     stats["spotify_calls"] = budget.spent
     stats["budget_exhausted"] = budget.exhausted
     stats["quota_exhausted"] = quota.is_set()
@@ -508,4 +575,9 @@ async def collect(
     tracks = sorted(
         _dedup_by_version(list(collected.values())), key=lambda t: t.provider_id or ""
     )
-    return CandidateCollection(tracks=tracks, stats=stats)
+    kept_ids = {t.provider_id for t in tracks}
+    return CandidateCollection(
+        tracks=tracks,
+        stats=stats,
+        source_by_track_id={tid: src for tid, src in sources.items() if tid in kept_ids},
+    )

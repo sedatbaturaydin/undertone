@@ -12,6 +12,7 @@ için yeterli, gerçek dağıtık limit Faz 6'nın işi.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -60,26 +61,42 @@ _LOGGED_METADATA_KEYS = (
     "short_by",
     "average_confidence",
     "reason",
-    "from_artist_catalog",
+    "from_reference_artist",
+    "from_deep_cut",
     "from_saved",
-    "from_similar",
+    "from_reference_neighbor",
+    "from_taste_neighbor",
+    "from_wildcard",
     "source_errors",
     "spotify_calls",
     "budget_exhausted",
     "tagged_candidate_ratio",
+    "allocations",
+    "final_source_distribution",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir
 # sebep kodu ("no_candidates", "all_filtered"), kullanıcı metni değil.
 _LOGGED_METADATA_TYPES = (bool, int, float, str)
 
+# Bu iki sözlük yalnızca kod-üretimi enum adları ve tam sayılar içerir; canlı
+# çağrı-dağılımı regresyonlarını teşhis için loglanır (V2 spec §28). Beyaz listenin
+# gizlilik amacı korunuyor: yalnızca bu iki whitelisted anahtar dict olarak geçebilir,
+# `metadata`'ya ileride eklenecek rastgele bir sözlük yine sessizce düşer.
+_LOGGED_METADATA_DICT_KEYS = frozenset({"allocations", "final_source_distribution"})
+
 
 def _loggable_metadata(metadata: dict[str, object]) -> dict[str, object]:
-    return {
-        key: metadata[key]
-        for key in _LOGGED_METADATA_KEYS
-        if key in metadata and isinstance(metadata[key], _LOGGED_METADATA_TYPES)
-    }
+    result: dict[str, object] = {}
+    for key in _LOGGED_METADATA_KEYS:
+        if key not in metadata:
+            continue
+        value = metadata[key]
+        if isinstance(value, _LOGGED_METADATA_TYPES):
+            result[key] = value
+        elif key in _LOGGED_METADATA_DICT_KEYS and isinstance(value, dict):
+            result[key] = json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return result
 
 # Profil bu üç snapshot'tan kuruluyor; `listening.py` de aynı üçlüyü okuyor.
 _PROFILE_SNAPSHOTS = (
