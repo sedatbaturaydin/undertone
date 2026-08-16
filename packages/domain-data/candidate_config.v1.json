@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. Kaynaklar (kullanıcı tanımı 2026-08-15): (1) dinlediği sanatçıların katalogları, (2) kayıtlı şarkıları, (3) dinlediklerine BENZER sanatçıların parçaları (küresel cache'ten zevk-kosinüsüyle seçilen similar_artist_count tohum; genre'nin küresel popüler şarkılarını getiren eski genre: araması bu tanımın tersiydi ve kaldırıldı). Paylar ÖNCEDEN rezerve edilir (kayıtlı → benzer → katalog). Aritmetik: katalog 48 + kayıtlı 1 + benzer 10 = 59 = max_spotify_calls; katalog payı max_artists(12) × (1 albüm listesi + albums_per_artist(3) albüm parçası) = 48 ile birebir. search_limit tavanı 10: Spotify Şubat 2026 ölçümü (2026-08-15), üstü 400. similar_candidate_pool: etiket süzgecinden dönen cache satırı tavanı (savunma).",
+  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. Kaynaklar (kullanıcı tanımı 2026-08-15): (1) dinlediği sanatçıların katalogları, (2) kayıtlı şarkıları, (3) dinlediklerine BENZER sanatçıların parçaları (küresel cache'ten zevk-kosinüsüyle seçilen similar_artist_count tohum; genre'nin küresel popüler şarkılarını getiren eski genre: araması bu tanımın tersiydi ve kaldırıldı). Paylar ÖNCEDEN rezerve edilir (kayıtlı → benzer → katalog). Aritmetik: katalog 48 + kayıtlı 1 + benzer 10 = 59 = max_spotify_calls; katalog payı max_artists(12) × (1 albüm listesi + albums_per_artist(3) albüm parçası) = 48 ile birebir. search_limit tavanı 10: Spotify Şubat 2026 ölçümü (2026-08-15), üstü 400. similar_candidate_pool: etiket süzgecinden dönen cache satırı tavanı (savunma). Asama 3 (2026-08-16, V2 spec §9): discovery_ratio kaynak paylarini belirler — budget_anchors parcali-dogrusal interpolasyonla cagri kesirlerine cevrilir (spec oranlari aday sayisi ister; katalog ~8.75 vs arama 10 parca/cagri yakin oldugundan kesirler dogrudan cagriya uygulanir, bilincli yaklasiklama). reference_artist_max: referans katalog rezervi tavani (sanatci basina 1+albums_per_artist cagri).",
   "max_spotify_calls": 59,
   "artist_catalog_call_share": 48,
   "saved_call_share": 1,
@@ -10,5 +10,11 @@
   "fetch_concurrency": 5,
   "similar_call_share": 10,
   "similar_artist_count": 10,
-  "similar_candidate_pool": 1000
+  "similar_candidate_pool": 1000,
+  "reference_artist_max": 2,
+  "budget_anchors": {
+    "0.0": {"deep_cut": 0.60, "neighbor": 0.30, "wildcard": 0.10},
+    "0.5": {"deep_cut": 0.35, "neighbor": 0.40, "wildcard": 0.25},
+    "1.0": {"deep_cut": 0.10, "neighbor": 0.45, "wildcard": 0.45}
+  }
 }
