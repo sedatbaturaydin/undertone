@@ -285,6 +285,17 @@ class FakeArtistRepo:
     async def get_metadata(self, mbid: str):  # pragma: no cover
         return None
 
+    async def low_resolution_artists(self, *, limit: int, min_distinct: int):  # pragma: no cover
+        return []
+
+    async def save_llm_description(  # pragma: no cover
+        self, mbid: str, *, tags, descriptors, familiarity
+    ) -> None:
+        raise AssertionError("hat yazım yapmamalı")
+
+    async def llm_attempts_since(self, moment) -> int:  # pragma: no cover
+        return 0
+
 
 def test_non_profile_candidate_tags_come_from_repo() -> None:
     """Arama kaynağının getirdiği yeni sanatçı, küresel cache'te etiketi varsa

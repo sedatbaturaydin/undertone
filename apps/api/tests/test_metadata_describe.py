@@ -189,3 +189,43 @@ def test_llm_tags_count_as_distinctive() -> None:
     ]
 
     assert is_low_resolution(described, min_distinct=3) is False
+
+
+def test_memory_repo_targets_and_negative_cache() -> None:
+    """Depo sözleşmesi: hedef seçimi ayırt edici etiketi sayar, denenen bir daha gelmez."""
+    import asyncio
+
+    from app.repositories.memory import InMemoryArtistMetadataRepository
+    from app.services.metadata.models import ArtistMetadata
+
+    repo = InMemoryArtistMetadataRepository()
+
+    async def scenario() -> tuple[list[str], list[str]]:
+        await repo.save_metadata(
+            ArtistMetadata(
+                mbid="m-1",
+                name="Snail Mail",
+                tags=[
+                    Tag(value="indie_rock", weight=1.0, source=TagSource.wikidata),
+                    Tag(value="driving", weight=0.3, source=TagSource.derived),
+                ],
+                raw_genres=["indie rock"],
+                confidence=0.9,
+                sources=["wikidata"],
+                mapping_version=1,
+            )
+        )
+        before = [t.mbid for t in await repo.low_resolution_artists(limit=10, min_distinct=3)]
+        await repo.save_llm_description(
+            "m-1",
+            tags=[Tag(value="intimate", weight=0.9, source=TagSource.llm)],
+            descriptors={"rationale": "x"},
+            familiarity="high",
+        )
+        after = [t.mbid for t in await repo.low_resolution_artists(limit=10, min_distinct=3)]
+        return before, after
+
+    before, after = asyncio.run(scenario())
+
+    assert before == ["m-1"]
+    assert after == []

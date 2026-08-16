@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from app.schemas.generation import Generation, Playlist
@@ -22,10 +22,12 @@ from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
     CachedArtist,
+    DescribeTarget,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
     Tag,
+    TagSource,
 )
 from app.services.music.models import TimeRange
 
@@ -216,6 +218,8 @@ class InMemoryArtistMetadataRepository:
         self._identities: dict[tuple[str, str], ResolvedArtist] = {}
         # mbid → ArtistMetadata
         self._metadata: dict[str, ArtistMetadata] = {}
+        # mbid → LLM betimlemesinin denendiği an (negatif cache dahil)
+        self._llm_attempted: dict[str, datetime] = {}
 
     async def known_provider_ids(self, provider: str, provider_artist_ids: list[str]) -> set[str]:
         return {i for i in provider_artist_ids if (provider, i) in self._identities}
@@ -309,6 +313,34 @@ class InMemoryArtistMetadataRepository:
                 continue
             result[provider_artist_id] = metadata.confidence
         return result
+
+    async def low_resolution_artists(
+        self, *, limit: int, min_distinct: int
+    ) -> list[DescribeTarget]:
+        targets: list[DescribeTarget] = []
+        for mbid, metadata in sorted(self._metadata.items()):
+            if mbid in self._llm_attempted:
+                continue
+            distinct = sum(1 for t in metadata.tags if t.source is not TagSource.derived)
+            if distinct < min_distinct:
+                targets.append(
+                    DescribeTarget(mbid=mbid, name=metadata.name, tags=list(metadata.tags))
+                )
+            if len(targets) >= limit:
+                break
+        return targets
+
+    async def save_llm_description(
+        self, mbid: str, *, tags: list[Tag], descriptors: dict, familiarity: str
+    ) -> None:
+        self._llm_attempted[mbid] = datetime.now(UTC)
+        existing = self._metadata.get(mbid)
+        if existing is None or not tags:
+            return
+        self._metadata[mbid] = replace(existing, tags=list(tags))
+
+    async def llm_attempts_since(self, moment: datetime) -> int:
+        return sum(1 for stamp in self._llm_attempted.values() if stamp >= moment)
 
 
 class InMemoryEnrichmentJobRepository:

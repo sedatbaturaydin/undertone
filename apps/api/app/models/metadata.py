@@ -99,6 +99,13 @@ class ArtistMetadata(Base):
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # LLM betimlemesi (spec: llm-sanatci-betimlemesi §6). `llm_attempted_at` dolu ama
+    # `llm_descriptors_json` boş olabilir: model "bilmiyorum" dediyse denendi sayılır.
+    llm_descriptors_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    llm_familiarity: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     __table_args__ = (
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="confidence_range"),

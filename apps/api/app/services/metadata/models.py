@@ -131,3 +131,16 @@ class SweepState:
     last_completed_at: datetime | None
     current_slice: int | None
     rows_upserted: int
+
+
+@dataclass(frozen=True)
+class DescribeTarget:
+    """LLM betimlemesi için seçilmiş sanatçı: mevcut etiketleriyle birlikte.
+
+    Etiketler taşınıyor çünkü birleştirme kuralı (`describe.merge_tags`) mevcut
+    vektörü görmek zorunda — depo ikinci bir okuma yapmasın.
+    """
+
+    mbid: str
+    name: str
+    tags: list[Tag] = field(default_factory=list)

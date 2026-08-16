@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import sqlalchemy as sa
 from sqlalchemy import CursorResult, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +40,7 @@ from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
     CachedArtist,
+    DescribeTarget,
     EnrichmentJobRecord,
     ResolvedArtist,
     SweepState,
@@ -676,6 +678,79 @@ class SqlArtistMetadataRepository:
             )
         )
         return {row[0]: row[1] for row in result.all()}
+
+    async def low_resolution_artists(
+        self, *, limit: int, min_distinct: int
+    ) -> list[DescribeTarget]:
+        # Ayırt edici = source != 'derived'. Sayım SQL'de yapılıyor: 22 bin satırı
+        # Python'a çekip filtrelemek her boşta kalma turunda gereksiz trafik olurdu.
+        statement = (
+            select(ArtistMetadataRow)
+            .where(ArtistMetadataRow.llm_attempted_at.is_(None))
+            .where(
+                sa.func.coalesce(
+                    sa.select(sa.func.count())
+                    .select_from(
+                        sa.func.jsonb_array_elements(ArtistMetadataRow.tags_json).alias("t")
+                    )
+                    .where(sa.text("t->>'source' <> 'derived'"))
+                    .scalar_subquery(),
+                    0,
+                )
+                < min_distinct
+            )
+            .order_by(ArtistMetadataRow.mbid)
+            .limit(limit)
+        )
+        rows = (await self.session.execute(statement)).scalars().all()
+        return [
+            DescribeTarget(
+                mbid=str(row.mbid),
+                name=row.name,
+                tags=[
+                    Tag(
+                        value=t["value"],
+                        weight=float(t["weight"]),
+                        source=TagSource(t["source"]),
+                    )
+                    for t in (row.tags_json or [])
+                ],
+            )
+            for row in rows
+        ]
+
+    async def save_llm_description(
+        self, mbid: str, *, tags: list[Tag], descriptors: dict, familiarity: str
+    ) -> None:
+        values: dict = {
+            "llm_descriptors_json": descriptors or None,
+            "llm_familiarity": familiarity,
+            "llm_attempted_at": datetime.now(UTC),
+        }
+        # Etiket yazılmayan durumda (low/unknown) tags_json'a DOKUNULMAZ: elde
+        # daha iyisi yokken mevcut vektörü bozmak gerileme olurdu.
+        if tags:
+            values["tags_json"] = [
+                {"value": t.value, "weight": t.weight, "source": t.source.value}
+                for t in tags
+            ]
+        await self.session.execute(
+            update(ArtistMetadataRow)
+            .where(ArtistMetadataRow.mbid == _to_uuid(mbid))
+            .values(**values)
+        )
+        await self.session.commit()
+
+    async def llm_attempts_since(self, moment: datetime) -> int:
+        return int(
+            (
+                await self.session.execute(
+                    select(sa.func.count())
+                    .select_from(ArtistMetadataRow)
+                    .where(ArtistMetadataRow.llm_attempted_at >= moment)
+                )
+            ).scalar_one()
+        )
 
 
 class SqlEnrichmentJobRepository:
