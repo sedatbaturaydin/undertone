@@ -1,8 +1,8 @@
 """Snapshot'lardan kullanıcı profili.
 
 Profil motorun en yüksek ağırlıklı sinyalinin (taste_fit 0.45 (taban)) girdisi; burada
-yapılan bir hata her skoru sessizce kaydırır. Rank ağırlıkları, short/long term ayrımı
-ve etiketsiz sanatçının atlanması bu yüzden ayrı ayrı sabitleniyor.
+yapılan bir hata her skoru sessizce kaydırır. Rank ağırlıkları ve etiketsiz sanatçının
+atlanması bu yüzden ayrı ayrı sabitleniyor.
 """
 
 from __future__ import annotations
