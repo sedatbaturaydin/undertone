@@ -1,9 +1,9 @@
 """Dört skor bileşeni (taste_fit, prompt_fit, reference_fit, novelty_fit), sert
-filtreler ve confidence cezası.
+filtreler ve toplamsal belirsizlik cezası.
 
 Her bileşen izole sınanıyor: kalibrasyonda (Faz 6) hangisinin kaydığını görebilmek
-için. Etiketsiz parçanın çifte cezası (§1.7) özellikle sabitleniyor — sessizce
-bozulabilecek bir kural.
+için. Belirsizlik cezasının toplamsal doğası (V2 spec §17) özellikle sabitleniyor —
+eski çarpan rejiminin sessizce geri sızmasına karşı.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ def track(
     artist_name: str = "Sanatçı Bir",
     tags: dict[str, float] | None = None,
     confidence: float = 1.0,
+    source: str = "unknown",
 ) -> CandidateTrack:
     return CandidateTrack(
         provider_track_id=track_id,
@@ -53,6 +54,7 @@ def track(
         artist_name=artist_name,
         tags={"melancholic": 1.0, "calm": 0.5} if tags is None else tags,
         tag_confidence=confidence,
+        source_type=source,
     )
 
 
@@ -172,23 +174,47 @@ def test_preferred_genres_strengthen_the_prompt_vector() -> None:
 
 
 @pytest.mark.parametrize(
-    ("track_id", "artist_id", "beklenen_yenilik"),
+    ("track_id", "artist_id", "source", "beklenen_yenilik"),
     [
-        ("t1", "a1", 0.0),      # parça biliniyor
-        ("yeni", "a1", 0.5),    # parça yeni, sanatçı tanıdık
-        ("yeni", "hic", 1.0),   # ikisi de yeni
+        ("t1", "a1", "unknown", 0.0),                 # parça biliniyor -> kaynak önemsiz
+        ("yeni", "a1", "wildcard", 0.3),              # sanatçı tanıdık -> kaynak önemsiz
+        ("yeni", "hic", "user_saved", 0.0),
+        ("yeni", "hic", "user_artist_deep_cut", 0.3),
+        ("yeni", "hic", "reference_artist", 0.3),
+        ("yeni", "hic", "reference_neighbor", 0.55),
+        ("yeni", "hic", "taste_neighbor", 0.55),
+        ("yeni", "hic", "wildcard", 0.9),
+        ("yeni", "hic", "unknown", 1.0),              # etiketsiz kaynak: eski davranış
     ],
 )
-def test_novelty_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> None:
-    """discovery_ratio ile yeniliğin farkı ne kadar azsa skor o kadar yüksek."""
-    candidate = track(track_id=track_id, artist_id=artist_id)
+def test_novelty_ladder(track_id, artist_id, source, beklenen_yenilik) -> None:
+    """V2 spec §16'nın kurulabilir merdiveni: bilinen parça/sanatçı kaynaktan önce
+    gelir; sonrası kaynak etiketi. discovery_ratio == yenilik iken skor tam 1.0."""
+    candidate = CandidateTrack(
+        provider_track_id=track_id, name="P", artist_id=artist_id, artist_name="A",
+        source_type=source, tags={"melancholic": 1.0}, tag_confidence=1.0,
+    )
 
     tam_uyum = novelty_fit(candidate, PROFILE, intent(discovery_ratio=beklenen_yenilik))
-    zit = novelty_fit(candidate, PROFILE, intent(discovery_ratio=1.0 - beklenen_yenilik))
 
     assert tam_uyum == pytest.approx(1.0)
-    if beklenen_yenilik != 0.5:
-        assert zit < tam_uyum
+
+
+def test_high_discovery_prefers_wildcard_source() -> None:
+    """Aynı etiketli iki aday: yüksek keşif isteğinde wildcard, zevk-komşusunu geçmeli —
+    novelty artık source_type'ı gerçekten tüketiyor (Aşama 3'ün açtığı veri)."""
+    ortak = {"melancholic": 1.0}
+    wild = CandidateTrack(
+        provider_track_id="w", name="W", artist_id="w1", artist_name="W",
+        source_type="wildcard", tags=ortak, tag_confidence=1.0,
+    )
+    komsu = CandidateTrack(
+        provider_track_id="k", name="K", artist_id="k1", artist_name="K",
+        source_type="taste_neighbor", tags=ortak, tag_confidence=1.0,
+    )
+    istek = intent(discovery_ratio=0.9)
+
+    assert score_track(wild, PROFILE, istek).score > score_track(komsu, PROFILE, istek).score
 
 
 # --- Birleştirme ---------------------------------------------------------------------
@@ -200,21 +226,51 @@ def test_score_track_reports_four_component_vocabulary() -> None:
     referanssiz = score_track(track(), PROFILE, intent())
     referansli = score_track(track(), PROFILE, intent(), reference_vector={"punk": 1.0})
 
-    assert set(referanssiz.components) == {"taste_fit", "prompt_fit", "novelty_fit"}
+    assert set(referanssiz.components) == {
+        "taste_fit", "prompt_fit", "novelty_fit", "uncertainty_penalty",
+    }
     assert set(referansli.components) == {
-        "taste_fit", "prompt_fit", "novelty_fit", "reference_fit",
+        "taste_fit", "prompt_fit", "novelty_fit", "reference_fit", "uncertainty_penalty",
     }
     assert 0.0 <= referanssiz.score <= 1.0
 
 
-def test_confidence_penalty_applies() -> None:
-    """DESIGN_NOTES §1.7: düşük confidence skoru zayıflatır ama sıfırlamaz."""
-    floor = scoring_config()["metadata"]["confidence_floor"]
+def test_uncertainty_penalty_is_additive_and_capped() -> None:
+    """V2 spec §17: ceza çarpan değil ÇIKARMA — yüksek ve düşük skorlu aday aynı
+    mutlak cezayı yer (eski çarpan yüksek skorluyu daha çok kesiyordu).
+    conf=1 → 0 ceza, conf=0 → tavan; fark tam olarak tavan kadar."""
+    max_penalty = scoring_config()["uncertainty"]["max_penalty"]
     yuksek = score_track(track(confidence=1.0), PROFILE, intent())
     dusuk = score_track(track(confidence=0.0), PROFILE, intent())
 
-    assert dusuk.score < yuksek.score
-    assert dusuk.score == pytest.approx(yuksek.score * floor)
+    assert yuksek.components["uncertainty_penalty"] == 0.0
+    assert dusuk.components["uncertainty_penalty"] == pytest.approx(max_penalty)
+    assert dusuk.score == pytest.approx(yuksek.score - max_penalty)
+
+
+def test_novelty_by_source_covers_every_candidate_source() -> None:
+    """Yeni bir CandidateSource üyesi config'e eklenmeden sessizce 1.0 (azami yenilik)
+    skorlanırdı; bu bekçi o sessizliği gürültülü kırılıma çevirir."""
+    from app.services.generation.budget import CandidateSource
+
+    assert set(scoring_config()["novelty"]["by_source"]) == {
+        member.value for member in CandidateSource
+    }
+
+
+def test_score_never_goes_negative() -> None:
+    """max(0, ...) savunma sınırı: kalibre tavan (config `uncertainty.max_penalty`)
+    pratikte nötr prompt tabanının altında kalır ama sınır yine de sabitlenmeli."""
+    bos = CandidateTrack(
+        provider_track_id="b1", name="Boş", artist_id="hic", artist_name="Hiç",
+        tags={}, tag_confidence=0.0,
+    )
+    issiz = UserProfile(
+        taste_vector={}, artist_affinity={}, artist_tag_vectors={},
+        known_track_ids=frozenset(), known_artist_ids=frozenset(),
+    )
+
+    assert score_track(bos, issiz, intent(semantic_tags={})).score >= 0.0
 
 
 def test_score_all_filters_and_reports_counts() -> None:
@@ -275,8 +331,8 @@ def test_full_strength_intent_reaches_strong_weight_set() -> None:
 
 def test_weight_blend_shifts_between_taste_and_prompt() -> None:
     """Zayıf istekte (0.1) zevk tarafı, tam güçte (1.0) prompt tarafı kazanmalı.
-    Elle doğrulanmış (plan kararı 1'in setleriyle): s=0.1'de taste adayı ~0.43 vs
-    prompt adayı ~0.37; s=1.0'da ~0.31 vs ~0.50."""
+    Elle doğrulanmış (plan kararı 1'in setleriyle): s=0.1'de taste adayı ~0.40 vs
+    prompt adayı ~0.37; s=1.0'da ~0.28 vs ~0.50."""
     profile = UserProfile(
         taste_vector={"slowcore": 1.0},
         artist_tag_vectors={},

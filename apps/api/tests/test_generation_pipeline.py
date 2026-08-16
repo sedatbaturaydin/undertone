@@ -11,9 +11,10 @@ from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, Pro
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.candidates import candidate_config
 from app.services.generation.errors import NoListeningData
-from app.services.generation.pipeline import run
+from app.services.generation.pipeline import _explain, run
 from app.services.metadata.models import CachedArtist, Tag, TagSource
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
+from app.services.recommendation.models import CandidateTrack, ScoredTrack
 
 INTENT = PromptIntent(
     semantic_tags={"melancholic": 0.8, "mellow": 0.6},
@@ -100,6 +101,29 @@ def test_run_without_artist_metadata_still_produces_playlist() -> None:
 
     assert result.playlist_items
     assert result.metadata["average_confidence"] == 0.0
+
+
+def test_explain_does_not_let_uncertainty_penalty_occupy_a_slot() -> None:
+    """uncertainty_penalty açıklanabilir bileşenler sözlüğünde değil; büyük değeri
+    dilim (slice) filtreden ÖNCE alınırsa gerçek bir etiketin yerini gasp edip
+    açıklamayı sessizce eksiltebilir. Süzme dilimlemeden önce olmalı."""
+    scored = ScoredTrack(
+        track=CandidateTrack(
+            provider_track_id="t1",
+            name="Parça",
+            artist_id="a1",
+            artist_name="Sanatçı",
+        ),
+        score=0.5,
+        components={
+            "taste_fit": 0.5,
+            "prompt_fit": 0.05,
+            "novelty_fit": 0.09,
+            "uncertainty_penalty": 0.10,
+        },
+    )
+
+    assert _explain(scored) == "Zevkine yakın, keşif dengesine uygun"
 
 
 def test_acoustic_version_gets_lower_intensity_than_live() -> None:

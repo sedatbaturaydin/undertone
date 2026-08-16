@@ -94,13 +94,21 @@ def prompt_fit(track: CandidateTrack, intent: PromptIntent) -> float:
 
 
 def novelty_fit(track: CandidateTrack, profile: UserProfile, intent: PromptIntent) -> float:
-    """Üç kademeli yenilik: parça biliniyor (0), sanatçı tanıdık (0.5), ikisi de yeni (1)."""
+    """Kaynak-farkındalıklı yenilik merdiveni (V2 spec §16'nın kurulabilir hali).
+
+    Sıra önemli: bilinen parça/sanatçı kaynaktan önce konuşur — kullanıcının zaten
+    dinlediği şey hangi kaynaktan gelirse gelsin yeni değildir. Sonrası aday
+    kaynağının işi: komşular 0.55, wildcard 0.9. Etiketlenmemiş kaynak ("unknown",
+    eski yol/test kurulumları) 1.0'a düşer — Aşama 3 öncesi "ikisi de yeni"
+    davranışının aynısı, eski kurulum sessizce farklı skorlanmaz.
+    """
+    config = scoring_config()["novelty"]
     if track.provider_track_id in profile.known_track_ids:
-        novelty = 0.0
+        novelty = float(config["known_track"])
     elif track.artist_id in profile.known_artist_ids:
-        novelty = 0.5
+        novelty = float(config["known_artist"])
     else:
-        novelty = 1.0
+        novelty = float(config["by_source"].get(track.source_type, config["unknown_source"]))
     return 1.0 - abs(intent.discovery_ratio - novelty)
 
 
@@ -160,9 +168,15 @@ def score_track(
         components["reference_fit"] = reference_fit(track, reference_vector)
     total = sum(weights[name] * value for name, value in components.items())
 
-    # DESIGN_NOTES §1.7: metadata'sı zayıf parça zayıflatılır ama sıfırlanmaz.
-    floor = config["metadata"]["confidence_floor"]
-    adjusted = total * (floor + (1.0 - floor) * track.tag_confidence)
+    # V2 spec §17: çarpan yerine additif belirsizlik cezası. Eski formül
+    # (total × (0.7 + 0.3 × conf)) yüksek skorlu adayı mutlak değerde daha çok
+    # kesiyordu; ceza artık skordan bağımsız ve breakdown'da görünür (spec §27).
+    # Tavan golden'la kalibre edildi (2026-08-16, 0.10): spec §35'in 0.08'i
+    # test_untagged_tracks_do_not_dominate değişmezini koruyamadı; Faz 6'da
+    # yeniden ölçülecek.
+    penalty = float(config["uncertainty"]["max_penalty"]) * (1.0 - track.tag_confidence)
+    components["uncertainty_penalty"] = penalty
+    adjusted = max(0.0, total - penalty)
 
     return ScoredTrack(track=track, score=adjusted, components=components)
 

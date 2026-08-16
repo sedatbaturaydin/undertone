@@ -89,13 +89,17 @@ def _to_candidate(
 
 
 def _explain(scored: ScoredTrack) -> str:
-    """Skorun en güçlü iki bileşeninden Türkçe açıklama."""
+    """Skorun en güçlü iki bileşeninden Türkçe açıklama.
+
+    Süzme dilimlemeden ÖNCE yapılır: `uncertainty_penalty` gibi açıklanamayan ama
+    büyük olabilen bir bileşen, dilim filtreden önce alınırsa gerçek bir etiketin
+    yerini gasp edip açıklamayı sessizce eksiltebilir.
+    """
     ranked = sorted(scored.components.items(), key=lambda kv: (-kv[1], kv[0]))
-    labels = [
-        _COMPONENT_LABELS[name]
-        for name, value in ranked[:EXPLANATION_COMPONENTS]
-        if value > 0.0 and name in _COMPONENT_LABELS
+    labeled = [
+        (name, value) for name, value in ranked if value > 0.0 and name in _COMPONENT_LABELS
     ]
+    labels = [_COMPONENT_LABELS[name] for name, _ in labeled[:EXPLANATION_COMPONENTS]]
     return ", ".join(labels).capitalize() if labels else "Havuzdaki en uygun aday"
 
 
