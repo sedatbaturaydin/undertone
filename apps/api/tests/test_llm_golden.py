@@ -65,6 +65,10 @@ async def test_golden_prompt(case: dict) -> None:
         assert set(intent.preferred_genres) & set(genres_any), (
             f"mood'dan genre çıkarımı boş: {genres_any} ∉ {intent.preferred_genres}"
         )
+    if case.get("expected_preferred_genres_empty"):
+        assert intent.preferred_genres == [], (
+            "mood-only istekte genre çıkarımı yasak (V2 spec §4.2)"
+        )
     if length := case.get("expected_length"):
         assert intent.playlist_length == length
     for artist in case.get("expected_reference_artists", []):

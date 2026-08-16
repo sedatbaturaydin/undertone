@@ -4,9 +4,13 @@
 değişince şema kendiliğinden değişir, iki kopya ayrışamaz (spec §3).
 
 Strict modun iki kısıtı şekli belirliyor: serbest sözlük yasak (additionalProperties
-false zorunlu) → semantic_tags {tag, weight} dizisi; tüm alanlar zorunlu → opsiyonel
-playlist_length "integer | null". Sayısal min/max strict modda ZORLANMAZ; kıskaçlama
-bu yüzden dönüşümde yapılır.
+false zorunlu) → semantic_tags {tag, weight, source} dizisi; tüm alanlar zorunlu →
+opsiyonel playlist_length "integer | null". Sayısal min/max strict modda ZORLANMAZ;
+kıskaçlama bu yüzden dönüşümde yapılır.
+
+semantic_tags dizisinin her ögesi {tag, weight, source} taşır: source "explicit"
+(kullanıcı doğrudan söyledi) ya da "inferred" (model çıkarım yaptı) olur; inferred
+etiketler dönüşümde iskonto edilir (bkz. inferred_semantic_multiplier).
 """
 
 from __future__ import annotations

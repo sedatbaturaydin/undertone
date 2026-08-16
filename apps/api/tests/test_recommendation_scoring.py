@@ -276,12 +276,14 @@ def test_full_strength_intent_reaches_strong_weight_set() -> None:
 
 
 def test_strong_intent_uses_prompt_heavy_weights() -> None:
-    """Açık ve güçlü istekte (herhangi bir tag >= 0.7) prompt ağırlığı 0.45'e çıkar:
-    canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli' ilkesini
-    taşıyamadığını gösterdi — listenin 17/25'i profil çekirdeği kalıyordu.
+    """V2 spec §5: taban ve strong ağırlık setleri arasında strength = max(semantic_tags
+    ağırlığı) ile sürekli lerp yapılır. strength=1.0 uçta tam strong set (prompt_similarity
+    0.45) kullanılır — canlı A/B (2026-08-15) 0.30'un 'açık istek pasif sinyalden değerli'
+    ilkesini taşıyamadığını gösterdi. strength=0.5 orta noktada iki set karışır ve zevk
+    tarafı (taste_similarity ağırlıklı) hâlâ baskın kalır.
 
     Kurgu: prompt'a tam uyan ama zevke uzak aday, zevke tam uyan ama prompt'a uymayan
-    adayı GÜÇLÜ intentte geçmeli; zayıf intentte (0.5) geçememeli."""
+    adayı GÜÇLÜ intentte (strength=1.0) geçmeli; orta intentte (strength=0.5) geçememeli."""
     profile = UserProfile(
         taste_vector={"slowcore": 1.0},
         artist_tag_vectors={},
@@ -374,6 +376,16 @@ def test_negative_semantics_do_not_hard_filter() -> None:
     hedef = track(tags={"intense": 1.0})
 
     assert filter_reason(hedef, intent(negative_semantics={"intense": 1.0})) is None
+
+
+def test_negative_strength_scales_the_penalty() -> None:
+    """Spec §4.3: hafif "çok da olmasın" (0.3), kesin "olmasın"dan (1.0) daha az düşürmeli.
+    Kosinüs ölçekten bağımsız olduğundan güç ayrıca çarpılmak zorunda."""
+    hedef = track(tags={"intense": 1.0})
+    hafif = intent(semantic_tags={}, negative_semantics={"intense": 0.3})
+    kesin = intent(semantic_tags={}, negative_semantics={"intense": 1.0})
+
+    assert prompt_similarity(hedef, hafif) > prompt_similarity(hedef, kesin)
 
 
 def test_reference_cannot_alter_the_intent_weight_blend() -> None:

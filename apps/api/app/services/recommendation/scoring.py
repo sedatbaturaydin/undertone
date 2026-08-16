@@ -1,4 +1,4 @@
-"""Beş skor bileşeni, sert filtreler ve confidence cezası.
+"""Altı skor bileşeni (reference_fit dahil), sert filtreler ve confidence cezası.
 
 Her bileşen ayrı fonksiyon: izole test edilebilsin ve Faz 6 kalibrasyonunda hangisinin
 kaydığı görülebilsin. Hepsi [0,1] üretir.
@@ -80,8 +80,13 @@ def prompt_similarity(track: CandidateTrack, intent: PromptIntent) -> float:
 
     if not intent.negative_semantics:
         return positive
+    # Kosinüs ölçekten bağımsız: {"dramatic": 0.3} ile {"dramatic": 1.0} aynı benzerliği
+    # verir. Spec §4.3'ün negative_strength'i bu yüzden ayrıca çarpılıyor — kullanıcının
+    # "çok da olmasın" (0.3) ile "kesinlikle olmasın" (1.0) arasındaki farkı taşır.
+    # Config çarpanı kalibrasyon düğmesi olarak ayrı durur.
+    strength = max(intent.negative_semantics.values())
     multiplier = config["prompt"]["negative_semantic_multiplier"]
-    return max(0.0, positive - multiplier * cosine(intent.negative_semantics, track.tags))
+    return max(0.0, positive - multiplier * strength * cosine(intent.negative_semantics, track.tags))
 
 
 def artist_affinity(track: CandidateTrack, profile: UserProfile) -> float:
@@ -123,6 +128,10 @@ def _weights_for(intent: PromptIntent, config: dict) -> dict:
     base = config["weights"]
     if not strong or not intent.semantic_tags:
         return base
+    # strength = max(semantic_tags ağırlığı); bu küme parse sonrası inferred etiketleri
+    # de içerir (iskonto sonrası üst sınır 0.35 — bkz. inferred_semantic_multiplier).
+    # Spec §5 "max(explicit)" diyor; burada explicit/inferred ayrımı yapılmıyor, bu
+    # bilinçli bir yaklaşıklama.
     strength = max(intent.semantic_tags.values())
     return {name: value + strength * (strong[name] - value) for name, value in base.items()}
 
@@ -133,6 +142,10 @@ def reference_fit(track: CandidateTrack, reference_vector: dict[str, float]) -> 
     Prompt'tan bağımsız: "BCNR gibi ama daha sakin" isteğinde sakinlik prompt_similarity'nin,
     BCNR yakınlığı bu bileşenin işi. Eski çözüm (vektörü prompt'a %80 ile karıştırmak)
     ikisini aynı eksende yarıştırıyor ve strong-intent eşiğini yanlışlıkla tetikliyordu.
+
+    Etiketsiz aday burada 0 alır, prompt_similarity'deki gibi nötr değil — "etiketsiz
+    vektör etiketsiz kalır" (cosine boş kümede 0 döner). Referansa yakınlık kanıtlanamaz;
+    bu Faz 6 kalibrasyonunda yeniden değerlendirilecek bilinçli bir tercih.
     """
     return cosine(reference_vector, track.tags)
 
