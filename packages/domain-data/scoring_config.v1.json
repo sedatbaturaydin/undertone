@@ -1,7 +1,7 @@
 {
   "version": 1,
   "description": "Öneri motorunun ağırlıkları ve eşikleri. Kodda sabit DEĞİL: DESIGN_NOTES §1.7 bu değerlerin golden dataset üzerinde kalibre edilmesini şart koşuyor. reference.fit_share (2026-08-16, V2 spec §15): referans sanatçı vektörü artık prompt'a karıştırılmıyor; bağımsız reference_fit bileşeni toplam ağırlığın bu payını alır, kalan bileşenler (1-pay) ile ölçeklenir.",
-  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1. weights_strong_intent (2026-08-15): kullanici acik ve guclu bir istek yazdiginda (herhangi bir semantic_tag agirligi >= strong_intent_min_weight) prompt_similarity 0.45'e cikar, zevk/asinalik geriler - canli A/B'de 0.30, 'acik istek pasif sinyalden degerli' ilkesini tasiyamadi (listenin 17/25'i profil cekirdegi kaldi). strong_intent_min_weight kaldirildi (2026-08-16, V2 spec §5): ikili anahtar yerine strength = max(tag agirligi) ile taban-strong dogrusal karisim. Asama 2 (2026-08-16, V2 spec §12/§29): artist_affinity ve recency_relevance final skordan cikti (canli A/B 2026-08-15: guclu istekte 17/25 profil cekirdegi kaldi; affinity zaten aday uretimini yonetiyor). Yeni setler eski kalibre setlerin yeniden normalize edilip yuvarlanmis hali (tam degerler: taban .4667/.40/.1333, strong .2353/.5882/.1765). Spec §35 statik setlerinden sapma bilincli: §5 formulu toplam 1 etmiyor (spec defekti), lerp mekanizmasi korundu; orta nokta (~prompt .50 / taste .35 / novelty .15) §35'e yakin. neutral_recency ve epsilon kaldirildi (Asama 2): tek tuketicileri recency_relevance idi.",
+  "changes_from_design_notes": "popularity_fit (0.05) kaldırıldı — Spotify track nesnesinden popularity alanını kaldırdı (canlı ölçüm 2026-08-08), yani veri kaynağı yok. Payı prompt_similarity'ye verildi: kullanıcının açıkça yazdığı istek, kaldırılan pasif sinyalden değerli. similar_artist_proximity (Last.fm) yerine nearest_artist_similarity geldi; gerekçe spec §3.1. weights_strong_intent (2026-08-15): kullanici acik ve guclu bir istek yazdiginda (herhangi bir semantic_tag agirligi >= strong_intent_min_weight) prompt_similarity 0.45'e cikar, zevk/asinalik geriler - canli A/B'de 0.30, 'acik istek pasif sinyalden degerli' ilkesini tasiyamadi (listenin 17/25'i profil cekirdegi kaldi). strong_intent_min_weight kaldirildi (2026-08-16, V2 spec §5): ikili anahtar yerine strength = max(tag agirligi) ile taban-strong dogrusal karisim. Asama 2 (2026-08-16, V2 spec §12/§29): artist_affinity ve recency_relevance final skordan cikti (canli A/B 2026-08-15: guclu istekte 17/25 profil cekirdegi kaldi; affinity zaten aday uretimini yonetiyor). Yeni setler eski kalibre setlerin yeniden normalize edilip yuvarlanmis hali (tam degerler: taban .4667/.40/.1333, strong .2353/.5882/.1765). Spec §35 statik setlerinden sapma bilincli: §5 formulu toplam 1 etmiyor (spec defekti), lerp mekanizmasi korundu; orta nokta (~prompt .50 / taste .35 / novelty .15) §35'e yakin. neutral_recency ve epsilon kaldirildi (Asama 2): tek tuketicileri recency_relevance idi. Asama 4 cekirdegi (2026-08-16, V2 spec §17): confidence_floor carpani kaldirildi (total × (0.7+0.3×conf), azami %30 kesinti) — yerine additif uncertainty.max_penalty (0.08 × (1-conf)). Yapisal degisiklik (carpan→cikarma) breakdown'da gorunur ve yuksek skorlu adayi orantisiz cezalandirmaz; 0.08 spec §35 baslangic degeri, eski %30 tavandan cok daha yumusak — Faz 6'da golden'la kalibre edilecek.",
   "reference": {
     "fit_share": 0.2
   },
@@ -15,8 +15,10 @@
     "nearest_artist_weight": 0.35
   },
   "metadata": {
-    "confidence_floor": 0.7,
     "neutral_prompt_similarity": 0.5
+  },
+  "uncertainty": {
+    "max_penalty": 0.08
   },
   "prompt": {
     "preferred_genre_weight": 0.5,

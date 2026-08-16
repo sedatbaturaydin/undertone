@@ -160,9 +160,13 @@ def score_track(
         components["reference_fit"] = reference_fit(track, reference_vector)
     total = sum(weights[name] * value for name, value in components.items())
 
-    # DESIGN_NOTES §1.7: metadata'sı zayıf parça zayıflatılır ama sıfırlanmaz.
-    floor = config["metadata"]["confidence_floor"]
-    adjusted = total * (floor + (1.0 - floor) * track.tag_confidence)
+    # V2 spec §17: çarpan yerine additif belirsizlik cezası. Eski formül
+    # (total × (0.7 + 0.3 × conf)) yüksek skorlu adayı mutlak değerde daha çok
+    # kesiyordu; ceza artık skordan bağımsız ve breakdown'da görünür (spec §27).
+    # 0.08 tavanı spec §35 başlangıç değeri — Faz 6 golden kalibrasyonuna tabi.
+    penalty = float(config["uncertainty"]["max_penalty"]) * (1.0 - track.tag_confidence)
+    components["uncertainty_penalty"] = penalty
+    adjusted = max(0.0, total - penalty)
 
     return ScoredTrack(track=track, score=adjusted, components=components)
 

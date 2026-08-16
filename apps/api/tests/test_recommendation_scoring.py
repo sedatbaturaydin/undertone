@@ -200,21 +200,41 @@ def test_score_track_reports_four_component_vocabulary() -> None:
     referanssiz = score_track(track(), PROFILE, intent())
     referansli = score_track(track(), PROFILE, intent(), reference_vector={"punk": 1.0})
 
-    assert set(referanssiz.components) == {"taste_fit", "prompt_fit", "novelty_fit"}
+    assert set(referanssiz.components) == {
+        "taste_fit", "prompt_fit", "novelty_fit", "uncertainty_penalty",
+    }
     assert set(referansli.components) == {
-        "taste_fit", "prompt_fit", "novelty_fit", "reference_fit",
+        "taste_fit", "prompt_fit", "novelty_fit", "reference_fit", "uncertainty_penalty",
     }
     assert 0.0 <= referanssiz.score <= 1.0
 
 
-def test_confidence_penalty_applies() -> None:
-    """DESIGN_NOTES §1.7: düşük confidence skoru zayıflatır ama sıfırlamaz."""
-    floor = scoring_config()["metadata"]["confidence_floor"]
+def test_uncertainty_penalty_is_additive_and_capped() -> None:
+    """V2 spec §17: ceza çarpan değil ÇIKARMA — yüksek ve düşük skorlu aday aynı
+    mutlak cezayı yer (eski çarpan yüksek skorluyu daha çok kesiyordu).
+    conf=1 → 0 ceza, conf=0 → tavan; fark tam olarak tavan kadar."""
+    max_penalty = scoring_config()["uncertainty"]["max_penalty"]
     yuksek = score_track(track(confidence=1.0), PROFILE, intent())
     dusuk = score_track(track(confidence=0.0), PROFILE, intent())
 
-    assert dusuk.score < yuksek.score
-    assert dusuk.score == pytest.approx(yuksek.score * floor)
+    assert yuksek.components["uncertainty_penalty"] == 0.0
+    assert dusuk.components["uncertainty_penalty"] == pytest.approx(max_penalty)
+    assert dusuk.score == pytest.approx(yuksek.score - max_penalty)
+
+
+def test_score_never_goes_negative() -> None:
+    """max(0, ...) savunma sınırı: tavan (0.08) pratikte nötr prompt tabanının
+    (0.5×ağırlık) altında kalır ama sınır yine de sabitlenmeli."""
+    bos = CandidateTrack(
+        provider_track_id="b1", name="Boş", artist_id="hic", artist_name="Hiç",
+        tags={}, tag_confidence=0.0,
+    )
+    issiz = UserProfile(
+        taste_vector={}, artist_affinity={}, artist_tag_vectors={},
+        known_track_ids=frozenset(), known_artist_ids=frozenset(),
+    )
+
+    assert score_track(bos, issiz, intent(semantic_tags={})).score >= 0.0
 
 
 def test_score_all_filters_and_reports_counts() -> None:
