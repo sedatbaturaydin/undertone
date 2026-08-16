@@ -9,9 +9,10 @@ import pytest
 
 from app.schemas.intent import IntensityCurve, IntensityShape, IntentSource, PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.services.generation.candidates import candidate_config
 from app.services.generation.errors import NoListeningData
 from app.services.generation.pipeline import run
-from app.services.metadata.models import Tag, TagSource
+from app.services.metadata.models import CachedArtist, Tag, TagSource
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
 
 INTENT = PromptIntent(
@@ -393,3 +394,45 @@ def test_reference_artist_steers_intent_and_seeds() -> None:
     # eşzamanlı koşacağından üyelik yeterli: çapa referansa kaydığı için punk komşusu
     # (referans vektörüne kosinüsü 1.0, folk'unki 0) aranmalı.
     assert "Punk Komşu" in catalog.searched
+
+
+def test_high_discovery_searches_wildcard_seeds() -> None:
+    """Yüksek keşif isteğinde zevke uzak cache sanatçısı da aranmalı (V2 spec §10)."""
+    intent = INTENT.model_copy(update={"discovery_ratio": 0.9})
+
+    class PoolRepo(FakeArtistRepo):
+        async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
+            return [
+                CachedArtist(provider_artist_id="p-yakin", name="Zevke Yakın",
+                             tags={"indie_folk": 1.0, "melancholic": 0.8}),
+                CachedArtist(provider_artist_id="p-uzak", name="Zevke Uzak",
+                             tags={"melancholic": 0.9, "metal": 1.0}),
+            ]
+
+    class SearchLog(FakeCatalog):
+        def __init__(self) -> None:
+            super().__init__()
+            self.searched: list[str] = []
+
+        async def search_tracks(self, query, limit: int, *, offset: int = 0):
+            self.searched.append(query.artist_name)
+            return []
+
+    catalog = SearchLog()
+    repo = PoolRepo({}, {})
+
+    asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, intent, artists=repo))
+
+    assert "Zevke Uzak" in catalog.searched, "wildcard tohumu aranmadı"
+
+
+def test_metadata_reports_allocations_and_final_source_distribution() -> None:
+    catalog = FakeCatalog()
+    result = asyncio.run(run(catalog, [SNAPSHOT], TAGS, CONFIDENCE, INTENT))
+
+    allocations = result.metadata["allocations"]
+    assert isinstance(allocations, dict)
+    assert sum(allocations.values()) == candidate_config()["max_spotify_calls"]
+    distribution = result.metadata["final_source_distribution"]
+    assert isinstance(distribution, dict)
+    assert all(isinstance(v, int) for v in distribution.values())

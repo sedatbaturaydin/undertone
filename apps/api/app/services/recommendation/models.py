@@ -27,6 +27,10 @@ class CandidateTrack:
     album_name: str | None = None
     duration_ms: int | None = None
     isrc: str | None = None
+    # V2 spec §8: adayın hangi kaynaktan geldiği (CandidateSource değeri). Saf katman
+    # enum'u İTHAL ETMEZ (bağımlılık yönü generation -> recommendation); "unknown"
+    # yalnızca test/eski-yol kurulumları için.
+    source_type: str = "unknown"
     tags: dict[str, float] = field(default_factory=dict)
     # 2C'nin sanatçı metadata confidence'ı; etiketsiz parçada 0.
     tag_confidence: float = 0.0

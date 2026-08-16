@@ -22,6 +22,7 @@ from app.services.generation.candidates import (
     candidate_config,
     collect,
     select_similar_seeds,
+    select_wildcard_seeds,
 )
 from app.services.generation.errors import NoListeningData
 from app.services.metadata.jit import jit_enrich
@@ -62,6 +63,7 @@ def _to_candidate(
     track: ProviderTrack,
     tags_by_artist: dict[str, list[Tag]],
     confidence_by_artist: dict[str, float],
+    source_by_track_id: dict[str, str],
 ) -> CandidateTrack:
     """Sağlayıcı parçasını motorun aday tipine çevirir; parça düzeyi düzeltmeyi uygular."""
     artist_id = track.artist_provider_ids[0] if track.artist_provider_ids else ""
@@ -78,6 +80,7 @@ def _to_candidate(
         album_name=track.album_name,
         duration_ms=track.duration_ms,
         isrc=track.isrc,
+        source_type=source_by_track_id.get(track.provider_id, "unknown"),
         tags=apply_version_modifiers(artist_tags, signals),
         tag_confidence=(
             confidence_by_artist.get(artist_id, 0.0) * confidence_penalty(signals)
@@ -135,17 +138,21 @@ async def run(
                     reference_vector[tag] = max(reference_vector.get(tag, 0.0), weight)
 
     # Tahsis (V2 spec §9): tohum limiti buna bağlı olduğundan seçim bloğunun ÜSTÜNDE
-    # hesaplanıyor — sabit similar_artist_count yerine discovery_ratio'ya göre kaynak
+    # hesaplanıyor — sabit bir tohum sayısı yerine discovery_ratio'ya göre kaynak
     # başına çağrı sayısı.
     allocations = source_budget(
         intent.discovery_ratio, reference_count=len(reference_ids), config=config
     )
 
-    # Benzer-sanatçı tohumları (kullanıcı tanımı 2026-08-15): intent'in duygu/tema
-    # etiketlerini taşıyan cache sanatçıları arasından çapa vektörüne en yakınlar.
-    # Çapa: referans varsa referans vektörü, yoksa zevk vektörü. Intent etiketsizse
-    # (fallback) süzgeç zevk vektörünün zirvesinden kurulur.
-    similar_seeds: list[CachedArtist] = []
+    # Üç tohum listesi (V2 spec §8): referans-komşu (çapa=referans), wildcard
+    # (zevke en uzak) ve zevk-komşu (çapa=zevk). Listeler ayrık — aynı sanatçı iki
+    # kaynaktan aranıp çağrı israf etmesin. Seçim sırası ref → wildcard → taste:
+    # wildcard havuzun UZAK ucundan, taste YAKIN ucundan seçer; küçük havuzda
+    # taste önce seçseydi tüm havuzu yutup wildcard'ı aç bırakırdı (politikanın
+    # yeni kaldıracı wildcard — kıt olan o korunur).
+    reference_seeds: list[CachedArtist] = []
+    taste_seeds: list[CachedArtist] = []
+    wildcard_seeds: list[CachedArtist] = []
     if artists is not None:
         filter_tags = list(
             dict.fromkeys(
@@ -159,11 +166,23 @@ async def run(
             cached = await artists.artists_matching_tags(
                 provider, filter_tags, limit=int(config.get("similar_candidate_pool", 1000))
             )
-            similar_seeds = select_similar_seeds(
-                cached,
+            if reference_vector:
+                reference_seeds = select_similar_seeds(
+                    cached, profile,
+                    limit=int(allocations["reference_neighbor"]),
+                    anchor=reference_vector,
+                )
+            taken = {a.provider_artist_id for a in reference_seeds}
+            wildcard_seeds = select_wildcard_seeds(
+                cached, profile,
+                limit=int(allocations["wildcard"]),
+                exclude_ids=frozenset(taken),
+            )
+            taken |= {a.provider_artist_id for a in wildcard_seeds}
+            taste_seeds = select_similar_seeds(
+                [a for a in cached if a.provider_artist_id not in taken],
                 profile,
-                limit=allocations["reference_neighbor"] + allocations["taste_neighbor"],
-                anchor=reference_vector or None,
+                limit=int(allocations["taste_neighbor"]),
             )
 
     budget = CallBudget(int(config["max_spotify_calls"]))
@@ -173,10 +192,9 @@ async def run(
         intent,
         budget=budget,
         allocations=allocations,
-        # Geçiş durumu (Task 3'e kadar): tek komşu listesi bugünkü gibi çapaya göre
-        # tek kaynaktan verilir; wildcard tohumları Task 3'te seçilecek.
-        taste_seeds=None if reference_vector else similar_seeds,
-        reference_seeds=similar_seeds if reference_vector else None,
+        taste_seeds=taste_seeds,
+        reference_seeds=reference_seeds,
+        wildcard_seeds=wildcard_seeds,
         reference_artist_ids=reference_ids or None,
     )
 
@@ -232,7 +250,7 @@ async def run(
                 }
 
     candidates = [
-        _to_candidate(track, tags_by_artist, confidence_by_artist)
+        _to_candidate(track, tags_by_artist, confidence_by_artist, collection.source_by_track_id)
         for track in collection.tracks
     ]
 
@@ -267,4 +285,10 @@ async def run(
         # Prompt'un skora tek dokunma noktası etiketler; bu oran düşükken "prompt
         # önemsenmiyor" şikâyeti kaçınılmaz (2026-08-15 teşhisi). Loglanabilir olsun.
         metadata["tagged_candidate_ratio"] = round(tagged / len(candidates), 3)
+    metadata["allocations"] = dict(allocations)
+    distribution: dict[str, int] = {}
+    for scored in result.tracks:
+        distribution[scored.track.source_type] = distribution.get(scored.track.source_type, 0) + 1
+    # Deterministik okunabilirlik: anahtarlar sıralı.
+    metadata["final_source_distribution"] = dict(sorted(distribution.items()))
     return PipelineResult(playlist_items=items, metadata=metadata)

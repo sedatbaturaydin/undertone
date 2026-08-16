@@ -1,13 +1,12 @@
 {
   "version": 1,
-  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. Kaynaklar (kullanıcı tanımı 2026-08-15): (1) dinlediği sanatçıların katalogları, (2) kayıtlı şarkıları, (3) dinlediklerine BENZER sanatçıların parçaları (küresel cache'ten zevk-kosinüsüyle seçilen similar_artist_count tohum; genre'nin küresel popüler şarkılarını getiren eski genre: araması bu tanımın tersiydi ve kaldırıldı). search_limit tavanı 10: Spotify Şubat 2026 ölçümü (2026-08-15), üstü 400. similar_candidate_pool: etiket süzgecinden dönen cache satırı tavanı (savunma). Asama 3 (2026-08-16, V2 spec §9): discovery_ratio kaynak paylarini belirler — budget_anchors parcali-dogrusal interpolasyonla cagri kesirlerine cevrilir (spec oranlari aday sayisi ister; katalog ~8.75 vs arama 10 parca/cagri yakin oldugundan kesirler dogrudan cagriya uygulanir, bilincli yaklasiklama). reference_artist_max: referans katalog rezervi tavani (sanatci basina 1+albums_per_artist cagri). artist_catalog_call_share ve similar_call_share kaldirildi (Asama 3): paylar source_budget tahsisinden gelir.",
+  "description": "Aday üretiminin ağ bütçesi ve kaynak payları. Kaynaklar (kullanıcı tanımı 2026-08-15): (1) dinlediği sanatçıların katalogları, (2) kayıtlı şarkıları, (3) dinlediklerine BENZER sanatçıların parçaları (küresel cache'ten zevk-kosinüsüyle seçilen tohumlar; genre'nin küresel popüler şarkılarını getiren eski genre: araması bu tanımın tersiydi ve kaldırıldı). search_limit tavanı 10: Spotify Şubat 2026 ölçümü (2026-08-15), üstü 400. similar_candidate_pool: etiket süzgecinden dönen cache satırı tavanı (savunma). Asama 3 (2026-08-16, V2 spec §9): discovery_ratio kaynak paylarini belirler — budget_anchors parcali-dogrusal interpolasyonla cagri kesirlerine cevrilir (spec oranlari aday sayisi ister; katalog ~8.75 vs arama 10 parca/cagri yakin oldugundan kesirler dogrudan cagriya uygulanir, bilincli yaklasiklama). reference_artist_max: referans katalog rezervi tavani (sanatci basina 1+albums_per_artist cagri). artist_catalog_call_share ve similar_call_share kaldirildi (Asama 3): paylar source_budget tahsisinden gelir. similar_artist_count kaldirildi (Asama 3): tohum limitleri tahsisten gelir.",
   "max_spotify_calls": 59,
   "saved_call_share": 1,
   "max_artists": 12,
   "albums_per_artist": 3,
   "search_limit": 10,
   "fetch_concurrency": 5,
-  "similar_artist_count": 10,
   "similar_candidate_pool": 1000,
   "reference_artist_max": 2,
   "budget_anchors": {
