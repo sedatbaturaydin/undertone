@@ -1,0 +1,214 @@
+# Öneri Motoru — Güncel Durum
+
+> Yaşayan belge. Motorun **bugün ne yaptığını**, hangi ölçümlere dayandığını ve
+> neyin beklediğini tek yerde tutar. Tasarım gerekçeleri spec'lerde, adım adım
+> uygulama planlarda; burası ikisinin arasındaki "şu an neredeyiz" katmanı.
+>
+> Son güncelleme: 2026-08-17
+
+## 1. Bir bakışta
+
+| | |
+|---|---|
+| V2 migrasyonu | Aşama 1-6 tamamlandı, main'de |
+| LLM sanatçı betimlemesi | Mekanizma kuruldu, main'de, **varsayılan KAPALI** |
+| Test paketi | 733 geçiyor, 61 atlanıyor (`@requires_db` ve canlı problar) |
+| Tip denetimi | `uv run pyright` → 0 hata |
+| Bekleyen en büyük iş | Betimleme doldurmasının çalıştırılması (kullanıcı kararı, ~$2-3) |
+
+**İlgili belgeler**
+- `docs/superpowers/specs/2026-08-16-recommendation-engine-v2-design.md` — V2 tasarımı
+- `docs/superpowers/specs/2026-08-16-llm-sanatci-betimlemesi-design.md` — betimleme tasarımı
+- `docs/superpowers/plans/2026-08-16-recengine-v2-asama{1..6}.md` — aşama planları
+- `docs/superpowers/plans/2026-08-16-llm-sanatci-betimlemesi.md` — betimleme planı
+- `docs/ROADMAP.md` → "Kalibrasyon listesi" — Faz 6'ya bırakılan ayarlar
+
+## 2. Motor bugün nasıl çalışıyor
+
+### 2.1 İstek anlama (LLM intent)
+
+- **Genre yalnızca explicit.** Kullanıcı bir genre adı yazmadıysa `preferred_genres`
+  boş kalır. Ne mood/enerjiden ne de referans sanatçıdan genre çıkarılır — ikincisi
+  canlı golden koşusunda yakalandı: "bcnr sunglasses" isteğinde model
+  `[alternative, indie_rock]` uydurmuştu.
+- **Explicit / inferred ayrımı.** Modelin eklediği çağrışımlar parse anında 0.35 ile
+  iskontolanır; `PromptIntent.semantic_tags` düz `dict[str, float]` kalır.
+- **Negative semantics.** "ama dramatik olmasın" ifade edilebilir; ceza
+  `prompt_fit`'ten düşer (sert filtre değil) ve en güçlü negatif ağırlıkla ölçeklenir.
+- Ölü alanlar (`familiarity_ratio`, `contexts`) kaldırıldı; eski DB kayıtları
+  `extra='ignore'` ile parse olmaya devam eder.
+
+### 2.2 Aday havuzu
+
+`discovery_ratio` artık yalnızca sıralama sinyali değil, **havuzun kompozisyonunu**
+belirler. Saf bir bütçe hesaplayıcı (`generation/budget.py::source_budget`) 59 Spotify
+çağrısını altı kaynağa dağıtır:
+
+| Kaynak | Ne getirir |
+|---|---|
+| `user_artist_deep_cut` | Kullanıcının sanatçılarının albüm parçaları |
+| `user_saved` | Kayıtlı şarkılar |
+| `reference_artist` | Prompt'ta adı geçen sanatçının kataloğu (her rejimde rezervli, max 2 sanatçı) |
+| `reference_neighbor` | Referansa en yakın cache sanatçıları |
+| `taste_neighbor` | Zevk vektörüne en yakın cache sanatçıları |
+| `wildcard` | Prompt süzgecinden geçmiş ama zevke **en uzak** sanatçılar |
+
+Paylar `candidate_config.v1.json`'daki üç anchor arasında parçalı-doğrusal
+interpolasyonla hesaplanır (d=0: deep .60/komşu .30/wildcard .10; d=0.5:
+.35/.40/.25; d=1: .10/.45/.45). Her aday `source_type` etiketi taşır.
+
+### 2.3 Skorlama
+
+Dört bileşen (`recommendation/scoring.py`):
+
+```
+relevance = taste_fit + prompt_fit + novelty_fit  (+ reference_fit varsa)
+score     = max(0, relevance − uncertainty_penalty)
+```
+
+- **Ağırlıklar prompt gücüyle sürekli kayar** (sert eşik yok): taban
+  `taste .45 / prompt .40 / novelty .15`, güçlü uç `.25 / .60 / .15`; aradaki her
+  değer doğrusal karışım.
+- **`reference_fit` bağımsız** (pay 0.20, kalan bileşenler `(1−pay)` ile ölçeklenir).
+  Referans vektörü prompt'a **karışmaz** — "X gibi ama daha sakin" iki ayrı eksende
+  ifade edilebilsin diye.
+- **`artist_affinity` ve `recency` skorda YOK.** Affinity aday üretimini yönetmeye
+  devam ediyor; recency ileride current-taste kavramına taşınacak.
+- **Belirsizlik cezası additif**: `0.10 × (1 − tag_confidence)`, skordan çıkarılır ve
+  breakdown'da görünür.
+- **`novelty_fit` kaynak-farkındalıklı**: bilinen parça 0.0 → bilinen sanatçı 0.3 →
+  kaynak (`saved` 0.0, `deep_cut`/`reference_artist` 0.3, komşular 0.55,
+  `wildcard` 0.9) → etiketsiz kaynak 1.0.
+
+### 2.4 Seçim ve sıralama
+
+- **Kompozit MMR fazlalığı**: `0.65 × etiket benzerliği + 0.35 × aynı sanatçı`.
+- **Kotalar**: sanatçı başına 2, albüm başına 1 (kimlik `(artist_id, album_name)`,
+  `None` muaf).
+- **Kaynak tavanı**: tek `source_type` listenin `ceil(N × 0.6)`'sını aşamaz;
+  havuz tek kaynaklıysa tavan gevşetilir (liste kısalmaz) ve `source_cap_relaxed`
+  sayılır. `"unknown"` muaf.
+- **Kapsama takası**: eksik kalan nitelik en fazla 3 takasla kapatılır. Bir takas
+  ancak hedef etiketi artırıyor, skor kaybı ≤ 0.05, kotalar ve kaynak tavanı
+  korunuyor **ve toplam kapsama kötüleşmiyorsa** kabul edilir.
+- Sıralama (intensity eğrisi) seçimden ayrı; takas sıralama öncesi çalışır.
+
+### 2.5 Gözlemlenebilirlik
+
+Üretim logu şu alanları taşır: `allocations`, `final_source_distribution`,
+`coverage_swaps`, `coverage_deficit_before/after`, `artist_quota_skipped`,
+`album_quota_skipped`, `source_cap_relaxed`, `tagged_candidate_ratio`,
+`average_confidence`, `short_by`, `budget_exhausted`, `quota_exhausted`.
+
+## 3. Ölçümler (2026-08-16 canlı koşumu)
+
+Bu sayılar tahmin değil, gerçek veriden alındı.
+
+### 3.1 Cache çözünürlüğü — motorun asıl darboğazı
+
+| Ölçüm | Değer |
+|---|---|
+| Sanatçı | 22.354 |
+| **Farklı vektör** | **1.155** (vektör başına 19,4) |
+| Hiç etiketi olmayan | ~%23 |
+| Ayırt edici etiketi < 3 olan | 20.731 (%92,7) |
+
+Ayırt edici etiket sayısı dağılımı: 0 → 5.118, 1 → 13.087, 2 → 2.526, 3 → 974,
+4 → 397, 5+ → 252.
+
+**Sonuç:** Snail Mail, Slow Pulp, boygenius, Greenskeepers, Delta Sleep,
+Mecca Normal ve daha fazlası **birebir aynı vektöre** sahipti:
+`['indie_rock', 'driving', 'melancholic']`. Sebep `genre_priors.v1.json`:
+`"indie_rock": {"driving": 0.5, "melancholic": 0.3}` — mood etiketleri sanatçıdan
+değil **türden** türetiliyor. Motor bu sanatçıları ayırt edemiyordu; kullanıcının
+"alakasız şarkılar geliyor" şikâyetinin kök nedeni buydu.
+
+Yanlışlanan hipotez (kayda geçsin): "katalog genre konuşuyor, prompt mood konuşuyor"
+sanılmıştı — ölçüldü, yanlış. Etiketlerin %35'i mood ve sanatçıların %67'sinde en az
+bir mood etiketi var. Sorun kelime dağarcığı değil, **çözünürlük**.
+
+### 3.2 Bir üretimin anatomisi
+
+`clairo sis hissiyatlı şarkılar` isteğinde (467 aday, 59/59 çağrı, hata yok):
+
+| Kaynak | Toplanan | Listeye giren |
+|---|---|---|
+| `deep_cut` | 105 | **0** |
+| `wildcard` | 139 | **0** |
+| `reference_neighbor` | 88 | 11 |
+| `taste_neighbor` | 98 | 9 |
+| `user_saved` | 41 | 3 |
+| `reference_artist` | 34 | 2 |
+
+**Havuzun %52'si listeye hiç girmedi.** `wildcard` tanımı gereği zevke en uzak
+sanatçıları seçiyor, sonra `taste_fit` onları eliyor — kendi kendini yiyen bir kaynak.
+Kapsama takası tavanına dayandı (3 takas) ama eksiklik yalnızca 0.714 → 0.677'ye indi.
+
+Bu iki bulgu henüz **düzeltilmedi** (bkz. §5).
+
+## 4. Bekleyen: LLM betimleme doldurması
+
+Mekanizma main'de ve test edilmiş durumda, ama **hiç çalıştırılmadı**. Açmadan önce:
+
+1. Prod veritabanına `alembic upgrade head` (migration 0008)
+2. `.env`: `LLM_DESCRIBE_ENABLED=true`
+3. **Kontrol et:** `MUSICBRAINZ_CONTACT_EMAIL` boşsa işçi hiç kurulmaz ve verdiği
+   uyarı betimlemeden söz etmez — sessizce hiçbir şey olmaz. `METADATA_WORKER_ENABLED`
+   ve `DATABASE_URL` de gerekli.
+
+Hedef 20.731 sanatçı, 20'lik gruplar, günlük 2.000 tavanı → ~11 gün, ~$2-3.
+
+**Korumalar:** bilinirlik eşiği (model bilmiyorsa `low`/`unknown` der, etiket
+yazılmaz, negatif cache'e girer ve bir daha sorulmaz); boş-etiket koruması (kötü
+cevap iyi vektörü ezemez); günlük tavan; verimsiz-tur devre kesicisi (3 ardışık
+sonuçsuz tur → 900 sn soğuma — günlük tavan *damga* saydığı için yanıtsız turlar
+tavana yazılmıyordu, bu boşluğu kapatıyor).
+
+**Başarı ölçütü:** doldurma sonrası `apps/api/scripts/measure_resolution.py` tekrar
+koşulur. Hedef: farklı vektör sayısı 1.155'ten en az 3 katına çıksın; Snail Mail ile
+Greenskeepers'ın kosinüsü 1.0 olmaktan çıksın (canlı prob bunu şimdiden doğruladı:
+Snail Mail `familiarity=high`, kosinüs 0.0).
+
+## 5. Açık işler
+
+**Motor tarafı (düzeltilmedi, ölçüldü):**
+- `wildcard` sıfır verim veriyor — 139 aday, ~14 çağrı, listeye 0 parça. Ya
+  `novelty_fit` ağırlığı yetersiz ya da bu kaynak `discovery_ratio=0.5`'te
+  fonlanmamalı.
+- `deep_cut` de sıfır verdi (105 aday) — sebebi ayrıca incelenmeli.
+- Kapsama takası tavanına dayanıp eksikliği %5 kapatabildi; takas sayısı ya da
+  aday seçimi yeniden değerlendirilmeli.
+
+**Doğrulama:**
+- Taze hesapla uçtan uca canlı A/B (kullanıcı yapacak)
+- Wikidata süpürmesinin gözetimli ilk koşusunun **çıktısı** (bayrak açık, koşu
+  izlenmedi)
+- Deploy öncesi `OPENAI_LIVE=1` golden koşusu — LLM sözleşmesi değişti
+
+**Faz 6 kalibrasyonu** (ROADMAP'teki listeye ek):
+- `uncertainty.max_penalty = 0.10` **sıfır marjda**: 0.09 golden değişmezini kırıyor,
+  0.10 tam sınırda geçiyor. `mmr_pool_factor` gibi bir ayar oynarsa golden kırılır.
+- Novelty merdiveni değerleri, ağırlık setleri (renormalize edilip yuvarlandı; tam
+  değerler `scoring_config.v1.json` changelog'unda), `coverage.min_deficit 0.15`,
+  `max_relevance_drop 0.05`, `diversity.max_source_share 0.6`
+- `metadata.neutral_prompt_similarity` anahtar adı eski kökte (`_similarity`)
+
+**Ertelenen (veri yok):**
+- Parça düzeyi semantik veri — coverage ölçümü ve novelty'nin ince kademeleri buna
+  bağlı; `Artist/TrackSemanticProfile` model sınıfları ve feature-level confidence de
+  bu gelene kadar bekliyor
+- `COLLABORATOR` / `ERA_NEIGHBOR` / `USER_GRAPH` aday kaynakları
+- Taste cluster alt sistemi (spec §14) ve ona bağlı cluster-diversity kuralı
+
+## 6. Süreç notları
+
+- **Tip denetimi `uv run pyright` ile yapılır.** `.venv\Scripts\python.exe -m pyright`
+  venv'i çözemiyor ve ~141 hayalet hata üretiyor; bir oturum boyunca bu "baseline"
+  sanıldı. Doğru komut sıfır hata veriyor.
+- **Uygulama logları 2026-08-16'ya kadar hiçbir yere yazılmıyordu.** Projede logging
+  yapılandırması yoktu; uvicorn yalnızca kendi logger'larını kuruyor, kök logger
+  handler'sız kalıyordu. Yani Aşama 3-6 boyunca eklenen tüm teşhis çıktısı ölüydü.
+  `app/main.py::_configure_logging` bunu düzeltti.
+- **`@requires_db` testleri bu makinede atlanıyor** (`TEST_DATABASE_URL` yok) ama
+  CI'da koşuyor. Mevcut fixture `alembic downgrade base` çalıştırdığı için paylaşılan
+  dev veritabanına **yönlendirilmemeli** — 22 bin satırı yok eder.

@@ -869,14 +869,26 @@ ayarlanacak):**
 
 - `packages/domain-data/track_modifiers.v1.json` — sürüm sinyali deltaları
   (`acoustic`, `live`, `remix`, `instrumental`, `demo`) ve `confidence_penalty: 0.85`.
-- `packages/domain-data/candidate_config.v1.json` — `max_spotify_calls: 60`,
-  `max_artists: 14`, `albums_per_artist: 3`, `fetch_concurrency`. Kaynak payları
-  birbirine bağlı (bkz. Faz 4B bekleyen doğrulama).
+- `packages/domain-data/candidate_config.v1.json` — `max_spotify_calls: 59`,
+  `max_artists: 12`, `albums_per_artist: 3`, `fetch_concurrency`, `reference_artist_max`
+  ve `budget_anchors`. **Sabit kaynak payları kalktı** (V2 Aşama 3): paylar artık
+  `generation/budget.py::source_budget` içinde `discovery_ratio`'dan türetiliyor;
+  kalibre edilecek olan anchor tablosudur, tek tek paylar değil.
 - `scoring.py` — `neutral_prompt_similarity: 0.50`. Düşük sanatçı etiketi kapsamında
   (Wikidata hızlı yolu öncesi ölçülen ~%16) nötr sabit, etiketli-ama-prompt'a
   uymayan adayı **cezalandırırken** etiketsiz adayı büyük ölçüde **ödüllendiriyor** —
   hızlı yol + süpürme kapsamı yükselttikçe önem azalır ama gerçek dağılımla
-  kalibre edilmeli (spec: `2026-08-15-wikidata-hizli-yol-design.md` §1.3).
+  kalibre edilmeli (spec: `2026-08-15-wikidata-hizli-yol-design.md` §1.3). Not: bileşen
+  artık `prompt_fit`; anahtar adı eski kökte kaldı, yeniden adlandırma da bu turda.
+- **V2 sonrası eklenen kalibrasyon kalemleri** — `uncertainty.max_penalty: 0.10`
+  (SIFIR MARJ: 0.09 `test_untagged_tracks_do_not_dominate`'i kırıyor), `novelty`
+  merdiveni, `weights`/`weights_strong_intent` uçları, `coverage.min_deficit: 0.15`,
+  `coverage.max_relevance_drop: 0.05`, `diversity.max_source_share: 0.6`,
+  `diversity.redundancy` (0.65/0.35). Tam liste ve gerekçeler:
+  `docs/ONERI_MOTORU_DURUM.md` §5.
+- **Ölçüldü ama düzeltilmedi (2026-08-16 canlı koşumu):** `wildcard` kaynağı 139 aday
+  üretip listeye **0** parça verdi (~14 çağrı boşa); `deep_cut` de 105 adayla 0 verdi.
+  Havuzun %52'si kullanılmıyor. Ayrıntı: `docs/ONERI_MOTORU_DURUM.md` §3.2.
 - **Benzer-sanatçı tohumlarında ün sinyali yok.** Aday kaynağı (kullanıcı tanımı
   2026-08-15: "dinlediğine benzer sanatçılardan") cache'i etiketle süzüp zevk
   kosinüsüyle sıralıyor; ün vekili yalnızca `confidence`. Süpürme, Wikidata sitelink
