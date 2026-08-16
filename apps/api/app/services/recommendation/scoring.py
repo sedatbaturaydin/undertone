@@ -94,13 +94,21 @@ def prompt_fit(track: CandidateTrack, intent: PromptIntent) -> float:
 
 
 def novelty_fit(track: CandidateTrack, profile: UserProfile, intent: PromptIntent) -> float:
-    """Üç kademeli yenilik: parça biliniyor (0), sanatçı tanıdık (0.5), ikisi de yeni (1)."""
+    """Kaynak-farkındalıklı yenilik merdiveni (V2 spec §16'nın kurulabilir hali).
+
+    Sıra önemli: bilinen parça/sanatçı kaynaktan önce konuşur — kullanıcının zaten
+    dinlediği şey hangi kaynaktan gelirse gelsin yeni değildir. Sonrası aday
+    kaynağının işi: komşular 0.55, wildcard 0.9. Etiketlenmemiş kaynak ("unknown",
+    eski yol/test kurulumları) 1.0'a düşer — Aşama 3 öncesi "ikisi de yeni"
+    davranışının aynısı, eski kurulum sessizce farklı skorlanmaz.
+    """
+    config = scoring_config()["novelty"]
     if track.provider_track_id in profile.known_track_ids:
-        novelty = 0.0
+        novelty = float(config["known_track"])
     elif track.artist_id in profile.known_artist_ids:
-        novelty = 0.5
+        novelty = float(config["known_artist"])
     else:
-        novelty = 1.0
+        novelty = float(config["by_source"].get(track.source_type, config["unknown_source"]))
     return 1.0 - abs(intent.discovery_ratio - novelty)
 
 

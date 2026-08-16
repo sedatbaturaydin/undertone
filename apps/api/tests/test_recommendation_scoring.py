@@ -45,6 +45,7 @@ def track(
     artist_name: str = "Sanatçı Bir",
     tags: dict[str, float] | None = None,
     confidence: float = 1.0,
+    source: str = "unknown",
 ) -> CandidateTrack:
     return CandidateTrack(
         provider_track_id=track_id,
@@ -53,6 +54,7 @@ def track(
         artist_name=artist_name,
         tags={"melancholic": 1.0, "calm": 0.5} if tags is None else tags,
         tag_confidence=confidence,
+        source_type=source,
     )
 
 
@@ -172,23 +174,47 @@ def test_preferred_genres_strengthen_the_prompt_vector() -> None:
 
 
 @pytest.mark.parametrize(
-    ("track_id", "artist_id", "beklenen_yenilik"),
+    ("track_id", "artist_id", "source", "beklenen_yenilik"),
     [
-        ("t1", "a1", 0.0),      # parça biliniyor
-        ("yeni", "a1", 0.5),    # parça yeni, sanatçı tanıdık
-        ("yeni", "hic", 1.0),   # ikisi de yeni
+        ("t1", "a1", "unknown", 0.0),                 # parça biliniyor -> kaynak önemsiz
+        ("yeni", "a1", "wildcard", 0.3),              # sanatçı tanıdık -> kaynak önemsiz
+        ("yeni", "hic", "user_saved", 0.0),
+        ("yeni", "hic", "user_artist_deep_cut", 0.3),
+        ("yeni", "hic", "reference_artist", 0.3),
+        ("yeni", "hic", "reference_neighbor", 0.55),
+        ("yeni", "hic", "taste_neighbor", 0.55),
+        ("yeni", "hic", "wildcard", 0.9),
+        ("yeni", "hic", "unknown", 1.0),              # etiketsiz kaynak: eski davranış
     ],
 )
-def test_novelty_fit_three_tiers(track_id, artist_id, beklenen_yenilik) -> None:
-    """discovery_ratio ile yeniliğin farkı ne kadar azsa skor o kadar yüksek."""
-    candidate = track(track_id=track_id, artist_id=artist_id)
+def test_novelty_ladder(track_id, artist_id, source, beklenen_yenilik) -> None:
+    """V2 spec §16'nın kurulabilir merdiveni: bilinen parça/sanatçı kaynaktan önce
+    gelir; sonrası kaynak etiketi. discovery_ratio == yenilik iken skor tam 1.0."""
+    candidate = CandidateTrack(
+        provider_track_id=track_id, name="P", artist_id=artist_id, artist_name="A",
+        source_type=source, tags={"melancholic": 1.0}, tag_confidence=1.0,
+    )
 
     tam_uyum = novelty_fit(candidate, PROFILE, intent(discovery_ratio=beklenen_yenilik))
-    zit = novelty_fit(candidate, PROFILE, intent(discovery_ratio=1.0 - beklenen_yenilik))
 
     assert tam_uyum == pytest.approx(1.0)
-    if beklenen_yenilik != 0.5:
-        assert zit < tam_uyum
+
+
+def test_high_discovery_prefers_wildcard_source() -> None:
+    """Aynı etiketli iki aday: yüksek keşif isteğinde wildcard, zevk-komşusunu geçmeli —
+    novelty artık source_type'ı gerçekten tüketiyor (Aşama 3'ün açtığı veri)."""
+    ortak = {"melancholic": 1.0}
+    wild = CandidateTrack(
+        provider_track_id="w", name="W", artist_id="w1", artist_name="W",
+        source_type="wildcard", tags=ortak, tag_confidence=1.0,
+    )
+    komsu = CandidateTrack(
+        provider_track_id="k", name="K", artist_id="k1", artist_name="K",
+        source_type="taste_neighbor", tags=ortak, tag_confidence=1.0,
+    )
+    istek = intent(discovery_ratio=0.9)
+
+    assert score_track(wild, PROFILE, istek).score > score_track(komsu, PROFILE, istek).score
 
 
 # --- Birleştirme ---------------------------------------------------------------------
@@ -295,8 +321,8 @@ def test_full_strength_intent_reaches_strong_weight_set() -> None:
 
 def test_weight_blend_shifts_between_taste_and_prompt() -> None:
     """Zayıf istekte (0.1) zevk tarafı, tam güçte (1.0) prompt tarafı kazanmalı.
-    Elle doğrulanmış (plan kararı 1'in setleriyle): s=0.1'de taste adayı ~0.43 vs
-    prompt adayı ~0.37; s=1.0'da ~0.31 vs ~0.50."""
+    Elle doğrulanmış (plan kararı 1'in setleriyle): s=0.1'de taste adayı ~0.40 vs
+    prompt adayı ~0.37; s=1.0'da ~0.28 vs ~0.50."""
     profile = UserProfile(
         taste_vector={"slowcore": 1.0},
         artist_tag_vectors={},
