@@ -12,7 +12,11 @@ from app.services.recommendation.models import CandidateTrack, ScoredTrack
 
 
 def scored(
-    track_id: str, artist_id: str, score: float, tags: dict[str, float] | None = None
+    track_id: str,
+    artist_id: str,
+    score: float,
+    tags: dict[str, float] | None = None,
+    album: str | None = None,
 ) -> ScoredTrack:
     return ScoredTrack(
         track=CandidateTrack(
@@ -20,6 +24,7 @@ def scored(
             name=f"Parça {track_id}",
             artist_id=artist_id,
             artist_name=f"Sanatçı {artist_id}",
+            album_name=album,
             tags=tags if tags is not None else {"calm": 1.0},
             tag_confidence=1.0,
         ),
@@ -151,3 +156,51 @@ def test_low_score_flood_is_cut_before_mmr() -> None:
     picked, _ = select_diverse(good + junk, 5, mmr_lambda=0.72)
 
     assert all(s.track.provider_track_id.startswith("iyi") for s in picked)
+
+
+def test_same_artist_redundancy_penalizes_second_pick() -> None:
+    """V2 spec §19: fazlalık yalnızca etiket benzerliği değil — aynı sanatçının
+    ETIKETI FARKLI ikinci parçası da ceza yer. Eski salt-kosinüs formülünde A1b
+    (cos=0, ceza 0) B'yi geçiyordu; kompozitte same_artist terimi (0.35) onu
+    B'nin altına iter. Elle: A1b = .72×.89 − .28×.35 = .5428 < B = .72×.76 = .5472."""
+    a1a = scored("a1a", "sanatci1", 0.90, {"slowcore": 1.0})
+    a1b = scored("a1b", "sanatci1", 0.89, {"metal": 1.0})
+    b = scored("b", "sanatci2", 0.76, {"ambient": 1.0})
+
+    selected, _ = select_diverse([a1a, a1b, b], 2)
+
+    assert [s.track.provider_track_id for s in selected] == ["a1a", "b"]
+
+
+def test_album_quota_allows_one_track_per_album() -> None:
+    """V2 spec §20: aynı albümden en fazla 1 parça. Sanatçı kotası (2) izin verse de
+    aynı albümün ikinci parçası elenir; farklı albümden olan girer."""
+    x1 = scored("x1", "sanatci1", 0.90, {"slowcore": 1.0}, album="Albüm X")
+    x2 = scored("x2", "sanatci1", 0.89, {"ambient": 1.0}, album="Albüm X")
+    y1 = scored("y1", "sanatci1", 0.50, {"metal": 1.0}, album="Albüm Y")
+
+    selected, counts = select_diverse([x1, x2, y1], 2)
+
+    assert [s.track.provider_track_id for s in selected] == ["x1", "y1"]
+    assert counts["album_quota_skipped"] == 1
+
+
+def test_album_quota_is_scoped_to_artist() -> None:
+    """Plan kararı 2: albüm kimliği (artist_id, album_name) — derleme adı çakışan
+    iki farklı sanatçı birbirini bloklamaz."""
+    a = scored("a", "sanatci1", 0.9, {"slowcore": 1.0}, album="Greatest Hits")
+    b = scored("b", "sanatci2", 0.8, {"ambient": 1.0}, album="Greatest Hits")
+
+    selected, _ = select_diverse([a, b], 2)
+
+    assert len(selected) == 2
+
+
+def test_albumless_tracks_are_exempt_from_album_quota() -> None:
+    """album_name=None kota-muaf: kimlik kanıtlanamaz, parça cezalandırılmaz."""
+    a = scored("a", "sanatci1", 0.9, {"slowcore": 1.0})
+    b = scored("b", "sanatci1", 0.8, {"ambient": 1.0})
+
+    selected, _ = select_diverse([a, b], 2)
+
+    assert len(selected) == 2
