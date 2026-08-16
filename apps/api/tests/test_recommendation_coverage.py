@@ -242,6 +242,26 @@ def test_swap_allowed_when_same_source_as_victim_even_at_cap() -> None:
     assert "tn1" not in [i.track.provider_track_id for i in result]
 
 
+def test_swap_rejected_when_it_worsens_total_deficit() -> None:
+    """Post-review fix: hedef etiketi artıran aday BAŞKA bir istenen etiketi
+    çökertirse toplam eksiklik yükselir — spec §22 "coverage'ı artıran track
+    ara" der, kabul ölçütü TEK etiket değil TOPLAMdır. Aday `intimate`'i
+    0.0 -> 0.5'e çıkarır (hedef etiket koşulunu ve skor eşiğini geçer) ama
+    `melancholic` ve `atmospheric`'i sıfırlar; toplam eksiklik düşmek yerine
+    ciddi artar, bu yüzden takas reddedilmeli."""
+    playlist = [
+        item("victim", {"melancholic": 0.8, "intimate": 0.0, "atmospheric": 0.8}, score=0.5),
+    ]
+    pool = [
+        item("aday", {"melancholic": 0.0, "intimate": 0.5, "atmospheric": 0.0}, score=0.48),
+    ]
+
+    result, swaps = apply_coverage_swaps(playlist, pool, intent())
+
+    assert swaps == 0
+    assert [i.track.provider_track_id for i in result] == ["victim"]
+
+
 def test_weakest_coverage_triggers_at_exact_threshold() -> None:
     """Fix 3b: eşitlik dahil (>=) — eksiklik tam min_deficit'e eşitse de takas
     tetiklenmeli, yalnızca eşiği KESİN AŞANLARDA değil."""

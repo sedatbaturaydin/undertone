@@ -112,7 +112,10 @@ def apply_coverage_swaps(
     MMR sonrası, sıralama öncesi çalışır. Uzunluk korunur: her takas bir parça
     çıkarıp bir parça koyar. Kabul koşulları — (1) eksiklik eşiği aşıyor,
     (2) aday hedef etiketi kurbandan fazla taşıyor, (3) skor kaybı sınırın
-    altında, (4) sanatçı/albüm kotaları takas sonrası da sağlanıyor.
+    altında, (4) sanatçı/albüm/kaynak kotaları takas sonrası da sağlanıyor,
+    (5) TOPLAM eksiklik (tüm istenen etiketler) takas sonrası artmıyor — hedef
+    etiketi artıran aday başka bir istenen etiketi düşürebilir, spec §22
+    "coverage'ı artıran track ara" der; tek etiket değil toplam ölçülür.
 
     Determinizm: kurban (skor, id), aday (-hedef değer, -skor, id) ile seçilir.
     """
@@ -148,6 +151,13 @@ def apply_coverage_swaps(
                 item.track.provider_track_id,
             ),
         )
+        # Toplam eksiklik referansı: hedef etiketi artıran aday BAŞKA bir istenen
+        # etiketi düşürebilir (tags sanatçı-düzeyinde tek vektör — spec §7 kod
+        # gerçeği notu — yani bir etikette kazanç başka etikette kayıp demek
+        # olabilir). Spec §22 "coverage'ı artıran track ara" der; kabul ölçütü
+        # bu yüzden TEK etiket değil TOPLAM eksikliktir.
+        total_deficit_before = sum(coverage_deficits(current, intent).values())
+
         # Aday: hedef etiketi en çok taşıyan, sonra en yüksek skorlu.
         candidates = [
             item
@@ -155,6 +165,11 @@ def apply_coverage_swaps(
             if item.track.tags.get(tag, 0.0) > victim.track.tags.get(tag, 0.0)
             and victim.score - item.score <= max_drop
             and _quota_ok(item, current, victim, diversity_config, source_cap)
+            and sum(
+                coverage_deficits(
+                    [item if slot is victim else slot for slot in current], intent
+                ).values()
+            ) <= total_deficit_before
         ]
         if not candidates:
             break
