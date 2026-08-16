@@ -397,17 +397,30 @@ def test_reference_artist_steers_intent_and_seeds() -> None:
 
 
 def test_high_discovery_searches_wildcard_seeds() -> None:
-    """Yüksek keşif isteğinde zevke uzak cache sanatçısı da aranmalı (V2 spec §10)."""
+    """Yüksek keşif isteğinde zevke uzak cache sanatçısı da aranmalı (V2 spec §10).
+
+    Havuz taste_neighbor limitini (26) aşacak kadar büyük (28) olmalı: küçük havuzda
+    taste her şeyi yutar ve test wildcard kaldırılsa da geçerdi (inceleme bulgusu,
+    bkz. RED kanıtı fix report'ta) — 27 zevke yakın + 1 zevke uzak sanatçıyla uzak
+    olan yalnızca wildcard payı (24) üzerinden erişilebilir kılınıyor.
+    """
     intent = INTENT.model_copy(update={"discovery_ratio": 0.9})
 
     class PoolRepo(FakeArtistRepo):
         async def artists_matching_tags(self, provider: str, tags: list, *, limit: int):
-            return [
-                CachedArtist(provider_artist_id="p-yakin", name="Zevke Yakın",
-                             tags={"indie_folk": 1.0, "melancholic": 0.8}),
-                CachedArtist(provider_artist_id="p-uzak", name="Zevke Uzak",
-                             tags={"melancholic": 0.9, "metal": 1.0}),
+            close = [
+                CachedArtist(
+                    provider_artist_id=f"p-yakin-{i:02d}",
+                    name=f"Zevke Yakın {i:02d}",
+                    tags={"indie_folk": 1.0, "melancholic": round(0.5 + i * 0.01, 2)},
+                )
+                for i in range(27)
             ]
+            far = CachedArtist(
+                provider_artist_id="p-uzak", name="Zevke Uzak",
+                tags={"melancholic": 0.9, "metal": 1.0},
+            )
+            return [*close, far]
 
     class SearchLog(FakeCatalog):
         def __init__(self) -> None:
