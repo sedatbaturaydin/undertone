@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "Kontrollü semantik tag ontolojisi. prompt_similarity ve taste_similarity yalnızca buradaki canonical tag'leri kullanır. Bilinmeyen tag'ler tag_aliases.v2.json ile eşlenir; eşlenemeyenler ham haliyle saklanır ve sayılır, sessizce 'other'a düşürülmez.",
+  "description": "Kontrollü semantik tag ontolojisi. prompt_fit ve taste_fit yalnızca buradaki canonical tag'leri kullanır. Bilinmeyen tag'ler tag_aliases.v2.json ile eşlenir; eşlenemeyenler ham haliyle saklanır ve sayılır, sessizce 'other'a düşürülmez.",
   "changes_from_v1": "genre boyutu 14'ten 30'a çıkarıldı. Gerekçe: 2C kapsam ölçümünde 38 parçalık örneklem 77 farklı Wikidata genre etiketi verdi ve v1'in listesi hem uzun kuyruğu hem Türkçe müziği karşılamıyordu (folk, shoegaze, psychedelic_rock, soul, blues, country karşılıksızdı). mood, energy ve context boyutlarına dokunulmadı; onlar prompt tarafının uzayı.",
   "dimensions": {
     "mood": [

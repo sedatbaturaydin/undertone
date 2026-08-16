@@ -1,6 +1,6 @@
 """PromptIntent şeması ve deterministik fallback.
 
-Fallback'in şekli bir sözleşme: `semantic_tags` boş kalmalı ki `prompt_similarity`
+Fallback'in şekli bir sözleşme: `semantic_tags` boş kalmalı ki `prompt_fit`
 nötr skora düşsün (MVP §8.6), ve `source` işareti olmadan MVP §11'in "LLM parse hata
 oranı" metriği ölçülemez.
 """

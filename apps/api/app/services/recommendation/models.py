@@ -16,8 +16,8 @@ class CandidateTrack:
 
     `tags` **sanatçı düzeyinde**: 2C yalnızca sanatçı zenginleştirmesi yapıyor, yani
     aynı sanatçının sakin ve sert parçası aynı semantik vektörü taşıyor. Gerçek bir
-    hassasiyet kaybı; telafisi artist_affinity / discovery_fit / recency_relevance'ın
-    parça düzeyinde çalışması (spec §4).
+    hassasiyet kaybı; telafisi novelty_fit'in parça düzeyinde, affinity'nin ise aday
+    üretiminde çalışması (spec §4).
     """
 
     provider_track_id: str
@@ -40,8 +40,6 @@ class UserProfile:
     artist_affinity: dict[str, float] = field(default_factory=dict)
     # nearest_artist_similarity için: sanatçı -> etiket vektörü
     artist_tag_vectors: dict[str, dict[str, float]] = field(default_factory=dict)
-    recent_artist_weight: dict[str, float] = field(default_factory=dict)
-    all_time_artist_weight: dict[str, float] = field(default_factory=dict)
     known_track_ids: frozenset[str] = frozenset()
     known_artist_ids: frozenset[str] = frozenset()
 

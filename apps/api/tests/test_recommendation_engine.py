@@ -48,8 +48,6 @@ PROFILE = UserProfile(
     taste_vector={"calm": 1.0},
     artist_affinity={"a0": 1.0},
     artist_tag_vectors={"a0": {"calm": 1.0}},
-    recent_artist_weight={"a0": 1.0},
-    all_time_artist_weight={"a0": 1.0},
     known_track_ids=frozenset({"t0"}),
     known_artist_ids=frozenset({"a0"}),
 )
@@ -178,10 +176,4 @@ def test_components_survive_to_the_result() -> None:
     """Skorun neden o olduğu görünmezse kalibrasyon yapılamaz."""
     result = generate_playlist(request([candidate("t1", "a1")], length=1))
 
-    assert set(result.tracks[0].components) == {
-        "taste_similarity",
-        "prompt_similarity",
-        "artist_affinity",
-        "recency_relevance",
-        "discovery_fit",
-    }
+    assert set(result.tracks[0].components) == {"taste_fit", "prompt_fit", "novelty_fit"}

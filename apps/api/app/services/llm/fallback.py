@@ -2,7 +2,7 @@
 
 Üç yol buraya düşer: sağlayıcı hatası/zaman aşımı (retry sonrası), şema ihlali,
 anahtar yokluğu. Üretim akışı LLM yüzünden düşmez (MVP §8.10): nötr intent'le devam
-eder. `semantic_tags` bilinçli boş — prompt_similarity nötr skora düşsün (MVP §8.6).
+eder. `semantic_tags` bilinçli boş — prompt_fit nötr skora düşsün (MVP §8.6).
 """
 
 from __future__ import annotations
