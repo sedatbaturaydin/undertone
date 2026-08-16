@@ -1,9 +1,9 @@
 """Dört skor bileşeni (taste_fit, prompt_fit, reference_fit, novelty_fit), sert
-filtreler ve confidence cezası.
+filtreler ve toplamsal belirsizlik cezası.
 
 Her bileşen izole sınanıyor: kalibrasyonda (Faz 6) hangisinin kaydığını görebilmek
-için. Etiketsiz parçanın çifte cezası (§1.7) özellikle sabitleniyor — sessizce
-bozulabilecek bir kural.
+için. Belirsizlik cezasının toplamsal doğası (V2 spec §17) özellikle sabitleniyor —
+eski çarpan rejiminin sessizce geri sızmasına karşı.
 """
 
 from __future__ import annotations
@@ -248,9 +248,19 @@ def test_uncertainty_penalty_is_additive_and_capped() -> None:
     assert dusuk.score == pytest.approx(yuksek.score - max_penalty)
 
 
+def test_novelty_by_source_covers_every_candidate_source() -> None:
+    """Yeni bir CandidateSource üyesi config'e eklenmeden sessizce 1.0 (azami yenilik)
+    skorlanırdı; bu bekçi o sessizliği gürültülü kırılıma çevirir."""
+    from app.services.generation.budget import CandidateSource
+
+    assert set(scoring_config()["novelty"]["by_source"]) == {
+        member.value for member in CandidateSource
+    }
+
+
 def test_score_never_goes_negative() -> None:
-    """max(0, ...) savunma sınırı: tavan (0.08) pratikte nötr prompt tabanının
-    (0.5×ağırlık) altında kalır ama sınır yine de sabitlenmeli."""
+    """max(0, ...) savunma sınırı: kalibre tavan (config `uncertainty.max_penalty`)
+    pratikte nötr prompt tabanının altında kalır ama sınır yine de sabitlenmeli."""
     bos = CandidateTrack(
         provider_track_id="b1", name="Boş", artist_id="hic", artist_name="Hiç",
         tags={}, tag_confidence=0.0,
