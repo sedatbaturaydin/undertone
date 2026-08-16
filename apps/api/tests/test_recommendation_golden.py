@@ -180,14 +180,29 @@ def test_excluded_artist_never_appears() -> None:
 
 
 def test_negative_semantics_change_ranking_in_engine() -> None:
-    """Sert istek + "metal olmasın": metal parçalar listenin önünden çekilmeli."""
-    base = run(make_intent(semantic_tags={"aggressive": 0.8}))
+    """Sert istek + "metal olmasın": metal parçalar listenin başından çekilmeli.
+
+    Eğri kasıtlı olarak flat/yüksek (0.85 sabit): varsayılan gradual_rise(0.3->0.6)
+    kullanılsaydı metal'in track_intensity'si (~0.92) eğrinin ulaştığı en yüksek
+    hedeften zaten uzak kalır, `sequence()` onu skorlamadan BAĞIMSIZ olarak listenin
+    kuyruğuna iterdi — iddia hiçbir şey kanıtlamazdı (negatif hiç uygulanmasa bile
+    geçerdi; ilk incelemede tam da bu tespit edildi). Flat/yüksek eğride metal'in
+    intensity'si hedefe zaten yakın, yani başta kalışı/çekilişi yalnızca
+    prompt_similarity'deki negatif cezaya bağlı.
+    """
+    curve = IntensityCurve(start=0.85, end=0.85, shape=IntensityShape.flat)
+    base = run(make_intent(semantic_tags={"aggressive": 0.8}, intensity_curve=curve))
     negated = run(
-        make_intent(semantic_tags={"aggressive": 0.8}, negative_semantics={"metal": 1.0})
+        make_intent(
+            semantic_tags={"aggressive": 0.8},
+            negative_semantics={"metal": 1.0},
+            intensity_curve=curve,
+        )
     )
 
-    assert {"metal1", "metal2"} & set(base)
+    assert {"metal1", "metal2"} & set(base[:4])
     assert not ({"metal1", "metal2"} & set(negated[:4]))
+    assert negated != base
 
 
 def test_artist_quota_holds_on_real_shaped_data() -> None:
