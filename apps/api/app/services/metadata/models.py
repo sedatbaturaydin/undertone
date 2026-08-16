@@ -33,11 +33,16 @@ class TagSource(StrEnum):
     """Etiketin gözlenmiş mi türetilmiş mi olduğu.
 
     `MVP §8.4`'ün örnek JSON'unda da bu ayrım var. Faz 4 skorlamada gerçek etiketle
-    tahmini ayırt edebilsin diye taşınıyor.
+    tahmini ayırt edebilsin diye taşınıyor. `llm` kaynağı Faz 4 sonrası eklendi:
+    genre_priors'ın tüm türdaşlara aynı vektörü vermesi ölçüldü (22.354 sanatçı →
+    1.082 vektör).
     """
 
     wikidata = "wikidata"
     derived = "derived"
+    # 2026-08-16: sanatçıya özgü mood/energy betimlemesi. `derived`den farkı, tahminin
+    # türden değil sanatçının kendisinden gelmesi (spec: llm-sanatci-betimlemesi §5).
+    llm = "llm"
 
 
 @dataclass(frozen=True)
