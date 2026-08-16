@@ -147,7 +147,7 @@ def to_artist_descriptions(
 
     results: list[ArtistDescription] = []
     seen: set[str] = set()
-    for entry in raw.get("artists", []) if isinstance(raw, dict) else []:
+    for entry in (raw.get("artists") or []) if isinstance(raw, dict) else []:
         if not isinstance(entry, dict):
             continue
         mbid = str(entry.get("mbid", ""))
@@ -157,7 +157,7 @@ def to_artist_descriptions(
         familiarity = str(entry.get("familiarity", "unknown"))
         if familiarity not in _FAMILIARITY_LEVELS:
             familiarity = "unknown"
-        rationale = str(entry.get("rationale", ""))[:500]
+        rationale = str(entry.get("rationale") or "")[:500]
 
         tags: list[Tag] = []
         if familiarity in WRITES_TAGS:
@@ -181,7 +181,7 @@ def to_artist_descriptions(
                 familiarity=familiarity,
                 rationale=rationale,
                 tags=tags,
-                raw=entry if isinstance(entry, dict) else {},
+                raw=entry,
             )
         )
     return results

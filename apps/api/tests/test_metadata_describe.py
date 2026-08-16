@@ -171,6 +171,15 @@ def test_is_low_resolution_counts_only_distinctive_tags() -> None:
     assert is_low_resolution([], min_distinct=3) is True
 
 
+def test_malformed_payloads_return_empty_instead_of_raising() -> None:
+    """Bozuk model çıktısı istisna fırlatmamalı: bu fonksiyonun varlık sebebi o.
+
+    `{"artists": null}` ayrı bir vaka — sözlükte anahtar VAR, değeri null; `.get`'in
+    varsayılanı yalnızca anahtar YOKKEN devreye girer (inceleme bulgusu)."""
+    for payload in ({"artists": None}, {}, {"artists": []}, {"artists": "metin"}):
+        assert to_artist_descriptions(payload, requested={"m-1": "X"}) == [], payload
+
+
 def test_llm_tags_count_as_distinctive() -> None:
     """Betimlenmiş sanatçı bir daha hedef olmamalı."""
     described = [
