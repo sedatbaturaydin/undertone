@@ -38,8 +38,11 @@ export const useAuth = create<AuthState>((set) => ({
     if (error) throw error;
   },
 
+  // Kardeşleriyle aynı sözleşme: hata sessizce yutulmaz. Bu kontrol eksikken
+  // başarısız bir çıkış ekranda hiçbir iz bırakmıyordu (2026-08-20).
   signOut: async () => {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
   },
 }));
 

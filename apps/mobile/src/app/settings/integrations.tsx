@@ -145,6 +145,24 @@ export default function IntegrationsScreen() {
 
   const status = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
 
+  /**
+   * Çıkış YÖNLENDİRME YAPMAK ZORUNDA: `!session` durumunda `/login`'e atan tek
+   * ekran `index.tsx` ve kullanıcı çıkışı buradan yapıyor. Yönlendirme olmadan
+   * oturum kapanıyor ama ekran yerinde kalıyordu — buton "çalışmıyor" görünüyordu
+   * (2026-08-20, "Çıkış yap" prompt ekranından buraya taşındığında doğdu).
+   *
+   * Cache de burada temizleniyor: `queryClient` kullanıcıdan bağımsız tek bir
+   * singleton, temizlenmezse sonraki kullanıcı önceki kullanıcının verisini
+   * `staleTime` boyunca görüyor.
+   */
+  const leave = useMutation({
+    mutationFn: signOut,
+    onSuccess: () => {
+      queryClient.clear();
+      router.replace('/login');
+    },
+  });
+
   const connect = useMutation({
     mutationFn: connectSpotify,
     onSuccess: (next) => {
@@ -371,7 +389,17 @@ export default function IntegrationsScreen() {
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Button variant="outline" label="Çıkış yap" onPress={() => void signOut()} />
+        <Button
+          variant="outline"
+          label={leave.isPending ? 'Çıkılıyor…' : 'Çıkış yap'}
+          disabled={leave.isPending}
+          onPress={() => leave.mutate()}
+        />
+        {leave.isError && (
+          <Text style={[type.small, { color: palette.danger }]}>
+            Çıkış yapılamadı, tekrar dene.
+          </Text>
+        )}
       </ScrollView>
     </View>
   );
