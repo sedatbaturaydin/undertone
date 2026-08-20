@@ -67,12 +67,17 @@ export const type = {
     fontSize: 11,
     lineHeight: 16,
   },
-  /** "UNDERTONE", "ÜRETİLİYOR", "RUH HÂLİ EŞLEŞTİRİLİYOR" */
+  /**
+   * "UNDERTONE", "ÜRETİLİYOR", "RUH HÂLİ EŞLEŞTİRİLİYOR".
+   *
+   * `textTransform: 'uppercase'` KASITLA YOK: İngilizce kuralı uyguluyor ve Türkçe
+   * "i"yi noktasız "I" yapıyor ("ÜRETILIYOR"). Çeviriyi `Overline` bileşeni
+   * `upperTr` ile yapıyor.
+   */
   overline: {
     fontSize: 11,
     lineHeight: 16,
     fontWeight: '500',
     letterSpacing: 3,
-    textTransform: 'uppercase',
   },
 } as const satisfies Record<string, TextStyle>;

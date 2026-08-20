@@ -57,7 +57,8 @@ export function Gradient({ origin = 'top' }: { origin?: GradientOrigin }) {
 
   return (
     // pointerEvents: zemin dokunmayı yutmamalı, altındaki kartlar basılabilir kalmalı.
-    <View style={styles.root} pointerEvents="none" accessible={false}>
+    // `props.pointerEvents` RN 0.86'da deprecated; stil üzerinden veriliyor.
+    <View style={styles.root} accessible={false}>
       {layers.map((layer, index) => (
         <LinearGradient
           key={index}
@@ -78,6 +79,6 @@ export function Gradient({ origin = 'top' }: { origin?: GradientOrigin }) {
 const fill = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const;
 
 const styles = StyleSheet.create({
-  root: fill,
+  root: { ...fill, pointerEvents: 'none' },
   layer: fill,
 });

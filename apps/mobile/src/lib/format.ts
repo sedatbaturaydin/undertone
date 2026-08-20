@@ -5,6 +5,22 @@
  * Faz 6'da kurulacak; o zaman test edilebilecek mantık burada toplanıyor.
  */
 
+/**
+ * Türkçe büyük harf çevirisi.
+ *
+ * CSS `text-transform: uppercase` ve `String.toUpperCase()` İngilizce kuralını
+ * uyguluyor: "üretiliyor" → "ÜRETILIYOR" (noktasız I). Spec §3.4 overline'ları
+ * "ÜRETİLİYOR" ve "RUH HÂLİ EŞLEŞTİRİLİYOR" olarak yazıyor, yani noktalı İ şart.
+ *
+ * `toLocaleUpperCase('tr')` doğru sonucu verir ama Hermes'in Intl kapsamı platforma
+ * göre değişiyor ve eksik olduğunda sessizce İngilizce'ye düşüyor. Tek istisna olan
+ * `i → İ` eşlemesi elle yapılıp gerisi standart çeviriye bırakılıyor: `ı → I` zaten
+ * doğru, `â → Â` de öyle.
+ */
+export function upperTr(value: string): string {
+  return value.replace(/i/g, 'İ').toUpperCase();
+}
+
 /** Bir öğenin süre alanı; `PlaylistItem`'ın ilgilendiğimiz tek parçası. */
 export interface HasDuration {
   duration_ms: number | null;
