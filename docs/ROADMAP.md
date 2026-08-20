@@ -849,6 +849,20 @@ doğrudan kanıtı.
 
 **Bu faza gelen tablo:** `user_feedback`.
 
+**Bilinen hata — kullanıcılar arası cache sızıntısı (2026-08-20, düzeltilmedi):**
+Oturum değiştiğinde React Query cache'i temizlenmiyor. `queryClient` modül seviyesinde
+singleton ve `auth.ts::signOut` yalnızca `supabase.auth.signOut()` çağırıyor;
+`staleTime: 30_000` ile birlikte yeni kullanıcı ana ekrana geldiğinde `['generations']`
+anahtarındaki **önceki kullanıcının verisi** taze sayılıp render ediliyor. Canlı
+gözlem: yeni açılan hesapta (`seadtaydin@…`, DB'de 0 üretim) eski hesabın 4 playlist'i
+göründü, arka plan refetch'i tetiklenince kendiliğinden düzeldi. Backend temiz —
+`list_for_user` JWT `sub`'ıyla süzüyor, veri veritabanından gelmiyor.
+Yayılma alanı: `['spotify-status']` (yeni kullanıcı "bağlı" görür, export butonu
+aktifleşir) ve `['generation', id]` (başka kullanıcının playlist içeriği bir an
+görünebilir). Düzeltme: `onAuthStateChange`'de kullanıcı kimliği değiştiyse ya da
+`SIGNED_OUT` ise `queryClient.clear()`; derinlikte savunma olarak sorgu anahtarlarını
+kullanıcı kimliğiyle kapsamlamak.
+
 **Ayrıca:** `packages/api-client` OpenAPI'den üretilip elle tutulan `types.ts`'in yerini
 alacak.
 

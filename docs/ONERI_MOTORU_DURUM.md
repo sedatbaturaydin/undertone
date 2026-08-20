@@ -4,7 +4,7 @@
 > neyin beklediğini tek yerde tutar. Tasarım gerekçeleri spec'lerde, adım adım
 > uygulama planlarda; burası ikisinin arasındaki "şu an neredeyiz" katmanı.
 >
-> Son güncelleme: 2026-08-17
+> Son güncelleme: 2026-08-20
 
 ## 1. Bir bakışta
 
@@ -158,6 +158,11 @@ Mekanizma main'de ve test edilmiş durumda, ama **hiç çalıştırılmadı**. A
 
 Hedef 20.731 sanatçı, 20'lik gruplar, günlük 2.000 tavanı → ~11 gün, ~$2-3.
 
+**Dev veritabanı durumu (2026-08-20 ölçümü):** migration 0008 UYGULANMIŞ
+(`llm_descriptors_json`, `llm_familiarity`, `llm_attempted_at` kolonları var), ama
+22.362 sanatçının `llm_attempted_at` sayısı **0** ve yazılmış betimleme **0** — yani
+doldurma gerçekten hiç koşmadı, yarım kalmış bir tur da yok.
+
 **Korumalar:** bilinirlik eşiği (model bilmiyorsa `low`/`unknown` der, etiket
 yazılmaz, negatif cache'e girer ve bir daha sorulmaz); boş-etiket koruması (kötü
 cevap iyi vektörü ezemez); günlük tavan; verimsiz-tur devre kesicisi (3 ardışık
@@ -178,6 +183,22 @@ Snail Mail `familiarity=high`, kosinüs 0.0).
 - `deep_cut` de sıfır verdi (105 aday) — sebebi ayrıca incelenmeli.
 - Kapsama takası tavanına dayanıp eksikliği %5 kapatabildi; takas sayısı ya da
   aday seçimi yeniden değerlendirilmeli.
+- **Etiket bolluğu artefaktı** (2026-08-20, taze hesapla canlı koşum): boru hattı
+  Wikidata'da çok genre'si olan sanatçıyı yapısal olarak ödüllendiriyor. `LP`'nin 4
+  Wikidata genre'sinden `genre_priors` 7 mood türetiyor (11 etiketli vektör), bu da
+  geniş vektör = **her prompt'a makul benzerlik** demek. "taze bir stil" gibi anlamca
+  boş bir prompt'ta (`semantic_tags`: alternative .245 / energetic .175 /
+  indie_rock .175, `discovery_ratio` 0.7) LP listeye iki kez girdi — zevk eşleşmesi
+  değil, etiket sayısı yüzünden. `energetic` etiketi olan az sayıda sanatçıdan biri
+  olması da `rock`'tan türemesinden. Olası karşılık: vektör normalizasyonu ya da
+  etiket sayısına göre ağırlık düşürmesi. **LLM betimleme doldurması bunu çözmez** —
+  LP'nin Wikidata genre'leri yerinde kalır.
+- Aynı koşumda çözünürlük çöküşü canlı olarak da doğrulandı: 25 parçalık listede
+  yalnızca 7 farklı skor; `Mecca Normal / The Soft Boys / Farewell Dear Ghost /
+  Kapelle Petra / Astrosoniq / Greenskeepers` altısı bayt bayt aynı vektöre
+  (`indie_rock:1.0, driving:0.30, melancholic:0.18`) ve aynı skora (0.663) sahip —
+  listeye hangisinin girdiği fiilen keyfi. `Heavy Lungs / Starsailor /
+  Rosario Bléfari` üçlüsü de aynı (0.820).
 
 **Doğrulama:**
 - Taze hesapla uçtan uca canlı A/B (kullanıcı yapacak)
