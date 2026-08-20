@@ -32,6 +32,8 @@ class PlaylistItem(BaseModel):
     artist_name: str
     album_name: str | None = None
     provider_track_id: str | None = None
+    # 0009 öncesi üretimlerde None; arayüz o durumda süreyi gizliyor.
+    duration_ms: int | None = None
     relevance_score: float | None = None
     explanation: str | None = None
 

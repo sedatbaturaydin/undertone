@@ -79,6 +79,9 @@ class FakeCatalog:
                 artist_provider_ids=[artist_id],
                 album_name=album.name,
                 album_type=album.album_type,
+                # Arayüz meta satırı süreye bakıyor; sahte katalog da taşımalı ki
+                # "duration_ms API yanıtına kadar geliyor mu" iddiası boş kalmasın.
+                duration_ms=224_000,
             )
         ]
 
@@ -158,6 +161,9 @@ def test_create_generation_returns_real_playlist(
     assert body["playlist"]["items"][0]["position"] == 1
     # Gerçek hat her zaman bir sağlayıcı parça kimliği taşır; stub bunu None bırakırdı.
     assert body["playlist"]["items"][0]["provider_track_id"] is not None
+    # spec: arayuz-yenileme §6 — süre sağlayıcıdan API yanıtına kadar gelmeli,
+    # yoksa playlist ekranı "1 sa 34 dk"yı hiç gösteremez.
+    assert body["playlist"]["items"][0]["duration_ms"] == 224_000
 
 
 def test_generation_roundtrip(
