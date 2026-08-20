@@ -11,10 +11,10 @@
 | | |
 |---|---|
 | V2 migrasyonu | Aşama 1-6 tamamlandı, main'de |
-| LLM sanatçı betimlemesi | Mekanizma kuruldu, main'de, **varsayılan KAPALI** |
-| Test paketi | 733 geçiyor, 61 atlanıyor (`@requires_db` ve canlı problar) |
+| LLM sanatçı betimlemesi | Doldurma **2026-08-20 18:59'da başladı ve koşuyor** (dev) |
+| Test paketi | 735 geçiyor, 61 atlanıyor (`@requires_db` ve canlı problar) |
 | Tip denetimi | `uv run pyright` → 0 hata |
-| Bekleyen en büyük iş | Betimleme doldurmasının çalıştırılması (kullanıcı kararı, ~$2-3) |
+| Bekleyen en büyük iş | Etiket bolluğu artefaktı (§5) — doldurma bunu çözmüyor |
 
 **İlgili belgeler**
 - `docs/superpowers/specs/2026-08-16-recommendation-engine-v2-design.md` — V2 tasarımı
@@ -146,9 +146,9 @@ Kapsama takası tavanına dayandı (3 takas) ama eksiklik yalnızca 0.714 → 0.
 
 Bu iki bulgu henüz **düzeltilmedi** (bkz. §5).
 
-## 4. Bekleyen: LLM betimleme doldurması
+## 4. LLM betimleme doldurması — 2026-08-20'de başladı
 
-Mekanizma main'de ve test edilmiş durumda, ama **hiç çalıştırılmadı**. Açmadan önce:
+Mekanizma main'de; dev ortamında **açık ve koşuyor**. Açılırken gereken adımlar:
 
 1. Prod veritabanına `alembic upgrade head` (migration 0008)
 2. `.env`: `LLM_DESCRIBE_ENABLED=true`
@@ -158,10 +158,21 @@ Mekanizma main'de ve test edilmiş durumda, ama **hiç çalıştırılmadı**. A
 
 Hedef 20.731 sanatçı, 20'lik gruplar, günlük 2.000 tavanı → ~11 gün, ~$2-3.
 
-**Dev veritabanı durumu (2026-08-20 ölçümü):** migration 0008 UYGULANMIŞ
-(`llm_descriptors_json`, `llm_familiarity`, `llm_attempted_at` kolonları var), ama
-22.362 sanatçının `llm_attempted_at` sayısı **0** ve yazılmış betimleme **0** — yani
-doldurma gerçekten hiç koşmadı, yarım kalmış bir tur da yok.
+**İlk koşu (2026-08-20) — bir hata bulup düzeltti.** Migration 0008 dev'de zaten
+uygulanmıştı, ama bayrak açıldığında her tur `hedef=20 yanıt=0 yazılan=0` döndü:
+`ReadTimeout` (15,2 sn). `_build_client` zaman aşımını prompt yorumlayıcısıyla
+ORTAK tutuyordu ve 15 sn tavanı kullanıcı senkron beklediği için konmuştu; 20'lik
+grup ise ölçümde **29,0 sn** sürüyor (956 prompt + 1172 completion token, darboğaz
+completion üretimi). Canlı prob bunu kaçırmıştı — 4 sanatçıyla koşuyor. Düzeltme
+`DESCRIBE_TIMEOUT_SECONDS = 120` (commit 4607ae9). Sonrasında tur
+`hedef=20 yanıt=19 yazılan=11` verdi; etiketler artık türden değil sanatçıdan
+geliyor (Thulcandra `dark/aggressive`, Laura Gibson `intimate/calm`, DJ Food
+`calm/dreamy`). Verim ~%57: kalanı `low`/`unknown` bilinirlikle damgalanıp negatif
+cache'e giriyor, bir daha sorulmuyor.
+
+Dikkat: boşta kalma zinciri **önce süpürmeyi** deniyor, betimleme ancak süpürme iş
+bulamazsa çalışıyor. Süpürme turu 2026-08-15'te kapandı ve aralık 7 gün, yani
+2026-08-22'den itibaren ikisi boşta kalma yuvası için yarışacak.
 
 **Korumalar:** bilinirlik eşiği (model bilmiyorsa `low`/`unknown` der, etiket
 yazılmaz, negatif cache'e girer ve bir daha sorulmaz); boş-etiket koruması (kötü
@@ -202,8 +213,9 @@ Snail Mail `familiarity=high`, kosinüs 0.0).
 
 **Doğrulama:**
 - Taze hesapla uçtan uca canlı A/B (kullanıcı yapacak)
-- Wikidata süpürmesinin gözetimli ilk koşusunun **çıktısı** (bayrak açık, koşu
-  izlenmedi)
+- ~~Wikidata süpürmesinin gözetimli ilk koşusu~~ — **kapandı**: `wikidata_sweep_state`
+  2026-08-15 15:37'de turu tamamlamış, 22.663 satır upsert edilmiş
+  (`current_slice=None`). Aralık 7 gün olduğu için sıradaki tur 2026-08-22'de.
 - Deploy öncesi `OPENAI_LIVE=1` golden koşusu — LLM sözleşmesi değişti
 
 **Faz 6 kalibrasyonu** (ROADMAP'teki listeye ek):
@@ -223,6 +235,16 @@ Snail Mail `familiarity=high`, kosinüs 0.0).
 
 ## 6. Süreç notları
 
+- **Paylaşılan zaman aşımı iki farklı gecikme kısıtını taşıyamaz.** `_build_client`
+  "IPv4/timeout/test-transport iki sınıfta ayrışmasın" gerekçesiyle zaman aşımını da
+  ortak tutuyordu. Ama prompt yorumlayıcısında kullanıcı senkron bekliyor (15 sn sert
+  tavan doğru), betimleyici ise arka planda grup işliyor — kısıtlar zıt. Paylaşım
+  doğru olan şey (IPv4, retry, test transport) ile yanlış olan şeyi (zaman aşımı) aynı
+  fonksiyonda birleştirmişti ve özellik canlıda hiç çalışmadı.
+- **Canlı probun grup büyüklüğü gerçeği yansıtmalı.** `test_llm_describe_live.py`
+  4 sanatçıyla koşuyor, üretim 20 ile. Prob "ayrışma oluyor mu" sorusunu doğru
+  cevaplıyordu ama gecikme sorusunu hiç sormamış oldu; zaman aşımı hatası bu boşluktan
+  geçti. Prob bir gün 20'lik grupla da koşulmalı.
 - **Tip denetimi `uv run pyright` ile yapılır.** `.venv\Scripts\python.exe -m pyright`
   venv'i çözemiyor ve ~141 hayalet hata üretiyor; bir oturum boyunca bu "baseline"
   sanıldı. Doğru komut sıfır hata veriyor.
