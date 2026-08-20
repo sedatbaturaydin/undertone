@@ -1,62 +1,65 @@
+/**
+ * Prompt ekranı (spec: arayuz-yenileme §4.1).
+ *
+ * Tek eylemli ve sakin: geçmiş üretim listesi ve "Çıkış yap" bu ekrandan KALKTI
+ * (sırasıyla `/archive` ve `settings/integrations`). Mockup'ın sakinliği ana ekranda
+ * tek bir eylem bırakmayı gerektiriyor.
+ */
+
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { api, ApiError } from '@/lib/api';
+import { Gradient } from '@/components/Gradient';
+import { GeneratingScreen } from '@/components/GeneratingScreen';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Chip } from '@/components/ui/Chip';
+import { Overline } from '@/components/ui/Overline';
+import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { Generation, SpotifyStatus } from '@/lib/types';
+import { useTheme } from '@/theme/ThemeProvider';
+import { radius, space } from '@/theme/tokens';
+import { type } from '@/theme/typography';
 
-// result/[id].tsx aynı metin ve akışın kendi kopyasını taşıyor; route dosyaları
-// arası import expo-router'da kirli bir desen olduğu için paylaşılmıyor.
-const DELETE_CONFIRM_MESSAGE =
-  "Bu playlist uygulamadan silinecek. Spotify'a aktardıysan oradaki kopyası durur.";
-
-function confirmDelete(onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    // RN Web'de Alert.alert butonları desteklemiyor; window.confirm tek seçenek.
-    if (window.confirm(DELETE_CONFIRM_MESSAGE)) onConfirm();
-    return;
-  }
-  Alert.alert('Playlist silinsin mi?', DELETE_CONFIRM_MESSAGE, [
-    { text: 'Vazgeç', style: 'cancel' },
-    { text: 'Sil', style: 'destructive', onPress: onConfirm },
-  ]);
-}
-
-const EXAMPLE_PROMPTS = [
-  'Gece yürürken dinlemelik, hüzünlü ama tamamen karanlık olmayan bir şey.',
-  'Son zamanlarda dinlediklerime yakın ama çoğunu bilmediğim şarkılar.',
-  'Yavaş başlayıp sonlara doğru yoğunlaşan bir playlist.',
+/**
+ * Chip'ler CÜMLE PARÇASI, tam cümle değil: basmak prompt'a EKLER, tamamını ezmez.
+ * Eskiden tam cümleler vardı ve chip prompt'u değiştiriyordu; parça semantiği
+ * eklemeyi doğru kılıyor (spec §4.1).
+ */
+const SUGGESTIONS = [
+  'gece yürüyüşü',
+  'tanımadığım şarkılar',
+  'sonlara doğru yoğunlaşan',
+  'pazar sabahı',
 ];
 
-function spotifyLabel(status: SpotifyStatus | undefined): string {
-  if (!status) return 'kontrol ediliyor…';
+const PLACEHOLDER = 'Bugün nasıl bir şey dinlemek istiyorsun?\nBirkaç kelime yeter.';
+
+function appendSuggestion(current: string, suggestion: string): string {
+  const trimmed = current.trim();
+  if (trimmed.length === 0) return suggestion;
+  // Zaten varsa iki kez eklemek anlamsız; kullanıcı yanlışlıkla iki basmış olabilir.
+  if (trimmed.toLocaleLowerCase('tr').includes(suggestion.toLocaleLowerCase('tr'))) return current;
+  return `${trimmed}, ${suggestion}`;
+}
+
+function statusLabel(status: SpotifyStatus | undefined): string {
+  if (!status) return 'kontrol ediliyor';
   if (!status.configured) return 'yapılandırılmamış';
   return status.connected ? 'bağlı' : 'bağlı değil';
 }
 
 export default function HomeScreen() {
   const session = useAuth((s) => s.session);
-  const signOut = useAuth((s) => s.signOut);
   const router = useRouter();
+  const { palette } = useTheme();
   const [prompt, setPrompt] = useState('');
-
-  const history = useQuery({
-    queryKey: ['generations'],
-    queryFn: api.listGenerations,
-    enabled: !!session,
-  });
+  // Gönderilen prompt ayrı tutuluyor: `onSuccess` girdiyi temizliyor ve "Üretiliyor"
+  // ekranındaki alıntı ondan sonra da doğru metni göstermeli.
+  const [submitted, setSubmitted] = useState('');
 
   const spotify = useQuery({
     queryKey: ['spotify-status'],
@@ -64,30 +67,19 @@ export default function HomeScreen() {
     enabled: !!session,
   });
 
-  const create = useMutation({
-    mutationFn: () => api.createGeneration({ prompt }),
-    onSuccess: (gen: Generation) => {
-      setPrompt('');
-      history.refetch();
-      router.push(`/result/${gen.id}`);
-    },
+  // "Üretiliyor" ekranındaki N şarkı cümlesi buradan geliyor ve ekran açılmadan
+  // ÖNCE cache'te olması gerekiyor; o yüzden prompt ekranıyla birlikte çekiliyor.
+  const overview = useQuery({
+    queryKey: ['listening-overview'],
+    queryFn: api.listeningOverview,
+    enabled: !!session && spotify.data?.connected === true,
   });
 
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const removeGeneration = useMutation({
-    mutationFn: api.deleteGeneration,
-    onSuccess: () => {
-      setDeleteError(null);
-      history.refetch();
-    },
-    onError: (err) => {
-      // Zaten silinmişse (404) sessizce tazele; başarı ile aynı sonuç.
-      if (err instanceof ApiError && err.status === 404) {
-        setDeleteError(null);
-        history.refetch();
-        return;
-      }
-      setDeleteError('Silinemedi, tekrar dene.');
+  const create = useMutation({
+    mutationFn: (text: string) => api.createGeneration({ prompt: text }),
+    onSuccess: (gen: Generation) => {
+      setPrompt('');
+      router.push(`/result/${gen.id}`);
     },
   });
 
@@ -95,124 +87,115 @@ export default function HomeScreen() {
     return <Redirect href="/login" />;
   }
 
+  if (create.isPending) {
+    const counted = overview.data
+      ? overview.data.top_tracks.length + overview.data.recently_played_count
+      : null;
+    return <GeneratingScreen prompt={submitted} trackCount={counted} />;
+  }
+
+  const status = spotify.data;
+  const dotColor = !status
+    ? palette.textFaint
+    : !status.configured
+      ? palette.textFaint
+      : status.connected
+        ? palette.success
+        : palette.warn;
+
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.heading}>Nasıl bir playlist istersin?</Text>
-
-      <Pressable style={styles.spotifyRow} onPress={() => router.push('/settings/integrations')}>
-        <Text style={styles.muted}>Spotify: {spotifyLabel(spotify.data)}</Text>
-        <Text style={styles.link}>Yönet</Text>
-      </Pressable>
-
-      <TextInput
-        style={styles.input}
-        value={prompt}
-        onChangeText={setPrompt}
-        placeholder="Ruh hâlini ya da istediğin playlisti yaz..."
-        placeholderTextColor="#9aa0a6"
-        multiline
-      />
-
-      <View style={styles.examples}>
-        {EXAMPLE_PROMPTS.map((ex) => (
-          <Pressable key={ex} onPress={() => setPrompt(ex)}>
-            <Text style={styles.exampleText}>• {ex}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <Pressable
-        style={[styles.button, (!prompt.trim() || create.isPending) && styles.buttonDisabled]}
-        disabled={!prompt.trim() || create.isPending}
-        onPress={() => create.mutate()}
-      >
-        {create.isPending ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>Playlist oluştur</Text>
-        )}
-      </Pressable>
-
-      {create.isError && (
-        <Text style={styles.error}>Üretim başarısız: {String(create.error)}</Text>
-      )}
-
-      <Text style={styles.subheading}>Son üretimler</Text>
-      {history.isLoading && <ActivityIndicator />}
-      {history.data?.length === 0 && <Text style={styles.muted}>Henüz üretim yok.</Text>}
-      {deleteError && <Text style={styles.error}>{deleteError}</Text>}
-      {history.data?.map((gen) => (
-        <View key={gen.id} style={styles.historyRow}>
-          <Pressable
-            style={[styles.historyItem, styles.historyBody]}
-            onPress={() => router.push(`/result/${gen.id}`)}
-          >
-            <Text style={styles.historyPrompt} numberOfLines={1}>
-              {gen.prompt}
-            </Text>
-            <Text style={styles.muted}>{gen.playlist?.items.length ?? 0} şarkı</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Playlist'i sil"
-            style={styles.deleteButton}
-            disabled={removeGeneration.isPending}
-            onPress={() => confirmDelete(() => removeGeneration.mutate(gen.id))}
-          >
-            <Text style={styles.deleteButtonText}>Sil</Text>
-          </Pressable>
+    <View style={styles.root}>
+      <Gradient origin="top" />
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.topRow}>
+          <Overline>Undertone</Overline>
+          <View style={styles.topRight}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Spotify ${statusLabel(status)} — bağlantıları yönet`}
+              onPress={() => router.push('/settings/integrations')}
+              style={styles.statusRow}
+            >
+              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+              <Text style={[type.small, { color: palette.textMuted }]}>{statusLabel(status)}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => router.push('/archive')}
+            >
+              <Text style={[type.small, { color: palette.text }]}>Arşiv</Text>
+            </Pressable>
+          </View>
         </View>
-      ))}
 
-      <Pressable style={styles.signOut} onPress={() => void signOut()}>
-        <Text style={styles.signOutText}>Çıkış yap</Text>
-      </Pressable>
-    </ScrollView>
+        <Text style={[type.display, styles.heading, { color: palette.text }]}>
+          Ne hissediyorsun?
+        </Text>
+
+        <Card elevated>
+          <TextInput
+            style={[type.bodyL, styles.input, { color: palette.text }]}
+            value={prompt}
+            onChangeText={setPrompt}
+            placeholder={PLACEHOLDER}
+            placeholderTextColor={palette.textFaint}
+            multiline
+          />
+        </Card>
+
+        <View style={styles.chips}>
+          {SUGGESTIONS.map((suggestion, index) => (
+            <Chip
+              key={suggestion}
+              label={suggestion}
+              index={index}
+              onPress={() => setPrompt((current) => appendSuggestion(current, suggestion))}
+            />
+          ))}
+        </View>
+
+        {create.isError && (
+          <Text style={[type.small, { color: palette.danger }]}>
+            {`Üretim başarısız: ${String(create.error)}`}
+          </Text>
+        )}
+
+        <View style={styles.cta}>
+          <Button
+            label="Playlist oluştur"
+            disabled={!prompt.trim()}
+            onPress={() => {
+              const text = prompt.trim();
+              setSubmitted(text);
+              create.mutate(text);
+            }}
+          />
+          <Text style={[type.micro, styles.note, { color: palette.textFaint }]}>
+            Son 4 haftalık dinleme geçmişiyle harmanlanır
+          </Text>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, gap: 16 },
-  heading: { fontSize: 22, fontWeight: '700' },
-  subheading: { fontSize: 18, fontWeight: '600', marginTop: 12 },
-  input: {
-    minHeight: 90,
-    borderWidth: 1,
-    borderColor: '#d0d7de',
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 16,
-    textAlignVertical: 'top',
+  root: { flex: 1 },
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: space.xl,
+    paddingTop: space.lg,
+    paddingBottom: space.xl,
+    gap: space.lg,
   },
-  examples: { gap: 6 },
-  exampleText: { color: '#57606a', fontSize: 13 },
-  button: {
-    backgroundColor: '#1f6feb',
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  buttonDisabled: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  error: { color: '#cf222e' },
-  muted: { color: '#8b949e' },
-  spotifyRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  link: { color: '#1f6feb' },
-  historyItem: {
-    borderWidth: 1,
-    borderColor: '#eaeef2',
-    borderRadius: 10,
-    padding: 12,
-    gap: 4,
-  },
-  historyRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
-  historyBody: { flex: 1 },
-  deleteButton: { justifyContent: 'center', paddingHorizontal: 8 },
-  deleteButtonText: { color: '#cf222e', fontSize: 13 },
-  historyPrompt: { fontSize: 15, fontWeight: '500' },
-  signOut: { marginTop: 24, alignItems: 'center' },
-  signOutText: { color: '#8b949e' },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  dot: { width: 7, height: 7, borderRadius: radius.pill },
+  heading: { marginTop: space.xl },
+  input: { minHeight: 96, textAlignVertical: 'top' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  // marginTop: auto — CTA sayfanın altına yapışsın, kısa içerikte de aşağıda kalsın.
+  cta: { marginTop: 'auto', gap: space.md },
+  note: { textAlign: 'center' },
 });
