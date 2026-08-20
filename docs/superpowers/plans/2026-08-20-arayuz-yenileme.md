@@ -145,3 +145,42 @@
 - [ ] **Step 4:** `uv run --project apps/api pytest` → baseline korunuyor + yeni `duration_ms` testleri
 - [ ] **Step 5:** Expo web'i **8082** portunda (ana ağaç 8081'i kullanıyor), API'yi gerekirse **8010**'da başlat; dört ekranın light + dark ekran görüntüsünü al.
 - [ ] **Step 6:** Instrument Serif'in Türkçe diakritiklerini (`ş ğ ı İ â`) ekran görüntüsünde doğrula; eksikse spec §9 gereği Playfair Display'e geç.
+
+---
+
+## Sonuç (uygulama sonrası)
+
+Sekiz görev de tamamlandı. Kapı sonuçları:
+
+| Kapı | Sonuç |
+|---|---|
+| `pnpm -r typecheck` | 0 hata |
+| `pnpm -r lint` | 0 hata |
+| `uv run --project apps/api pyright` | `0 errors, 0 warnings, 0 informations` |
+| `uv run --project apps/api pytest` | `735 passed, 62 skipped` (baseline 733/61 + 2 yeni koşan + 1 yeni `requires_db`) |
+| `alembic upgrade head` + `alembic check` | 0009 uygulandı; "No new upgrade operations detected" |
+| Görsel kanıt | Prompt / Üretiliyor / Playlist / Gönderildi + Arşiv + Ayarlar, light ve dark |
+
+### Spec'ten sapmalar
+
+1. **`spotifyText` token'ı eklendi** (§3.2 tablosunda yok). Aksi halde `Button`
+   içinde tek bir `#FFFFFF` kalıyordu ve "hiçbir ekran hex görmez" değişmezi
+   delik kalıyordu. Koyu temada açılan yeşilin üstünde beyaz kontrastı
+   düşürdüğü için orada koyu yazı (`#0B1F12`) kullanılıyor.
+2. **`type.overline`'dan `textTransform: 'uppercase'` çıkarıldı.** Ölçek §3.4'te
+   uppercase yazıyor ama CSS/JS'in İngilizce casing kuralı Türkçe "i"yi noktasız
+   "I" yapıyor: ekranda "ÜRETILIYOR" ve "RUH HÂLI EŞLEŞTIRILIYOR" çiziliyordu.
+   Çevirme işi `Overline` bileşenine ve saf `upperTr`'ye taşındı — sonuç spec'in
+   istediği metin, yol farklı.
+3. **`format.ts`'e `relativeTime` eklendi.** §5 üç fonksiyon sayıyor; Arşiv
+   kartının "2 gün önce" etiketi (§4.5) dördüncüsünü gerektiriyordu. Saf tutuldu.
+
+### Doğrulanan riskler (spec §9)
+
+- **Instrument Serif Türkçe diakritikleri TAM**: `Ş ı ğ İ â û ö ü ç Ğ Ö Ü Ç`
+  hepsi fontun kendi gliflerinden çiziliyor (canvas genişlik ölçümü sistem
+  serif'ten farklı; gözle de doğrulandı). Playfair Display'e geçiş GEREKMEDİ.
+- **Koyu temada pastel okunabilirliği**: ayrı doygunluğu düşürülmüş set çalışıyor;
+  chip metni ve swatch'lar okunur.
+- **Native header'ın kapatılması**: `login` ve `integrations` kendi geri
+  kontrollerini aldı, gezinme bozulmadı.
