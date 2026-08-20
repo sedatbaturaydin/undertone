@@ -44,12 +44,12 @@ export function Button({
         ? { backgroundColor: palette.spotify }
         : { backgroundColor: 'transparent', borderWidth: 1, borderColor: palette.border };
 
-  // Yeşil zeminde beyaz Spotify'ın kendi kuralı; outline'da metin gövde rengi.
+  // Renk yine token'dan: bu bileşen de hex görmüyor (spec §3.1 değişmezi).
   const labelColor =
     variant === 'ink'
       ? palette.inkButtonText
       : variant === 'spotify'
-        ? '#FFFFFF'
+        ? palette.spotifyText
         : palette.text;
 
   return (

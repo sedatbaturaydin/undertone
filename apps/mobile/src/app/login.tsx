@@ -1,10 +1,22 @@
+/**
+ * Giriş ekranı.
+ *
+ * YENİDEN TASARLANMIYOR (spec: arayuz-yenileme §4.6), yalnızca tema token'larına
+ * geçiyor: eski hex paletiyle kalsa koyu temada bozuk görünürdü.
+ */
+
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { Gradient } from '@/components/Gradient';
+import { Button } from '@/components/ui/Button';
 import { translateAuthError, useAuth } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import { useTheme } from '@/theme/ThemeProvider';
+import { radius, space } from '@/theme/tokens';
+import { type } from '@/theme/typography';
 
 interface FormValues {
   email: string;
@@ -17,6 +29,7 @@ export default function LoginScreen() {
   const session = useAuth((s) => s.session);
   const signIn = useAuth((s) => s.signIn);
   const signUp = useAuth((s) => s.signUp);
+  const { palette } = useTheme();
 
   const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn');
   const [serverError, setServerError] = useState<string | null>(null);
@@ -44,114 +57,112 @@ export default function LoginScreen() {
     }
   };
 
+  const inputStyle = [
+    type.bodyL,
+    styles.input,
+    { color: palette.text, borderColor: palette.border, backgroundColor: palette.surface },
+  ];
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Undertone</Text>
-      <Text style={styles.subtitle}>
-        Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
-      </Text>
-
-      {!isSupabaseConfigured && (
-        <Text style={styles.error}>
-          Supabase yapılandırılmamış. apps/mobile/.env dosyasını oluştur.
+    <View style={styles.root}>
+      <Gradient origin="top" />
+      <View style={styles.container}>
+        <Text style={[type.display, styles.centered, { color: palette.text }]}>Undertone</Text>
+        <Text style={[type.body, styles.subtitle, { color: palette.textMuted }]}>
+          Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
         </Text>
-      )}
 
-      <Controller
-        control={control}
-        name="email"
-        rules={{
-          required: 'E-posta gerekli',
-          pattern: { value: EMAIL_PATTERN, message: 'Geçerli bir e-posta gir' },
-        }}
-        render={({ field: { onChange, onBlur, value } }) => (
-          <TextInput
-            style={styles.input}
-            placeholder="E-posta"
-            placeholderTextColor="#9aa0a6"
-            autoCapitalize="none"
-            autoComplete="email"
-            keyboardType="email-address"
-            value={value}
-            onChangeText={onChange}
-            onBlur={onBlur}
-          />
+        {!isSupabaseConfigured && (
+          <Text style={[type.small, styles.centered, { color: palette.danger }]}>
+            Supabase yapılandırılmamış. apps/mobile/.env dosyasını oluştur.
+          </Text>
         )}
-      />
-      {errors.email && <Text style={styles.fieldError}>{errors.email.message}</Text>}
 
-      <Controller
-        control={control}
-        name="password"
-        rules={{
-          required: 'Şifre gerekli',
-          minLength: { value: 8, message: 'Şifre en az 8 karakter olmalı' },
-        }}
-        render={({ field: { onChange, onBlur, value } }) => (
-          <TextInput
-            style={styles.input}
-            placeholder="Şifre"
-            placeholderTextColor="#9aa0a6"
-            autoCapitalize="none"
-            autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
-            secureTextEntry
-            value={value}
-            onChangeText={onChange}
-            onBlur={onBlur}
-          />
+        <Controller
+          control={control}
+          name="email"
+          rules={{
+            required: 'E-posta gerekli',
+            pattern: { value: EMAIL_PATTERN, message: 'Geçerli bir e-posta gir' },
+          }}
+          render={({ field: { onChange, onBlur, value } }) => (
+            <TextInput
+              style={inputStyle}
+              placeholder="E-posta"
+              placeholderTextColor={palette.textFaint}
+              autoCapitalize="none"
+              autoComplete="email"
+              keyboardType="email-address"
+              value={value}
+              onChangeText={onChange}
+              onBlur={onBlur}
+            />
+          )}
+        />
+        {errors.email && (
+          <Text style={[type.small, { color: palette.danger }]}>{errors.email.message}</Text>
         )}
-      />
-      {errors.password && <Text style={styles.fieldError}>{errors.password.message}</Text>}
 
-      {serverError && <Text style={styles.error}>{serverError}</Text>}
-
-      <Pressable
-        style={[styles.button, isSubmitting && styles.buttonDisabled]}
-        disabled={isSubmitting}
-        onPress={handleSubmit(onSubmit)}
-      >
-        {isSubmitting ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>{mode === 'signIn' ? 'Giriş yap' : 'Hesap oluştur'}</Text>
+        <Controller
+          control={control}
+          name="password"
+          rules={{
+            required: 'Şifre gerekli',
+            minLength: { value: 8, message: 'Şifre en az 8 karakter olmalı' },
+          }}
+          render={({ field: { onChange, onBlur, value } }) => (
+            <TextInput
+              style={inputStyle}
+              placeholder="Şifre"
+              placeholderTextColor={palette.textFaint}
+              autoCapitalize="none"
+              autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
+              secureTextEntry
+              value={value}
+              onChangeText={onChange}
+              onBlur={onBlur}
+            />
+          )}
+        />
+        {errors.password && (
+          <Text style={[type.small, { color: palette.danger }]}>{errors.password.message}</Text>
         )}
-      </Pressable>
 
-      <Pressable
-        onPress={() => {
-          setServerError(null);
-          setMode(mode === 'signIn' ? 'signUp' : 'signIn');
-        }}
-      >
-        <Text style={styles.switchText}>
-          {mode === 'signIn' ? 'Hesabın yok mu? Kayıt ol' : 'Hesabın var mı? Giriş yap'}
-        </Text>
-      </Pressable>
+        {serverError !== null && (
+          <Text style={[type.small, styles.centered, { color: palette.danger }]}>
+            {serverError}
+          </Text>
+        )}
+
+        <Button
+          label={mode === 'signIn' ? 'Giriş yap' : 'Hesap oluştur'}
+          loading={isSubmitting}
+          onPress={handleSubmit(onSubmit)}
+          style={styles.submit}
+        />
+
+        <Button
+          variant="outline"
+          label={mode === 'signIn' ? 'Hesabın yok mu? Kayıt ol' : 'Hesabın var mı? Giriş yap'}
+          onPress={() => {
+            setServerError(null);
+            setMode(mode === 'signIn' ? 'signUp' : 'signIn');
+          }}
+        />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', padding: 24, gap: 12 },
-  title: { fontSize: 32, fontWeight: '800', textAlign: 'center' },
-  subtitle: { fontSize: 16, color: '#57606a', textAlign: 'center', marginBottom: 12 },
+  root: { flex: 1 },
+  container: { flex: 1, justifyContent: 'center', padding: space.xl, gap: space.md },
+  centered: { textAlign: 'center' },
+  subtitle: { textAlign: 'center', marginBottom: space.md },
   input: {
     borderWidth: 1,
-    borderColor: '#d0d7de',
-    borderRadius: 12,
-    padding: 14,
-    fontSize: 16,
+    borderRadius: radius.md,
+    padding: space.lg,
   },
-  button: {
-    backgroundColor: '#1f6feb',
-    paddingVertical: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonDisabled: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  switchText: { color: '#1f6feb', textAlign: 'center', marginTop: 8 },
-  error: { color: '#cf222e', textAlign: 'center' },
-  fieldError: { color: '#cf222e', fontSize: 13 },
+  submit: { marginTop: space.sm },
 });

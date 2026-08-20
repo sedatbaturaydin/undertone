@@ -34,6 +34,12 @@ export interface Palette {
   inkButtonText: string;
   /** Spotify eylem butonu */
   spotify: string;
+  /**
+   * Spotify butonunun yazısı. Spec §3.2 tablosunda yok ama gerekli: aksi halde
+   * `Button` içinde tek bir `#FFFFFF` kalırdı ve "hiçbir bileşen hex görmez"
+   * değişmezi delinirdi. `inkButtonText`'in Spotify karşılığı.
+   */
+  spotifyText: string;
   /** "henüz Spotify'da yok" rozeti zemini */
   warnBg: string;
   /** "henüz Spotify'da yok" rozeti yazısı */
@@ -71,6 +77,7 @@ export const lightPalette: Palette = {
   inkButtonBg: '#22212A',
   inkButtonText: '#FBFAF9',
   spotify: '#1DB954',
+  spotifyText: '#FFFFFF',
   warnBg: '#FDF3DA',
   warn: '#8A6A18',
   danger: '#CF222E',
@@ -109,6 +116,8 @@ export const darkPalette: Palette = {
   inkButtonBg: '#EDEBE8',
   inkButtonText: '#141318',
   spotify: '#1ED760',
+  // Açılmış yeşilin üstünde beyaz kontrastı düşürüyor; koyu yazı okunur kalıyor.
+  spotifyText: '#0B1F12',
   warnBg: '#2A2412',
   warn: '#D9BE72',
   danger: '#FF6B6B',
