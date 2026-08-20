@@ -286,6 +286,7 @@ async def run(
             artist_name=scored.track.artist_name,
             album_name=scored.track.album_name,
             provider_track_id=scored.track.provider_track_id,
+            duration_ms=scored.track.duration_ms,
             relevance_score=round(scored.score, 4),
             explanation=_explain(scored),
         )

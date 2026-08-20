@@ -1,0 +1,121 @@
+/**
+ * "Spotify'a gönderildi" tam ekran durumu (spec: arayuz-yenileme §4.4).
+ *
+ * AYRI ROUTE DEĞİL: export sonucu `result` ekranının mutation'ında yaşıyor.
+ *
+ * Mockup'ta olmayan ama KAYBEDİLMEYECEK iki bilgi buraya indi — atlanan parçalar
+ * özeti/detayı ve "Spotify playlist'i herkese açık oluşturuyor" uyarısı. İkisi de
+ * bugünkü ekranın taşıdığı ve kullanıcının bilmek zorunda olduğu şeyler.
+ */
+
+import { useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { Gradient } from '@/components/Gradient';
+import { Button } from '@/components/ui/Button';
+import { useTheme } from '@/theme/ThemeProvider';
+import type { PlaylistExportResult, SkipReason } from '@/lib/types';
+import { radius, space } from '@/theme/tokens';
+import { type } from '@/theme/typography';
+
+const SKIP_REASONS: Record<SkipReason, string> = {
+  no_match: 'katalogda bulunamadı',
+  low_confidence: 'eşleşme güvenilir değil',
+  deadline: 'süre doldu, denenmedi',
+  provider_error: 'Spotify yanıt vermedi',
+};
+
+interface ExportSuccessProps {
+  result: PlaylistExportResult;
+  playlistTitle: string;
+  onBackToArchive: () => void;
+}
+
+export function ExportSuccess({ result, playlistTitle, onBackToArchive }: ExportSuccessProps) {
+  const { palette } = useTheme();
+  const [showSkipped, setShowSkipped] = useState(false);
+
+  const skippedCount = result.skipped.length;
+
+  return (
+    <View style={styles.root}>
+      <Gradient origin="bottom" />
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.hero}>
+          <View style={[styles.check, { borderColor: palette.success }]}>
+            <Text style={[styles.checkMark, { color: palette.success }]}>✓</Text>
+          </View>
+          <Text style={[type.display, styles.centered, { color: palette.text }]}>
+            {'Spotify’a gönderildi'}
+          </Text>
+          <Text style={[type.body, styles.centered, { color: palette.textMuted }]}>
+            {`${result.exported.length} şarkı “${playlistTitle}” listesine yazıldı. Buradan yaptığın her yenileme oradaki listeyi de değiştirir.`}
+          </Text>
+        </View>
+
+        {skippedCount > 0 && (
+          <View style={[styles.panel, { borderColor: palette.border }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showSkipped }}
+              onPress={() => setShowSkipped((open) => !open)}
+            >
+              <Text style={[type.small, { color: palette.text }]}>
+                {`${skippedCount} şarkı Spotify’da bulunamadı${showSkipped ? '' : ' — ayrıntı'}`}
+              </Text>
+            </Pressable>
+            {showSkipped &&
+              result.skipped.map((skipped) => (
+                <Text
+                  key={skipped.position}
+                  style={[type.micro, { color: palette.textFaint }]}
+                >
+                  {`${skipped.track_name} — ${SKIP_REASONS[skipped.reason]}`}
+                </Text>
+              ))}
+          </View>
+        )}
+
+        {/* Spotify Web API'sinde "public" alanı erişim denetimi değil, yalnızca
+            profilde yayınlanma tercihi — gizli playlist oluşturmanın API yolu yok.
+            Sessiz kalmak kullanıcıyı yanıltırdı. */}
+        <Text style={[type.micro, styles.centered, { color: palette.textFaint }]}>
+          {'Spotify playlist’i herkese açık oluşturuyor. Gizlemek için Spotify uygulamasında playlist’e uzun bas → “Gizli yap”.'}
+        </Text>
+
+        <View style={styles.actions}>
+          <Button
+            label={'Spotify’da aç'}
+            onPress={() => void Linking.openURL(result.provider_playlist_url)}
+          />
+          <Button label="Arşive dön" variant="outline" onPress={onBackToArchive} />
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const CHECK_SIZE = 64;
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.xl,
+    gap: space.lg,
+  },
+  hero: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: space.lg },
+  check: {
+    width: CHECK_SIZE,
+    height: CHECK_SIZE,
+    borderRadius: radius.pill,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkMark: { fontSize: 28, lineHeight: 34 },
+  centered: { textAlign: 'center' },
+  panel: { borderWidth: 1, borderRadius: radius.md, padding: space.md, gap: space.xs },
+  actions: { gap: space.md },
+});

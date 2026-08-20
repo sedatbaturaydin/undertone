@@ -1,4 +1,16 @@
+/**
+ * Bağlantılar ve ayarlar ekranı.
+ *
+ * YENİDEN TASARLANMIYOR (spec: arayuz-yenileme §4.6), tema token'larına geçiyor.
+ * Ek olarak iki şeyi barındırıyor:
+ *  - tema seçicisi (sistem / açık / koyu) — tema katmanının tek kullanıcı yüzeyi,
+ *  - "Çıkış yap" — prompt ekranı tek eyleme indirildiği için oradan buraya taşındı.
+ *
+ * Native header kapatıldığı için ekran kendi geri kontrolünü taşıyor (spec §9 riski).
+ */
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
   Linking,
@@ -9,8 +21,15 @@ import {
   View,
 } from 'react-native';
 
+import { Gradient } from '@/components/Gradient';
+import { Button } from '@/components/ui/Button';
+import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { connectSpotify, SpotifyCancelledError } from '@/lib/spotify';
+import { useTheme } from '@/theme/ThemeProvider';
+import { radius, space, type ThemeMode } from '@/theme/tokens';
+import { type } from '@/theme/typography';
 
 // MVP.md §6.3: kullanıcı hangi verilere erişildiğini görmeli. Scope adları teknik,
 // bu yüzden her biri Türkçe bir cümleye eşleniyor.
@@ -24,6 +43,12 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 const SPOTIFY_APPS_URL = 'https://www.spotify.com/account/apps/';
+
+const THEME_OPTIONS: readonly { mode: ThemeMode; label: string }[] = [
+  { mode: 'system', label: 'Sistem' },
+  { mode: 'light', label: 'Açık' },
+  { mode: 'dark', label: 'Koyu' },
+];
 
 // Ontology etiketleri (packages/domain-data/music_ontology.v2.json) İngilizce ve
 // snake_case; kullanıcıya gösterilen metin Türkçe. Listede olmayan etiket ham haliyle
@@ -79,8 +104,44 @@ const TAG_LABELS: Record<string, string> = {
   intense: 'yoğun',
 };
 
+function ThemePicker() {
+  const { palette, mode, setMode } = useTheme();
+
+  return (
+    <View style={styles.segments}>
+      {THEME_OPTIONS.map((option) => {
+        const active = mode === option.mode;
+        return (
+          <Pressable
+            key={option.mode}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => setMode(option.mode)}
+            style={[
+              styles.segment,
+              {
+                borderColor: palette.border,
+                backgroundColor: active ? palette.surfaceElevated : 'transparent',
+              },
+            ]}
+          >
+            <Text
+              style={[type.small, { color: active ? palette.text : palette.textMuted }]}
+            >
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export default function IntegrationsScreen() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const { palette } = useTheme();
+  const signOut = useAuth((s) => s.signOut);
 
   const status = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
 
@@ -88,7 +149,7 @@ export default function IntegrationsScreen() {
     mutationFn: connectSpotify,
     onSuccess: (next) => {
       queryClient.setQueryData(['spotify-status'], next);
-      queryClient.invalidateQueries({ queryKey: ['listening-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['listening-overview'] });
     },
   });
 
@@ -114,185 +175,229 @@ export default function IntegrationsScreen() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['listening-overview'] }),
   });
 
+  const header = (
+    <View style={styles.topRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Geri"
+        onPress={() => router.back()}
+        style={styles.iconButton}
+      >
+        <Text style={[styles.icon, { color: palette.text }]}>←</Text>
+      </Pressable>
+      <Overline>Ayarlar</Overline>
+      <View style={styles.iconButton} />
+    </View>
+  );
+
   if (status.isLoading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator />
+      <View style={styles.root}>
+        <Gradient origin="top" />
+        <View style={styles.container}>
+          {header}
+          <View style={styles.center}>
+            <ActivityIndicator color={palette.textMuted} />
+          </View>
+        </View>
       </View>
     );
   }
 
-  if (status.data && !status.data.configured) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.muted}>Spotify entegrasyonu bu sunucuda yapılandırılmamış.</Text>
-      </View>
-    );
-  }
-
+  const configured = status.data?.configured !== false;
   const connected = status.data?.connected ?? false;
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.heading}>Spotify</Text>
+    <View style={styles.root}>
+      <Gradient origin="top" />
+      <ScrollView contentContainerStyle={styles.container}>
+        {header}
 
-      {connected ? (
-        <>
-          <Text style={styles.connected}>Bağlı — {status.data?.provider_user_id}</Text>
-          <Text style={styles.muted}>
-            Uygulamanın Spotify yetkisini tamamen kaldırmak için Spotify hesap ayarlarını da
-            kullanabilirsin.
+        <Text style={[type.titleBold, { color: palette.text }]}>Spotify</Text>
+
+        {!configured ? (
+          <Text style={[type.body, { color: palette.textMuted }]}>
+            Spotify entegrasyonu bu sunucuda yapılandırılmamış.
           </Text>
-          <Pressable onPress={() => void Linking.openURL(SPOTIFY_APPS_URL)}>
-            <Text style={styles.link}>Spotify hesap ayarlarını aç</Text>
-          </Pressable>
-
-          <View style={styles.divider} />
-
-          <Text style={styles.subheading}>Dinleme verilerin</Text>
-          <Text style={styles.muted}>
-            {overview.data?.last_synced_at
-              ? `Son senkron: ${new Date(overview.data.last_synced_at).toLocaleString('tr-TR')}`
-              : 'Henüz senkron yapılmadı.'}
-          </Text>
-
-          <Pressable
-            style={[styles.button, styles.secondary, sync.isPending && styles.buttonDisabled]}
-            disabled={sync.isPending}
-            onPress={() => sync.mutate()}
-          >
-            {sync.isPending ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.buttonText}>Verileri yenile</Text>
-            )}
-          </Pressable>
-
-          {sync.isError && <Text style={styles.error}>Yenilenemedi: {String(sync.error)}</Text>}
-
-          {overview.data && overview.data.top_artists.length > 0 && (
-            <>
-              <Text style={styles.subheading}>En çok dinlediğin sanatçılar</Text>
-              {overview.data.top_artists.slice(0, 5).map((a) => (
-                <Text key={a.provider_artist_id} style={styles.listItem}>
-                  {a.rank}. {a.name}
-                </Text>
-              ))}
-            </>
-          )}
-
-          {overview.data && overview.data.top_tracks.length > 0 && (
-            <>
-              <Text style={styles.subheading}>En çok dinlediğin şarkılar</Text>
-              {overview.data.top_tracks.slice(0, 5).map((t) => (
-                <Text key={t.provider_track_id} style={styles.listItem}>
-                  {t.rank}. {t.name}
-                  {t.artist_name ? ` — ${t.artist_name}` : ''}
-                </Text>
-              ))}
-            </>
-          )}
-
-          {overview.data && overview.data.recently_played_count > 0 && (
-            <Text style={styles.muted}>
-              Son {overview.data.recently_played_count} dinleme kaydedildi.
+        ) : connected ? (
+          <>
+            <Text style={[type.body, { color: palette.success }]}>
+              {`Bağlı — ${status.data?.provider_user_id}`}
             </Text>
-          )}
-
-          {overview.data && overview.data.enrichment.total > 0 && (
-            <>
-              <Text style={styles.subheading}>Zevk profilin</Text>
-              {overview.data.taste_tags.length > 0 ? (
-                <Text style={styles.listItem}>
-                  {overview.data.taste_tags.map((t) => TAG_LABELS[t.value] ?? t.value).join(' · ')}
-                </Text>
-              ) : (
-                <Text style={styles.muted}>
-                  Sanatçıların türleri hazırlanıyor; birkaç dakika sürebilir.
-                </Text>
-              )}
-              <Text style={styles.muted}>
-                {overview.data.enrichment.enriched} / {overview.data.enrichment.total} sanatçı
-                işlendi
-                {overview.data.enrichment.pending > 0
-                  ? `, ${overview.data.enrichment.pending} sırada`
-                  : ''}
-                {overview.data.enrichment.failed > 0
-                  ? `, ${overview.data.enrichment.failed} bulunamadı`
-                  : ''}
-                .
+            <Text style={[type.small, { color: palette.textMuted }]}>
+              Uygulamanın Spotify yetkisini tamamen kaldırmak için Spotify hesap ayarlarını da
+              kullanabilirsin.
+            </Text>
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => void Linking.openURL(SPOTIFY_APPS_URL)}
+            >
+              <Text style={[type.small, { color: palette.text }]}>
+                Spotify hesap ayarlarını aç
               </Text>
-            </>
-          )}
+            </Pressable>
 
-          <View style={styles.divider} />
+            <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-          <Pressable
-            style={[styles.button, styles.danger, disconnect.isPending && styles.buttonDisabled]}
-            disabled={disconnect.isPending}
-            onPress={() => disconnect.mutate()}
-          >
-            <Text style={styles.buttonText}>Bağlantıyı kaldır</Text>
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <Text style={styles.muted}>
-            Playlist üretebilmek için Spotify hesabını bağlaman gerekiyor. Uygulama şu izinleri
-            isteyecek:
-          </Text>
-          <View style={styles.scopes}>
-            {Object.values(SCOPE_LABELS).map((label) => (
-              <Text key={label} style={styles.scopeText}>
-                • {label}
+            <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+              Dinleme verilerin
+            </Text>
+            <Text style={[type.small, { color: palette.textMuted }]}>
+              {overview.data?.last_synced_at
+                ? `Son senkron: ${new Date(overview.data.last_synced_at).toLocaleString('tr-TR')}`
+                : 'Henüz senkron yapılmadı.'}
+            </Text>
+
+            <Button
+              variant="outline"
+              label="Verileri yenile"
+              loading={sync.isPending}
+              onPress={() => sync.mutate()}
+            />
+
+            {sync.isError && (
+              <Text style={[type.small, { color: palette.danger }]}>
+                {`Yenilenemedi: ${String(sync.error)}`}
               </Text>
-            ))}
-          </View>
-          <Pressable
-            style={[styles.button, connect.isPending && styles.buttonDisabled]}
-            disabled={connect.isPending}
-            onPress={() => connect.mutate()}
-          >
-            {connect.isPending ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.buttonText}>Spotify hesabını bağla</Text>
             )}
-          </Pressable>
-        </>
-      )}
 
-      {connect.isError && !(connect.error instanceof SpotifyCancelledError) && (
-        <Text style={styles.error}>Bağlanamadı: {String(connect.error)}</Text>
-      )}
-      {disconnect.isError && (
-        <Text style={styles.error}>Kaldırılamadı: {String(disconnect.error)}</Text>
-      )}
-    </ScrollView>
+            {overview.data && overview.data.top_artists.length > 0 && (
+              <>
+                <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+                  En çok dinlediğin sanatçılar
+                </Text>
+                {overview.data.top_artists.slice(0, 5).map((a) => (
+                  <Text key={a.provider_artist_id} style={[type.small, { color: palette.text }]}>
+                    {`${a.rank}. ${a.name}`}
+                  </Text>
+                ))}
+              </>
+            )}
+
+            {overview.data && overview.data.top_tracks.length > 0 && (
+              <>
+                <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+                  En çok dinlediğin şarkılar
+                </Text>
+                {overview.data.top_tracks.slice(0, 5).map((t) => (
+                  <Text key={t.provider_track_id} style={[type.small, { color: palette.text }]}>
+                    {`${t.rank}. ${t.name}${t.artist_name ? ` — ${t.artist_name}` : ''}`}
+                  </Text>
+                ))}
+              </>
+            )}
+
+            {overview.data && overview.data.recently_played_count > 0 && (
+              <Text style={[type.small, { color: palette.textMuted }]}>
+                {`Son ${overview.data.recently_played_count} dinleme kaydedildi.`}
+              </Text>
+            )}
+
+            {overview.data && overview.data.enrichment.total > 0 && (
+              <>
+                <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+                  Zevk profilin
+                </Text>
+                {overview.data.taste_tags.length > 0 ? (
+                  <Text style={[type.small, { color: palette.text }]}>
+                    {overview.data.taste_tags
+                      .map((t) => TAG_LABELS[t.value] ?? t.value)
+                      .join(' · ')}
+                  </Text>
+                ) : (
+                  <Text style={[type.small, { color: palette.textMuted }]}>
+                    Sanatçıların türleri hazırlanıyor; birkaç dakika sürebilir.
+                  </Text>
+                )}
+                <Text style={[type.small, { color: palette.textMuted }]}>
+                  {`${overview.data.enrichment.enriched} / ${overview.data.enrichment.total} sanatçı işlendi` +
+                    (overview.data.enrichment.pending > 0
+                      ? `, ${overview.data.enrichment.pending} sırada`
+                      : '') +
+                    (overview.data.enrichment.failed > 0
+                      ? `, ${overview.data.enrichment.failed} bulunamadı`
+                      : '') +
+                    '.'}
+                </Text>
+              </>
+            )}
+
+            <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+            <Button
+              variant="outline"
+              label="Bağlantıyı kaldır"
+              loading={disconnect.isPending}
+              onPress={() => disconnect.mutate()}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={[type.small, { color: palette.textMuted }]}>
+              Playlist üretebilmek için Spotify hesabını bağlaman gerekiyor. Uygulama şu izinleri
+              isteyecek:
+            </Text>
+            <View style={styles.scopes}>
+              {Object.values(SCOPE_LABELS).map((label) => (
+                <Text key={label} style={[type.small, { color: palette.textMuted }]}>
+                  {`• ${label}`}
+                </Text>
+              ))}
+            </View>
+            <Button
+              variant="spotify"
+              label="Spotify hesabını bağla"
+              loading={connect.isPending}
+              onPress={() => connect.mutate()}
+            />
+          </>
+        )}
+
+        {connect.isError && !(connect.error instanceof SpotifyCancelledError) && (
+          <Text style={[type.small, { color: palette.danger }]}>
+            {`Bağlanamadı: ${String(connect.error)}`}
+          </Text>
+        )}
+        {disconnect.isError && (
+          <Text style={[type.small, { color: palette.danger }]}>
+            {`Kaldırılamadı: ${String(disconnect.error)}`}
+          </Text>
+        )}
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>Görünüm</Text>
+        <ThemePicker />
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        <Button variant="outline" label="Çıkış yap" onPress={() => void signOut()} />
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, gap: 16 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  heading: { fontSize: 22, fontWeight: '700' },
-  connected: { fontSize: 16, fontWeight: '600', color: '#1a7f37' },
-  scopes: { gap: 6 },
-  scopeText: { color: '#57606a', fontSize: 14 },
-  button: {
-    backgroundColor: '#1f6feb',
-    paddingVertical: 14,
-    borderRadius: 12,
+  root: { flex: 1 },
+  container: {
+    paddingHorizontal: space.xl,
+    paddingTop: space.sm,
+    paddingBottom: space.xxl,
+    gap: space.md,
+  },
+  center: { paddingVertical: space.xxl, alignItems: 'center' },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
+  icon: { fontSize: 22, lineHeight: 26 },
+  subheading: { marginTop: space.sm, fontWeight: '600' },
+  scopes: { gap: space.xs },
+  divider: { height: 1, marginVertical: space.sm },
+  segments: { flexDirection: 'row', gap: space.sm },
+  segment: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingVertical: space.md,
     alignItems: 'center',
   },
-  danger: { backgroundColor: '#cf222e' },
-  secondary: { backgroundColor: '#57606a' },
-  subheading: { fontSize: 16, fontWeight: '600', marginTop: 8 },
-  listItem: { fontSize: 14, color: '#24292f' },
-  divider: { height: 1, backgroundColor: '#eaeef2', marginVertical: 8 },
-  buttonDisabled: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  muted: { color: '#8b949e' },
-  link: { color: '#1f6feb' },
-  error: { color: '#cf222e' },
 });

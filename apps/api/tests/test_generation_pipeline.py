@@ -47,8 +47,11 @@ CONFIDENCE = {"a1": 0.9}
 
 
 class FakeCatalog:
-    def __init__(self, *, track_names: list[str] | None = None) -> None:
+    def __init__(
+        self, *, track_names: list[str] | None = None, duration_ms: int | None = None
+    ) -> None:
         self._names = track_names or ["Parça 1", "Parça 2"]
+        self._duration_ms = duration_ms
 
     async def get_artist_albums(self, artist_id: str, *, limit: int = 20):
         return [ProviderAlbum(provider_id="al1", name="Albüm", album_type="album")]
@@ -62,6 +65,7 @@ class FakeCatalog:
                 artist_provider_ids=["a1"],
                 album_name=album.name,
                 album_type=album.album_type,
+                duration_ms=self._duration_ms,
             )
             for i, name in enumerate(self._names)
         ]
@@ -81,6 +85,24 @@ def test_run_produces_playlist_items() -> None:
     assert result.playlist_items, "gerçek parça üretilmeli"
     assert result.playlist_items[0].position == 1
     assert result.playlist_items[0].provider_track_id is not None
+
+
+def test_run_carries_track_duration_to_playlist_item() -> None:
+    """Süre sağlayıcıdan geliyordu ama playlist öğesine yazılmıyordu (spec §6)."""
+    result = asyncio.run(
+        run(FakeCatalog(duration_ms=224_000), [SNAPSHOT], TAGS, CONFIDENCE, INTENT)
+    )
+
+    assert result.playlist_items
+    assert all(item.duration_ms == 224_000 for item in result.playlist_items)
+
+
+def test_run_leaves_duration_none_when_provider_omits_it() -> None:
+    """Sağlayıcı süreyi vermezse uydurulmaz; arayüz `None`'da süreyi gizliyor."""
+    result = asyncio.run(run(FakeCatalog(), [SNAPSHOT], TAGS, CONFIDENCE, INTENT))
+
+    assert result.playlist_items
+    assert all(item.duration_ms is None for item in result.playlist_items)
 
 
 def test_run_raises_when_no_snapshots() -> None:

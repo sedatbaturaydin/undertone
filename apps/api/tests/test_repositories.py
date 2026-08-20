@@ -68,6 +68,7 @@ def make_generation(prompt: str = "test prompt") -> Generation:
                     track_name="Motion Sickness",
                     artist_name="Phoebe Bridgers",
                     album_name="Stranger in the Alps",
+                    duration_ms=239_000,
                     relevance_score=0.95,
                     explanation="test",
                 )
@@ -431,6 +432,24 @@ async def test_sql_create_then_get(sql_repos) -> None:
     assert fetched.prompt == generation.prompt
     assert fetched.playlist is not None
     assert fetched.playlist.items[0].artist_name == "Phoebe Bridgers"
+    # 0009 kolonu: süre yazılıp geri okunmalı, aksi halde arayüz "1 sa 34 dk"yı
+    # hiçbir zaman gösteremez (spec: arayuz-yenileme §6).
+    assert fetched.playlist.items[0].duration_ms == 239_000
+
+
+@requires_db
+async def test_sql_duration_stays_null_for_legacy_items(sql_repos) -> None:
+    """Süresi olmayan öğe `None` olarak kalır; 0 ya da hata değil."""
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, "a@example.com")
+    generation = make_generation()
+    assert generation.playlist is not None
+    generation.playlist.items[0].duration_ms = None
+    await generations.create(USER_A, generation)
+
+    fetched = await generations.get(USER_A, generation.id)
+    assert fetched is not None and fetched.playlist is not None
+    assert fetched.playlist.items[0].duration_ms is None
 
 
 @requires_db
