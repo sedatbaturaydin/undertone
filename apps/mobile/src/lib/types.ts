@@ -9,6 +9,8 @@ export interface PlaylistItem {
   artist_name: string;
   album_name: string | null;
   provider_track_id: string | null;
+  /** Migration 0009 öncesi üretimlerde `null`; arayüz o durumda süreyi gizler. */
+  duration_ms: number | null;
   relevance_score: number | null;
   explanation: string | null;
 }
