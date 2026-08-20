@@ -3,8 +3,9 @@
 `OpenAIPromptInterpreter` kullanıcı prompt'unu `PromptIntent`'e çevirir;
 `OpenAIArtistDescriber` sanatçı listesini mood/energy etiketine (spec:
 llm-sanatci-betimlemesi §7.2). İkisi `_build_client`/`_post_with_single_retry`'i
-paylaşır: aynı zaman aşımı/IPv4/tek-retry/test-transport deseni, Spotify/
-MusicBrainz/Wikidata istemcileriyle tutarlı.
+paylaşır: aynı IPv4/tek-retry/test-transport deseni, Spotify/MusicBrainz/Wikidata
+istemcileriyle tutarlı. Zaman aşımı paylaşılmaz — iki yolun gecikme kısıtı zıt,
+bkz. `LLM_TIMEOUT_SECONDS` ve `DESCRIBE_TIMEOUT_SECONDS`.
 
 İstemci kurulumu spotify/http.py'dekiyle aynı gerekçeyle burada yerel tutuluyor
 (metadata/http.py de kendi kopyasını taşıyor): paket sınırları arası bağımlılık
@@ -44,8 +45,19 @@ logger = logging.getLogger(__name__)
 API_URL = "https://api.openai.com/v1/chat/completions"
 
 # p50 ≤ 5 sn bütçesini LLM domine ediyor (DESIGN_NOTES §2.1); 15 sn sert tavan,
-# aşımı fallback'e düşer, kullanıcıyı süresiz bekletmez.
+# aşımı fallback'e düşer, kullanıcıyı süresiz bekletmez. YALNIZCA prompt
+# yorumlayıcısı için: orada istek senkron, kullanıcı ekranda bekliyor.
 LLM_TIMEOUT_SECONDS = 15.0
+
+# Betimleyici bu tavanı MİRAS ALMAZ. 20'lik grup canlı ölçümde 29,0 sn sürdü
+# (956 prompt + 1172 completion token; darboğaz completion üretimi ve grup
+# büyüklüğüyle doğrusal artıyor). 15 sn'lik kullanıcı tavanı her doldurma turunu
+# ReadTimeout'a düşürüyordu — tur `hedef=20 yanıt=0 yazılan=0` dönüyor, damgalama
+# olmadığı için devre kesici turu verimsiz sayıp 900 sn soğumaya alıyordu
+# (2026-08-20 canlı bulgusu, ilk doldurma denemesi). Betimleme arka plan işi:
+# kimse beklemiyor, uzun tavanın maliyeti yalnızca hatanın geç görünmesi.
+# Ölçülenin ~4 katı, yük ve daha büyük gruplara pay bırakıyor.
+DESCRIBE_TIMEOUT_SECONDS = 120.0
 
 # 429'daki Retry-After tavanı: kullanıcı senkron bekliyor, daha fazlası bekletilemez.
 _MAX_RETRY_AFTER_SECONDS = 10.0
@@ -55,14 +67,20 @@ def _build_client(
     api_key: str,
     prefer_ipv4: bool,
     transport: httpx.AsyncBaseTransport | None,
+    timeout_seconds: float,
 ) -> httpx.AsyncClient:
     """`OpenAIPromptInterpreter` ve `OpenAIArtistDescriber` ortak istemci kurulumu.
 
-    Tek yerde tutuluyor ki IPv4/timeout/test-transport davranışı iki sınıfta
-    ayrışmasın (spec: llm-sanatci-betimlemesi §7.2).
+    Tek yerde tutuluyor ki IPv4/test-transport davranışı iki sınıfta ayrışmasın
+    (spec: llm-sanatci-betimlemesi §7.2).
+
+    Zaman aşımı ise bilinçli olarak ÇAĞIRANIN kararı: iki yolun gecikme kısıtı
+    zıt. Yorumlayıcıda kullanıcı senkron bekliyor (`LLM_TIMEOUT_SECONDS`),
+    betimleyici arka planda grup işliyor (`DESCRIBE_TIMEOUT_SECONDS`). Ortak tek
+    değer tutulduğunda betimleme her turda zaman aşımına düşüyordu.
     """
     headers = {"Authorization": f"Bearer {api_key}"}
-    timeout = httpx.Timeout(LLM_TIMEOUT_SECONDS)
+    timeout = httpx.Timeout(timeout_seconds)
     if transport is not None:
         return httpx.AsyncClient(timeout=timeout, headers=headers, transport=transport)
     if not prefer_ipv4:
@@ -140,7 +158,9 @@ class OpenAIPromptInterpreter:
         started = time.monotonic()
         try:
             payload = await _post_with_single_retry(
-                lambda: _build_client(self._api_key, self._prefer_ipv4, self._transport),
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, LLM_TIMEOUT_SECONDS
+                ),
                 self._body(prompt),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
@@ -220,7 +240,9 @@ class OpenAIArtistDescriber:
         requested = {t.mbid: t.name for t in targets}
         try:
             payload = await _post_with_single_retry(
-                lambda: _build_client(self._api_key, self._prefer_ipv4, self._transport),
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, DESCRIBE_TIMEOUT_SECONDS
+                ),
                 self._body(targets),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
