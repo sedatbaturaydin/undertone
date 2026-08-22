@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     llm_describe_max_idle_rounds: int = 3
     llm_describe_cooldown_seconds: float = 900.0
 
+    # --- Playlist üretim motoru (spec 2026-08-22: llm-playlist-uretimi §8) ---
+    # "llm": playlist'i tek LLM çağrısı üretir (spec 2026-08-22).
+    # "scoring": eski skorlama motoru. Geri dönüş yolu; motor silinmedi.
+    playlist_engine: str = "llm"
+
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
     # aşımına uğrayana kadar (~12 sn) bekliyor ve her dış servis çağrısı bu kadar

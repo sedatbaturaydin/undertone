@@ -45,8 +45,8 @@ from app.repositories.sql import (
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
-from app.services.llm.openai import OpenAIPromptInterpreter
-from app.services.llm.protocols import PromptInterpreter
+from app.services.llm.openai import OpenAIPlaylistGenerator, OpenAIPromptInterpreter
+from app.services.llm.protocols import PlaylistGenerator, PromptInterpreter
 from app.services.metadata.wikidata import WikidataSpotifyProvider
 from app.services.spotify.oauth import SpotifyOAuthClient
 from app.services.spotify.tokens import SpotifyTokenManager
@@ -191,6 +191,20 @@ def get_prompt_interpreter(settings: SettingsDep) -> PromptInterpreter | None:
 
 
 PromptInterpreterDep = Annotated[PromptInterpreter | None, Depends(get_prompt_interpreter)]
+
+
+def get_playlist_generator(settings: SettingsDep) -> PlaylistGenerator | None:
+    """Anahtar yoksa None; endpoint skorlama yoluna düşer (anahtarsız dev çalışır)."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIPlaylistGenerator(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+PlaylistGeneratorDep = Annotated[PlaylistGenerator | None, Depends(get_playlist_generator)]
 
 
 def get_wikidata_lookup(settings: SettingsDep) -> WikidataSpotifyProvider | None:

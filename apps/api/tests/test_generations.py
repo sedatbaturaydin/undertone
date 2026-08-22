@@ -16,12 +16,20 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_spotify_token_manager, get_wikidata_lookup
+from app.api.dependencies import (
+    get_playlist_generator,
+    get_spotify_token_manager,
+    get_wikidata_lookup,
+)
 from app.api.v1 import generations as generations_module
+from app.core.config import Settings, get_settings
 from app.main import app
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.budget import source_budget
 from app.services.generation.candidates import candidate_config
+from app.services.generation.llm_playlist import SuggestedTrack
+from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.metadata.errors import MetadataUnavailable
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
 from app.services.recommendation.config import scoring_config
@@ -506,3 +514,126 @@ def test_delete_foreign_generation_404_and_survives(
     assert resp.status_code == 404
     survivor = client.get(f"/api/v1/generations/{generation_id}", headers=auth_headers)
     assert survivor.status_code == 200
+
+
+# --- Task 8: PLAYLIST_ENGINE bayragi -----------------------------------------------
+#
+# Kontrolör kararı (Ruling 3): brief'in taslak testi iki hata içeriyordu — bağımlılık
+# geçersiz kılması `app.api.dependencies.get_playlist_generator` üzerinden yapılmalı
+# (bu fonksiyon `generations` modülünde tanımlı değil), ve `get_settings`
+# `app.core.config`'te. Üçüncü ve en önemlisi: bu görev varsayılanı `llm` yaptığı
+# için bayrağı açıkça kurmayan bir `scoring` testi anahtarsızlığı ölçerdi, bayrağın
+# işlediğini değil. Bu yüzden her iki motor testi de bayrağı `app.dependency_overrides`
+# ile AÇIKÇA kuruyor.
+
+
+class _StubGenerator:
+    """`generations` uç noktasına enjekte edilen sahte üretici — ağa çıkmaz."""
+
+    def __init__(self, tracks: list[SuggestedTrack], error: Exception | None = None) -> None:
+        self._tracks = tracks
+        self._error = error
+        self.called = False
+
+    async def generate(
+        self, prompt: str, profile: TasteProfile, *, count: int
+    ) -> list[SuggestedTrack]:
+        self.called = True
+        if self._error is not None:
+            raise self._error
+        return self._tracks
+
+
+def _engine_settings(playlist_engine: str) -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        app_env="development",
+        playlist_engine=playlist_engine,
+    )
+
+
+@pytest.fixture
+def use_llm_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Bayrağı açıkça `llm`e alır. `app.dependency_overrides` üzerinden `get_settings`
+    geçersiz kılınıyor — `conftest.client` zaten kendi ayar nesnesini aynı yolla
+    veriyor, ayar nesnesine `monkeypatch.setattr` YAPILMIYOR (Ruling 3)."""
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: _engine_settings("llm"))
+    yield
+
+
+@pytest.fixture
+def use_scoring_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Bayrağı açıkça `scoring`e alır: varsayılan artık `llm` olduğu için bunu
+    belirtmeden geçen bir test bayrağın işlediğini değil anahtarsızlığı ölçerdi
+    (Ruling 3)."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("scoring")
+    )
+    yield
+
+
+def test_llm_engine_skips_the_scoring_pipeline(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`parsed_intent` None kalır: yorumlayıcı bu yolda hiç çağrılmıyor (spec §2)."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("skorlama motoru çağrılmamalıydı")
+
+    monkeypatch.setattr(generations_module, "run_pipeline", _explode)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert generator.called
+    assert response.json()["parsed_intent"] is None
+
+
+def test_scoring_engine_flag_keeps_the_old_path(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_scoring_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Geri dönüş yolu: bayrak `scoring` iken davranış birebir eski hali.
+
+    Sahte üretici enjekte edilse BİLE çağrılmamalı — bu, bayrağın gerçekten
+    skorlama yoluna dallandığını kanıtlar (anahtarsızlık değil, Ruling 3)."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert not generator.called
+    # Eski yol intent üretir; yeni yol üretmez. Ayrımın tek görünür işareti bu.
+    assert response.json()["parsed_intent"] is not None
+
+
+def test_generation_failure_becomes_502(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boş playlist sessiz başarısızlık olurdu; hata kullanıcıya görünür."""
+    generator = _StubGenerator([], error=PlaylistGenerationFailed("ConnectError"))
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 502

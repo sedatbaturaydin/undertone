@@ -21,9 +21,11 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
+    CatalogMatchRepoDep,
     CurrentUser,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
+    PlaylistGeneratorDep,
     PromptInterpreterDep,
     SettingsDep,
     SpotifyTokenManagerDep,
@@ -32,8 +34,12 @@ from app.api.dependencies import (
 from app.core.ratelimit import SlidingWindowLimiter
 from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
 from app.schemas.listening import SnapshotType
+from app.services.catalog.resolver import TrackResolver
 from app.services.generation.errors import NoListeningData
+from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.pipeline import run as run_pipeline
+from app.services.generation.taste_profile import build_taste_profile
+from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
 from app.services.metadata.collect import collect_artist_refs
 from app.services.metadata.jit import jit_enrich
@@ -78,6 +84,14 @@ _LOGGED_METADATA_KEYS = (
     "coverage_swaps",
     "coverage_deficit_before",
     "coverage_deficit_after",
+    # LLM yolu (`run_llm_pipeline`): istenen/dönen/çözülen sayısı, kısa kalma miktarı,
+    # tanıdıklık ölçümü (spec §3.3, §4 — Task 8).
+    "istenen",
+    "donen",
+    "cozulen",
+    "kisa_kaldi",
+    "tanidik",
+    "tanidik_orani",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir
@@ -121,11 +135,13 @@ async def create_generation(
     user: CurrentUser,
     generations: GenerationRepoDep,
     interpreter: PromptInterpreterDep,
+    generator: PlaylistGeneratorDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
     artists_repo: ArtistMetadataRepoDep,
     settings: SettingsDep,
     wikidata_lookup: WikidataLookupDep,
+    matches: CatalogMatchRepoDep,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -133,7 +149,11 @@ async def create_generation(
             detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
         )
 
-    if interpreter is None:
+    if settings.playlist_engine == "llm" and generator is not None:
+        # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
+        # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
+        intent = None
+    elif interpreter is None:
         # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
         intent = fallback_intent(payload.playlist_length)
     else:
@@ -188,32 +208,52 @@ async def create_generation(
 
     generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
-    try:
-        pipeline_result = await run_pipeline(
-            catalog,
-            stored,
-            tags_by_artist,
-            confidence_by_artist,
-            intent,
-            # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
-            # yoksa canlı JIT'le tamamlanır.
-            artists=artists_repo,
-            lookup=wikidata_lookup,
-            provider=PROVIDER,
-        )
-    except NoListeningData as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
-        ) from exc
+    if intent is None:
+        # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent` yalnızca
+        # o kontrol geçtiğinde None kalıyor.
+        assert generator is not None
+        try:
+            result = await run_llm_pipeline(
+                generator,
+                TrackResolver(catalog, matches),
+                catalog,
+                prompt=payload.prompt,
+                profile=build_taste_profile(stored),
+            )
+        except PlaylistGenerationFailed as exc:
+            # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                detail="Playlist üretilemedi, tekrar dener misin?",
+            ) from exc
+    else:
+        try:
+            result = await run_pipeline(
+                catalog,
+                stored,
+                tags_by_artist,
+                confidence_by_artist,
+                intent,
+                # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
+                # yoksa canlı JIT'le tamamlanır.
+                artists=artists_repo,
+                lookup=wikidata_lookup,
+                provider=PROVIDER,
+            )
+        except NoListeningData as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+            ) from exc
 
     # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
     # kırılımı ve kısa liste sebebi loga yazılmazsa "sessizce az aday" canlıda hiçbir
-    # sinyal üretmeden aylarca sürebilir.
+    # sinyal üretmeden aylarca sürebilir. LLM yolunda da aynı sözlük geliyor
+    # (istenen/dönen/çözülen/kısa_kaldı/tanıdık/tanıdık_oranı), whitelist ortak.
     logger.info(
         "Üretim tamamlandı: generation_id=%s metadata=%s",
         generation_id,
-        _loggable_metadata(pipeline_result.metadata),
+        _loggable_metadata(result.metadata),
     )
 
     now = datetime.now(UTC)
@@ -228,7 +268,7 @@ async def create_generation(
             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
             title=payload.prompt[:60],
             description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
-            items=pipeline_result.playlist_items,
+            items=result.playlist_items,
         ),
         parsed_intent=intent,
         is_stub=False,
