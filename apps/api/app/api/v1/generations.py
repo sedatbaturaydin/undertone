@@ -153,13 +153,22 @@ async def create_generation(
         # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
         # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
         intent = None
-    elif interpreter is None:
-        # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
-        intent = fallback_intent(payload.playlist_length)
     else:
-        intent = await interpreter.interpret(
-            payload.prompt, playlist_length=payload.playlist_length
-        )
+        if settings.playlist_engine == "llm" and generator is None:
+            # Sessiz düşüş: anahtar yokken `get_playlist_generator` None döner ve
+            # endpoint fark ettirmeden skorlama motoruna (bu dalın var oluş sebebi
+            # onu kurtarmamak) düşer. Canlıdaki semptom teşhis edilemez bir "playlist'ler
+            # yine kötüleşti" olur (final inceleme Bulgu 4).
+            logger.warning(
+                "PLAYLIST_ENGINE=llm ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
+            )
+        if interpreter is None:
+            # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
+            intent = fallback_intent(payload.playlist_length)
+        else:
+            intent = await interpreter.interpret(
+                payload.prompt, playlist_length=payload.playlist_length
+            )
 
     if tokens is None:
         raise HTTPException(

@@ -548,8 +548,18 @@ def _engine_settings(playlist_engine: str) -> Settings:
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
         app_env="development",
-        playlist_engine=playlist_engine,
+        playlist_engine=playlist_engine,  # type: ignore[arg-type]
     )
+
+
+def test_playlist_engine_rejects_unknown_value() -> None:
+    """Bulgu 5 (final inceleme, minör): `PLAYLIST_ENGINE=LLM` (büyük harf) ya da bir
+    yazım hatası eskiden sessizce `scoring`e düşüyordu -- `str` alan hiçbir şeyi
+    reddetmiyordu. `Literal["llm", "scoring"]` boot anında pydantic doğrulaması ister."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _engine_settings("LLM")
 
 
 @pytest.fixture
@@ -711,6 +721,30 @@ def test_llm_engine_without_listening_data_returns_409(
     assert "senkron" in response.json()["detail"]
     # Guard LLM çağrısından ÖNCE devrede: uydurma playlist üretilmemeli.
     assert not generator.called
+
+
+def test_llm_engine_without_generator_logs_downgrade_warning(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bulgu 4 (final inceleme, minör): `PLAYLIST_ENGINE=llm` ama OpenAI anahtarı yok
+    -> `get_playlist_generator` None döner ve endpoint sessizce skorlama motoruna
+    düşer. Canlıda görünen semptom "playlist'ler yine kötüleşti" oluyor, hiçbir log
+    satırı sebebi göstermiyor. `get_playlist_generator` override edilmiyor: gerçek
+    dependency, conftest'in boşalttığı OPENAI_API_KEY ile None dönüyor (Bulgu 6)."""
+    with caplog.at_level(logging.WARNING, logger="app.api.v1.generations"):
+        response = client.post(
+            "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+        )
+
+    assert response.status_code == 201
+    # Skorlama yoluna düştüğünün kanıtı: bu yol intent üretir, LLM yolu üretmez.
+    assert response.json()["parsed_intent"] is not None
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("llm" in w and "skorlama" in w for w in warnings), warnings
 
 
 def test_scoring_engine_still_runs_jit_enrichment(

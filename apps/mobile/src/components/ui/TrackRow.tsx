@@ -32,7 +32,13 @@ export function TrackRow({ trackName, artistName, durationMs, albumImageUrl }: T
       {/* Kapak yoksa renk karesi kalıyor: sanatçı adından türediği için aynı
           sanatçı listede her yerde aynı rengi alır (spec: arayuz-yenileme §5). */}
       {albumImageUrl !== null ? (
-        <Image source={{ uri: albumImageUrl }} style={styles.swatch} />
+        // Kapak URL'si ölü çıkabilir: renk karesi arka planda kalırsa yükleme
+        // sırasında ve yükleme başarısız olduğunda boşluk değil, swatch görünür
+        // (spec 2026-08-22: llm-playlist-uretimi final inceleme Bulgu 7).
+        <Image
+          source={{ uri: albumImageUrl }}
+          style={[styles.swatch, { backgroundColor: swatch }]}
+        />
       ) : (
         <View style={[styles.swatch, { backgroundColor: swatch }]} />
       )}

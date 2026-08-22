@@ -12,6 +12,13 @@ os.environ.setdefault("METADATA_WORKER_ENABLED", "false")
 # Aynı gerekçe: JIT zenginleştirme açıkken get_wikidata_lookup gerçek bir
 # WikidataSpotifyProvider döner ve endpoint testleri ağa çıkar.
 os.environ.setdefault("JIT_ENRICHMENT_ENABLED", "false")
+# Aynı sınıf hata üçüncü kez: geliştirici makinesinde export edilmiş gerçek bir
+# OPENAI_API_KEY varsa, varsayılan PLAYLIST_ENGINE=llm ile get_playlist_generator
+# gerçek bir OpenAIPlaylistGenerator döner. Üretim testleri o zaman istek başına
+# ~2,5k token'lık ücretli bir çağrı yapar, 15 sn yerine 40 sn'lik playlist zaman
+# aşımına takılır ve gerçek ağa çıktığı için sahte transport yerine sert 502 alır
+# (spec: llm-playlist-uretimi §9, final inceleme Bulgu 6).
+os.environ.setdefault("OPENAI_API_KEY", "")
 
 import jwt  # noqa: E402
 import pytest  # noqa: E402

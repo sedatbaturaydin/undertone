@@ -6,6 +6,7 @@ eder. Bkz. docs/TECH_STACK.md §14 (secret'lar client'a yazılmaz, yalnızca bac
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -83,7 +84,10 @@ class Settings(BaseSettings):
     # --- Playlist üretim motoru (spec 2026-08-22: llm-playlist-uretimi §8) ---
     # "llm": playlist'i tek LLM çağrısı üretir (spec 2026-08-22).
     # "scoring": eski skorlama motoru. Geri dönüş yolu; motor silinmedi.
-    playlist_engine: str = "llm"
+    # `Literal`: `str` iken "LLM" (büyük harf) ya da bir yazım hatası sessizce
+    # `scoring`e düşüyordu (final inceleme Bulgu 5) — artık boot anında pydantic
+    # reddediyor.
+    playlist_engine: Literal["llm", "scoring"] = "llm"
 
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
