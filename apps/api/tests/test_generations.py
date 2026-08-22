@@ -637,3 +637,70 @@ def test_generation_failure_becomes_502(
     )
 
     assert response.status_code == 502
+
+
+# --- Fix round 1 (kontrolör bulgusu): JIT zenginleştirme yalnızca skorlama yolunda ---
+#
+# `tags_by_artist`/`confidence_by_artist` ve olası `jit_enrich` ağ turu yalnızca
+# `run_pipeline`e gidiyor; `run_llm_pipeline` bunlara hiç ihtiyaç duymuyor. Bu blok
+# LLM yolunda da koşarsa (üretimde `jit_enrichment_enabled` varsayılan `True`),
+# sonucu atılan gerçek bir Wikidata ağ turu olur ve spec §4'ün dar gecideği daha da
+# kötüleşir. `conftest` paket geneli JIT'i kapattığı (`JIT_ENRICHMENT_ENABLED=false`)
+# için bu, bayrak testlerinde görünmez -- bu yüzden `jit_enrich`i doğrudan sahteleyip
+# çağrılıp çağrılmadığını iddia ediyoruz.
+
+
+def test_llm_engine_skips_jit_enrichment(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLM yolu sanatçı etiketlerine hiç bakmıyor (spec §2): JIT zenginleştirme
+    (Wikidata ağ turu) bu yolda hiç çağrılmamalı."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+    monkeypatch.setitem(app.dependency_overrides, get_wikidata_lookup, lambda: FakeLookup())
+
+    calls: list[object] = []
+
+    async def _spy_jit_enrich(missing: object, artists: object, *, lookup: object) -> set[str]:
+        calls.append(missing)
+        return set()
+
+    monkeypatch.setattr(generations_module, "jit_enrich", _spy_jit_enrich)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert calls == []
+
+
+def test_scoring_engine_still_runs_jit_enrichment(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_scoring_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Karşılaştırma: bayrak `scoring` iken JIT zenginleştirme hâlâ çalışır -- yalnızca
+    LLM yolu atlamalı, bu bir genel regresyon olmamalı."""
+    monkeypatch.setitem(app.dependency_overrides, get_wikidata_lookup, lambda: FakeLookup())
+
+    calls: list[object] = []
+
+    async def _spy_jit_enrich(missing: object, artists: object, *, lookup: object) -> set[str]:
+        calls.append(missing)
+        return set()
+
+    monkeypatch.setattr(generations_module, "jit_enrich", _spy_jit_enrich)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert len(calls) == 1

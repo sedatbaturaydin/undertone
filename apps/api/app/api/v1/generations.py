@@ -189,23 +189,6 @@ async def create_generation(
         if snapshot is not None
     ]
 
-    refs = collect_artist_refs(stored, PROVIDER)
-    artist_ids = [ref.provider_artist_id for ref in refs]
-    tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
-    confidence_by_artist = await artists_repo.confidence_by_provider_id(PROVIDER, artist_ids)
-
-    # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
-    # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
-    missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
-    if missing and wikidata_lookup is not None:
-        resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
-        if resolved:
-            ids = sorted(resolved)
-            tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
-            confidence_by_artist.update(
-                await artists_repo.confidence_by_provider_id(PROVIDER, ids)
-            )
-
     generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
     if intent is None:
@@ -227,6 +210,28 @@ async def create_generation(
                 detail="Playlist üretilemedi, tekrar dener misin?",
             ) from exc
     else:
+        # Etiket zenginleştirme yalnızca skorlama yoluna özgü: LLM yolu sanatçı
+        # etiketlerine hiç bakmıyor (spec §2), burada koşarsa sonucu atılan bir
+        # Wikidata ağ turu olurdu (gecikme tavanını boşuna kötüleştirir).
+        refs = collect_artist_refs(stored, PROVIDER)
+        artist_ids = [ref.provider_artist_id for ref in refs]
+        tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
+        confidence_by_artist = await artists_repo.confidence_by_provider_id(
+            PROVIDER, artist_ids
+        )
+
+        # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
+        # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
+        missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
+        if missing and wikidata_lookup is not None:
+            resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
+            if resolved:
+                ids = sorted(resolved)
+                tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
+                confidence_by_artist.update(
+                    await artists_repo.confidence_by_provider_id(PROVIDER, ids)
+                )
+
         try:
             result = await run_pipeline(
                 catalog,
