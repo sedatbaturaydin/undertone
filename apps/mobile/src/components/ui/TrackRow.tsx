@@ -6,7 +6,7 @@
  * yerde aynı rengi alıyor ve göz grupları kendiliğinden yakalıyor.
  */
 
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { formatDuration, swatchIndexFor } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -17,18 +17,25 @@ interface TrackRowProps {
   trackName: string;
   artistName: string;
   durationMs: number | null;
+  albumImageUrl: string | null;
 }
 
 const SWATCH_SIZE = 38;
 
-export function TrackRow({ trackName, artistName, durationMs }: TrackRowProps) {
+export function TrackRow({ trackName, artistName, durationMs, albumImageUrl }: TrackRowProps) {
   const { palette } = useTheme();
   const swatch = palette.swatch[swatchIndexFor(artistName, SWATCH_COUNT)];
   const duration = formatDuration(durationMs);
 
   return (
     <View style={styles.row}>
-      <View style={[styles.swatch, { backgroundColor: swatch }]} />
+      {/* Kapak yoksa renk karesi kalıyor: sanatçı adından türediği için aynı
+          sanatçı listede her yerde aynı rengi alır (spec: arayuz-yenileme §5). */}
+      {albumImageUrl !== null ? (
+        <Image source={{ uri: albumImageUrl }} style={styles.swatch} />
+      ) : (
+        <View style={[styles.swatch, { backgroundColor: swatch }]} />
+      )}
       <View style={styles.body}>
         <Text numberOfLines={1} style={[type.body, { color: palette.text }]}>
           {trackName}

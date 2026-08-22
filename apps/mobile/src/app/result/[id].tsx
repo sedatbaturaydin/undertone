@@ -249,6 +249,7 @@ export default function ResultScreen() {
               trackName={item.track_name}
               artistName={item.artist_name}
               durationMs={item.duration_ms}
+              albumImageUrl={item.album_image_url}
             />
           ))}
         </View>
