@@ -920,12 +920,15 @@ ayarlanacak):**
 - **`send_with_retry` bağlantı havuzu** (`http.py` + `client.py`/`oauth.py`/
   `provider.py`): şu an çağrı başına yeni `AsyncClient`, yani her çağrıda TCP+TLS
   el sıkışması. Eşzamanlılık sonrası önemi azaldı ama duruyor.
-- **Cache çözünürlüğü (2026-08-16 tabanı, doldurma ÖNCESİ ölçüldü):** 22.354
-  sanatçı / 1.155 farklı vektör (vektör başına 19,4). LLM betimlemesi doldurması
-  sonrası aynı script (`apps/api/scripts/measure_resolution.py`) tekrar koşulacak;
-  hedef en az 3 kat farklı vektör (spec: llm-sanatci-betimlemesi §10). Canlı
+- **Cache çözünürlüğü — ÖLÇÜLDÜ VE HEDEF TUTTU (2026-08-22).** Taban (08-16):
+  22.354 sanatçı / 1.155 farklı vektör (vektör başına 19,4). Doldurma sonrası aynı
+  script (`apps/api/scripts/measure_resolution.py`): 22.362 sanatçı / **3.890 farklı
+  vektör** (5,7), etiketsiz %23 → %12,3. Hedef 3 kat idi, 3,37 kat geldi (spec:
+  llm-sanatci-betimlemesi §10). Ayrıntı: `docs/ONERI_MOTORU_DURUM.md` §4.1. Canlı
   prob'un ayrışma kanıtı (Snail Mail ↔ Greenskeepers, doldurma öncesi tek çağrı)
   Task 5 raporunda kayıtlı: `.superpowers/sdd/2026-08-16-llm-sanatci-betimlemesi/task-5-report.md`.
+  Not: `neutral_prompt_similarity: 0.50` kalibrasyonu artık gerçek dağılımla
+  yapılabilir — etiketsiz oran %23 değil %12,3.
 
 **Bu faza gelenler:**
 

@@ -4,14 +4,14 @@
 > neyin beklediğini tek yerde tutar. Tasarım gerekçeleri spec'lerde, adım adım
 > uygulama planlarda; burası ikisinin arasındaki "şu an neredeyiz" katmanı.
 >
-> Son güncelleme: 2026-08-20
+> Son güncelleme: 2026-08-22
 
 ## 1. Bir bakışta
 
 | | |
 |---|---|
 | V2 migrasyonu | Aşama 1-6 tamamlandı, main'de |
-| LLM sanatçı betimlemesi | Doldurma **2026-08-20 18:59'da başladı ve koşuyor** (dev) |
+| LLM sanatçı betimlemesi | Doldurma **2026-08-22 06:05'te BİTTİ** (dev) — farklı vektör 1.155 → **3.890** |
 | Test paketi | 735 geçiyor, 61 atlanıyor (`@requires_db` ve canlı problar) |
 | Tip denetimi | `uv run pyright` → 0 hata |
 | Bekleyen en büyük iş | Etiket bolluğu artefaktı (§5) — doldurma bunu çözmüyor |
@@ -146,9 +146,10 @@ Kapsama takası tavanına dayandı (3 takas) ama eksiklik yalnızca 0.714 → 0.
 
 Bu iki bulgu henüz **düzeltilmedi** (bkz. §5).
 
-## 4. LLM betimleme doldurması — 2026-08-20'de başladı
+## 4. LLM betimleme doldurması — tamamlandı (2026-08-22)
 
-Mekanizma main'de; dev ortamında **açık ve koşuyor**. Açılırken gereken adımlar:
+Mekanizma main'de; dev ortamında koşuldu ve **bitti** (sonuçlar §4.1). Açılırken
+gereken adımlar:
 
 1. Prod veritabanına `alembic upgrade head` (migration 0008)
 2. `.env`: `LLM_DESCRIBE_ENABLED=true`
@@ -172,7 +173,8 @@ cache'e giriyor, bir daha sorulmuyor.
 
 Dikkat: boşta kalma zinciri **önce süpürmeyi** deniyor, betimleme ancak süpürme iş
 bulamazsa çalışıyor. Süpürme turu 2026-08-15'te kapandı ve aralık 7 gün, yani
-2026-08-22'den itibaren ikisi boşta kalma yuvası için yarışacak.
+2026-08-22'den itibaren ikisi boşta kalma yuvası için yarışıyor — doldurmanın son
+koşusu boyunca süpürme bu yüzden geçici olarak kapatıldı, bitince geri açıldı.
 
 **Korumalar:** bilinirlik eşiği (model bilmiyorsa `low`/`unknown` der, etiket
 yazılmaz, negatif cache'e girer ve bir daha sorulmaz); boş-etiket koruması (kötü
@@ -184,6 +186,30 @@ tavana yazılmıyordu, bu boşluğu kapatıyor).
 koşulur. Hedef: farklı vektör sayısı 1.155'ten en az 3 katına çıksın; Snail Mail ile
 Greenskeepers'ın kosinüsü 1.0 olmaktan çıksın (canlı prob bunu şimdiden doğruladı:
 Snail Mail `familiarity=high`, kosinüs 0.0).
+
+### 4.1 Sonuç (2026-08-22) — ölçüt tutturuldu
+
+Koşu iki parçada yapıldı: 2026-08-20 18:59-21:45 arası (internet kesintisiyle 5.344
+damgada öldü) ve 2026-08-22 00:52-06:05 arası (kalan 14.001 hedef, 779 tur).
+
+| Ölçüm | Doldurma öncesi (08-16) | Sonrası (08-22) |
+|---|---|---|
+| Sanatçı | 22.354 | 22.362 |
+| **Farklı vektör** | **1.155** | **3.890** (3,37 kat — hedef ≥3.465) |
+| Vektör başına | 19,4 | 5,7 |
+| Hiç etiketi olmayan | %23 → %20,2 (ara) | **%12,3** (2.755) |
+| En az 1 LLM etiketi taşıyan | 0 | 10.653 (%47,6) |
+
+Toplam 20.738 sanatçı damgalandı; bunların yarısına yakını etiket aldı, kalanı
+`low`/`unknown` bilinirlikle negatif cache'e girdi (tasarım gereği — bir daha
+sorulmuyor). İkinci parçanın maliyeti ~752k girdi + ~1,13M çıktı token ≈ **$2,1**
+(gpt-4.1-mini); iki parça toplamı ~$2,8, öngörülen $2-3 bandında. Tek arıza: bir
+turda `ReadTimeout` (120,1 sn), sonraki turda kendiliğinden toparlandı.
+
+**Çözülmeyen:** en kalabalık vektörler hâlâ tür-türevi kümeler
+(`['energetic','pop','uplifting']` 1.589 sanatçı, `['driving','energetic','rock']`
+795). Doldurma çözünürlüğü açtı ama §5'teki **etiket bolluğu artefaktını
+çözmüyor** — o hâlâ açık ve motorun en büyük işi.
 
 ## 5. Açık işler
 
