@@ -46,3 +46,31 @@ def test_to_track_without_album_leaves_fields_none() -> None:
     assert track.album_type is None
     assert track.release_date is None
     assert track.explicit is False
+
+
+def test_to_track_takes_smallest_album_image() -> None:
+    """Spotify görselleri en büyükten sıralıyor; liste satırı küçük olduğu için
+    en küçüğü alınıyor — `to_artist` ile aynı kural."""
+    item = {
+        "id": "t1",
+        "name": "Tempest",
+        "artists": [{"id": "a1", "name": "Ethel Cain"}],
+        "album": {
+            "name": "Preacher's Daughter",
+            "images": [
+                {"url": "https://i/640", "width": 640},
+                {"url": "https://i/300", "width": 300},
+                {"url": "https://i/64", "width": 64},
+            ],
+        },
+    }
+
+    assert to_track(item).album_image_url == "https://i/64"
+
+
+def test_to_track_without_album_images_is_none() -> None:
+    """`albums/{id}/tracks` sadeleştirilmiş nesne döndürüyor ve albüm alanları
+    orada boş geliyor; bu yol çökmemeli."""
+    item = {"id": "t2", "name": "Bobby", "artists": [], "album": {}}
+
+    assert to_track(item).album_image_url is None

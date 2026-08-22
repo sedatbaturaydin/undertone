@@ -16,6 +16,7 @@ from app.services.music.models import ProviderArtist, ProviderTrack
 def to_track(item: dict[str, Any]) -> ProviderTrack:
     artists = item.get("artists") or []
     album = item.get("album") or {}
+    album_images = album.get("images") or []
     external_ids = item.get("external_ids") or {}
     return ProviderTrack(
         provider_id=item["id"],
@@ -28,6 +29,9 @@ def to_track(item: dict[str, Any]) -> ProviderTrack:
         popularity=item.get("popularity"),
         album_type=album.get("album_type"),
         release_date=album.get("release_date"),
+        # Spotify görselleri en büyükten sıralıyor; satırda küçük gösterildiği
+        # için en küçüğü alınıyor (`to_artist` ile aynı kural).
+        album_image_url=album_images[-1]["url"] if album_images else None,
         explicit=bool(item.get("explicit", False)),
     )
 
