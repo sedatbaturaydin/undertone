@@ -75,3 +75,45 @@ def test_prompt_block_lists_artists_then_tracks() -> None:
 
     assert "Ethel Cain" in block
     assert "Tempest — Ethel Cain" in block
+
+
+def _top_artists_snapshot(names: list[str]) -> Snapshot:
+    """`sync.py::_artist_metadata` yalnızca `name`/`genres`/`popularity`/`image_url`
+    yazar — `artist_names` YOK. Gerçek `top_artists` snapshot'ını taklit eder."""
+    return Snapshot(
+        snapshot_type=SnapshotType.top_artists,
+        captured_at=datetime.now(UTC),
+        items=[
+            SnapshotItem(
+                rank=i + 1,
+                provider_artist_id=f"a{i + 1}",
+                weight=1.0,
+                item_metadata={"name": name, "genres": [], "popularity": 50, "image_url": None},
+            )
+            for i, name in enumerate(names)
+        ],
+    )
+
+
+def test_top_artists_snapshot_contributes_artist_names() -> None:
+    """Bulgu 2: `top_artists` öğelerinde `artist_names` alanı yok (yalnızca `name`),
+    bu yüzden eski kod her satırı `continue` ile atlıyordu. `name` doğrudan sanatçı
+    adı olarak alınmalı, parça katkısı olmadan."""
+    profile = build_taste_profile([_top_artists_snapshot(["Ethel Cain"])])
+
+    assert profile.artist_names == ["Ethel Cain"]
+    assert profile.tracks == []
+
+
+def test_top_artists_snapshot_dedupes_with_track_snapshots() -> None:
+    """Aynı sanatçı hem `top_artists` hem `top_tracks`'te görünebilir; ilk görülen
+    kazanır (sıra: `top_artists` önce geliyor gerçek çağrıda)."""
+    profile = build_taste_profile(
+        [
+            _top_artists_snapshot(["Ethel Cain"]),
+            _snapshot([_item(1, "t1", "Tempest", "Ethel Cain")]),
+        ]
+    )
+
+    assert profile.artist_names == ["Ethel Cain"]
+    assert profile.tracks == [("Tempest", "Ethel Cain")]

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.schemas.listening import Snapshot
+from app.schemas.listening import Snapshot, SnapshotType
 
 # Ölçüm (spec §3.1): 123 sanatçı 630 token, +100 parça 1.539 token, +150 parça
 # 1.999. 100'de duruyoruz — 150'nin kazancı token artışını karşılamıyor.
@@ -36,7 +36,14 @@ def build_taste_profile(
     snapshots: list[Snapshot], *, max_tracks: int = MAX_PROFILE_TRACKS
 ) -> TasteProfile:
     """Snapshot'ları tek profile indirger. Girdi sırası korunur: snapshot'lar
-    rank'e göre sıralı geldiği için ilk görülen en çok dinlenendir."""
+    rank'e göre sıralı geldiği için ilk görülen en çok dinlenendir.
+
+    Çağıran sıra varsayımı: `generations.py::_PROFILE_SNAPSHOTS` `top_artists`'i
+    (short/medium/long) `top_tracks`'ten ÖNCE veriyor. "İlk görülen kazanır"
+    tekilleştirmesi bu sırayla anlamlı — bir sanatçı hem `top_artists`'te hem bir
+    parçanın sanatçısı olarak geçiyorsa, `top_artists`'teki (daha güvenilir, doğrudan
+    sıralanmış) ad kazanır. Sıra tersine dönerse bu garanti kaybolur.
+    """
     artist_names: list[str] = []
     seen_artists: set[str] = set()
     tracks: list[tuple[str, str]] = []
@@ -47,6 +54,16 @@ def build_taste_profile(
         for item in snapshot.items:
             if item.provider_track_id is not None:
                 known_track_ids.add(item.provider_track_id)
+
+            if snapshot.snapshot_type is SnapshotType.top_artists:
+                # `sync.py::_artist_metadata` yalnızca `name`/`genres`/`popularity`/
+                # `image_url` yazar — `artist_names` YOK. Bu satırlar `title`/`artist`
+                # akışına hiç girmez, yalnızca sanatçı katkısı verir (Bulgu 2).
+                artist = item.item_metadata.get("name")
+                if artist and artist not in seen_artists:
+                    seen_artists.add(artist)
+                    artist_names.append(artist)
+                continue
 
             title = item.item_metadata.get("name")
             names = item.item_metadata.get("artist_names") or []
