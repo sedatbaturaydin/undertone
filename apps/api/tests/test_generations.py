@@ -679,6 +679,40 @@ def test_llm_engine_skips_jit_enrichment(
     assert calls == []
 
 
+# --- Bulgu 1 (final whole-branch incelemesi): LLM yolu dinleme verisi koruması ------
+#
+# Skorlama yolu snapshot yoksa `NoListeningData` fırlatır (pipeline.py) ve 409'a
+# çevrilir. LLM yolunun eşdeğeri yoktu: `stored == []` doğrudan `build_taste_profile([])`e
+# gidiyor, boş profil üretiyor ve model 30 parçayı hiçbir şey bilmeden uyduruyor —
+# çıktı sessizce "doğru" görünüyor (spec §3.1: "Snapshot yoksa ... mevcut akışın
+# verdiği hata korunur").
+
+
+def test_llm_engine_without_listening_data_returns_409(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hesap bağlı ama hiç senkron yapılmamış, motor `llm`: aynı 409 korunmalı."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FakeTokenManager()
+    try:
+        response = client.post(
+            "/api/v1/generations",
+            headers=auth_headers,
+            json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+        )
+    finally:
+        app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+    assert response.status_code == 409
+    assert "senkron" in response.json()["detail"]
+    # Guard LLM çağrısından ÖNCE devrede: uydurma playlist üretilmemeli.
+    assert not generator.called
+
+
 def test_scoring_engine_still_runs_jit_enrichment(
     client: TestClient,
     auth_headers: dict[str, str],

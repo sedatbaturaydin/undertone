@@ -189,6 +189,17 @@ async def create_generation(
         if snapshot is not None
     ]
 
+    # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
+    # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
+    # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
+    # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
+    # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
+    if not stored:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+        )
+
     generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
     if intent is None:
