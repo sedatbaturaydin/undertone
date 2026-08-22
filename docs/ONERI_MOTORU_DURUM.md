@@ -4,15 +4,15 @@
 > neyin beklediğini tek yerde tutar. Tasarım gerekçeleri spec'lerde, adım adım
 > uygulama planlarda; burası ikisinin arasındaki "şu an neredeyiz" katmanı.
 >
-> Son güncelleme: 2026-08-22
+> Son güncelleme: 2026-08-22 (süpürme olayı sonrası)
 
 ## 1. Bir bakışta
 
 | | |
 |---|---|
 | V2 migrasyonu | Aşama 1-6 tamamlandı, main'de |
-| LLM sanatçı betimlemesi | Doldurma **2026-08-22 06:05'te BİTTİ** (dev) — farklı vektör 1.155 → **3.890** |
-| Test paketi | 735 geçiyor, 61 atlanıyor (`@requires_db` ve canlı problar) |
+| LLM sanatçı betimlemesi | Doldurma 2026-08-22 06:05'te bitti; aynı gün süpürme sildi, **onarıldı** (§4.2) — farklı vektör **3.895** |
+| Test paketi | 739 geçiyor, 63 atlanıyor (`@requires_db` ve canlı problar) |
 | Tip denetimi | `uv run pyright` → 0 hata |
 | Bekleyen en büyük iş | Etiket bolluğu artefaktı (§5) — doldurma bunu çözmüyor |
 
@@ -211,12 +211,57 @@ turda `ReadTimeout` (120,1 sn), sonraki turda kendiliğinden toparlandı.
 795). Doldurma çözünürlüğü açtı ama §5'teki **etiket bolluğu artefaktını
 çözmüyor** — o hâlâ açık ve motorun en büyük işi.
 
+### 4.2 Süpürme doldurmayı sildi — 2026-08-22, bulundu ve kapatıldı
+
+Doldurmanın kazanımı **13 saat yaşadı.** Wikidata süpürmesinin haftalık turu aynı gün
+19:05'te koştu ve `tags_json`'ı tür türevi vektörle yeniden yazdı.
+
+| Ölçüm | Doldurma sonrası (06:05) | Süpürme sonrası (19:19) | Onarım sonrası |
+|---|---|---|---|
+| Farklı vektör | 3.890 | **1.249** | **3.895** |
+| LLM etiketi taşıyan | 10.653 (%47,6) | **114 (%0,5)** | 10.653 (%47,5) |
+| Etiketsiz | %12,3 | %22,7 | %12,3 |
+
+1.249, doldurma *öncesindeki* 1.155'in yanı başı — kazanım tamamen gitmişti.
+
+**Kök neden.** `SqlArtistMetadataRepository.save_metadata_bulk` çakışmada
+`tags_json = excluded.tags_json` yazıyordu; süpürmenin verdiği vektör ise yalnızca
+`map_genres(row.genres)`'ten geliyor, LLM'den haberi yok. Aynı satıra iki yazar
+dokunuyor ve `tags_json` tek alan olduğu için son yazan kazanıyordu. Tekil
+`save_metadata` de aynı hatayı taşıyordu (JIT/zenginleştirme yolu).
+
+**Nasıl yakalandı.** Kullanıcı 19:32'de canlı bir üretim denedi. 25 parçalık listenin
+**12'si bayt bayt aynı skorda** (0.4051) ve 13-25 arası tüm kuyruk o bloktu — yani
+listenin yarısının sırası keyfiydi. Aynı isimler §5'te 08-20'de not düşülen kümeydi.
+
+**Neden onarım LLM'siz mümkün oldu.** `llm_descriptors_json`, `llm_familiarity` ve
+`llm_attempted_at` `set_` listesinde değildi; süpürme onlara dokunmadı. Ham yanıtlar
+satırda durduğu için etiketler yerelde yeniden türetildi — sıfır maliyet, yeni çağrı yok.
+
+**Düzeltme.** `describe.py::merge_stored_llm_tags` — yazma anında saklanan ham
+betimlemeyi yeniden uygular. Kritik ayrıntı: ham yanıt bilinirlik faktörü uygulanmamış
+haldedir, bu yüzden yeniden üretim `to_artist_descriptions`'tan geçmek zorunda; aksi
+halde `low`/`unknown` bilinirlikteki öneriler yazılır ve uydurmaya karşı koruma delinir.
+Bu tam olarak ilk kuru koşumda yapılan hataydı (4.358 çıkmıştı — %12 şişkin), nöbet
+testi bu yüzden var.
+
+**Onarım betiği.** `apps/api/scripts/repair_llm_tags.py` (kuru koşum varsayılan,
+`--apply` ile yazar). 10.539 satır güncellendi.
+
+**Ders — aynı satıra iki yazar, tek alan.** Süpürme ile betimleyici birbirlerinden
+habersiz aynı kolona yazıyordu. Belgede 08-22'deki çakışma **zamanlama** sorunu olarak
+not edilmişti ("ikisi boşta kalma yuvası için yarışıyor"); gerçek risk zamanlama değil
+**veri sahipliğiydi**. Yeni bir yazar eklenirken sorulacak soru: bu alanın başka yazarı
+var mı, varsa birleştirme nerede yaşıyor?
+
 ## 5. Açık işler
 
 **Motor tarafı (düzeltilmedi, ölçüldü):**
 - `wildcard` sıfır verim veriyor — 139 aday, ~14 çağrı, listeye 0 parça. Ya
   `novelty_fit` ağırlığı yetersiz ya da bu kaynak `discovery_ratio=0.5`'te
-  fonlanmamalı.
+  fonlanmamalı. **2026-08-22 koşumunda aynen tekrarlandı**: 109 aday → 0 parça
+  (`discovery_ratio` 0.3). `deep_cut` 168 aday → 2 parça. Yani bu iki bulgu
+  çözünürlükten bağımsız, ayrı bir iş.
 - `deep_cut` de sıfır verdi (105 aday) — sebebi ayrıca incelenmeli.
 - Kapsama takası tavanına dayanıp eksikliği %5 kapatabildi; takas sayısı ya da
   aday seçimi yeniden değerlendirilmeli.
@@ -238,7 +283,9 @@ turda `ReadTimeout` (120,1 sn), sonraki turda kendiliğinden toparlandı.
   Rosario Bléfari` üçlüsü de aynı (0.820).
 
 **Doğrulama:**
-- Taze hesapla uçtan uca canlı A/B (kullanıcı yapacak)
+- Taze hesapla uçtan uca canlı A/B — **hâlâ bekliyor.** 2026-08-22 19:32'de bir koşum
+  yapıldı ama A/B olarak geçersiz: o an cache süpürme tarafından silinmiş haldeydi
+  (§4.2). Koşum boşa gitmedi, hatayı o yakaladı. Onarım sonrası tekrarlanmalı.
 - ~~Wikidata süpürmesinin gözetimli ilk koşusu~~ — **kapandı**: `wikidata_sweep_state`
   2026-08-15 15:37'de turu tamamlamış, 22.663 satır upsert edilmiş
   (`current_slice=None`). Aralık 7 gün olduğu için sıradaki tur 2026-08-22'de.
