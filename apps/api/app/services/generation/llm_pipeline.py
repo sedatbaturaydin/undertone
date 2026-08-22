@@ -52,10 +52,17 @@ async def run_llm_pipeline(
     resolutions = await resolver.resolve(refs)
 
     # Sıra korunuyor: `resolve` girdi sırasını koruyor ve sıralama LLM'e ait.
+    # Tekilleştirme burada, çözümleme SONRASI yapılıyor: Task 5'in (ad, sanatçı)
+    # tekilleştirmesi bu vakayı kapatmaz — iki farklı öneri (ör. "Bobby" ve
+    # "Bobby - Live") ad araması yoluyla aynı `provider_track_id`'ye düşebilir.
     selected_ids: list[str] = []
+    seen_ids: set[str] = set()
     for resolution in resolutions:
         if resolution.provider_track_id is None:
             continue
+        if resolution.provider_track_id in seen_ids:
+            continue
+        seen_ids.add(resolution.provider_track_id)
         selected_ids.append(resolution.provider_track_id)
         if len(selected_ids) >= target:
             break

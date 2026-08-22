@@ -202,3 +202,46 @@ async def test_generator_returning_nothing_yields_empty_playlist() -> None:
 
     assert result.playlist_items == []
     assert result.metadata["donen"] == 0
+
+
+async def test_duplicate_resolution_is_deduplicated_and_frees_a_slot() -> None:
+    """İki farklı LLM önerisi aynı katalog parçasına çözülebilir (spec §5): ad
+    araması "Bobby" ve "Bobby - Live" için ikisi de sp1'e düşebilir. Tekrar
+    listede bir kez görünmeli ve boşa gitmeyen yuva bir sonraki farklı parçaya
+    gitmeli."""
+    generator = FakeGenerator(
+        [
+            SuggestedTrack(title="Bobby", artist="Alex G"),
+            SuggestedTrack(title="Bobby - Live", artist="Alex G"),
+            SuggestedTrack(title="Tempest", artist="Ethel Cain"),
+        ]
+    )
+    resolver = FakeResolver(
+        {
+            ("Bobby", "Alex G"): "sp1",
+            ("Bobby - Live", "Alex G"): "sp1",
+            ("Tempest", "Ethel Cain"): "sp2",
+        }
+    )
+    catalog = FakeCatalog(
+        {
+            "sp1": _provider_track("sp1", "Bobby", "Alex G"),
+            "sp2": _provider_track("sp2", "Tempest", "Ethel Cain"),
+        }
+    )
+
+    result = await run_llm_pipeline(
+        generator,
+        resolver,
+        catalog,
+        prompt="umutlu",
+        profile=_profile([]),
+        target=2,
+    )
+
+    ids = [item.provider_track_id for item in result.playlist_items]
+    assert ids == ["sp1", "sp2"]
+    assert [item.position for item in result.playlist_items] == [1, 2]
+    assert result.metadata["cozulen"] == 2
+    assert result.metadata["kisa_kaldi"] == 0
+    assert catalog.get_tracks_calls == 1
