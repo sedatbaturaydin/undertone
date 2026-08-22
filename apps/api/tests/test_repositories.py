@@ -105,6 +105,31 @@ async def test_create_then_get(repos) -> None:
     assert fetched.playlist.items[0].track_name == "Motion Sickness"
 
 
+async def test_playlist_item_keeps_album_image_url(repos) -> None:
+    """Kapak URL'si yuvarlak turda korunuyor. `duration_ms` emsali: nullable,
+    eski üretimlerde None."""
+    _, generations = repos
+    generation = make_generation()
+    assert generation.playlist is not None
+    generation.playlist.items = [
+        PlaylistItem(
+            position=1,
+            track_name="Tempest",
+            artist_name="Ethel Cain",
+            album_image_url="https://i/64",
+        ),
+        PlaylistItem(position=2, track_name="Bobby", artist_name="Alex G"),
+    ]
+
+    created = await generations.create(USER_A, generation)
+    fetched = await generations.get(USER_A, created.id)
+
+    assert fetched is not None
+    assert fetched.playlist is not None
+    assert fetched.playlist.items[0].album_image_url == "https://i/64"
+    assert fetched.playlist.items[1].album_image_url is None
+
+
 async def test_get_is_scoped_to_user(repos) -> None:
     _, generations = repos
     generation = make_generation()
@@ -450,6 +475,32 @@ async def test_sql_duration_stays_null_for_legacy_items(sql_repos) -> None:
     fetched = await generations.get(USER_A, generation.id)
     assert fetched is not None and fetched.playlist is not None
     assert fetched.playlist.items[0].duration_ms is None
+
+
+@requires_db
+async def test_sql_playlist_item_keeps_album_image_url(sql_repos) -> None:
+    """Kapak URL'si yuvarlak turda korunuyor. `duration_ms` emsali: nullable,
+    eski üretimlerde None."""
+    users, generations = sql_repos
+    await users.ensure_user(USER_A, "a@example.com")
+    generation = make_generation()
+    assert generation.playlist is not None
+    generation.playlist.items = [
+        PlaylistItem(
+            position=1,
+            track_name="Tempest",
+            artist_name="Ethel Cain",
+            album_image_url="https://i/64",
+        ),
+        PlaylistItem(position=2, track_name="Bobby", artist_name="Alex G"),
+    ]
+    await generations.create(USER_A, generation)
+
+    fetched = await generations.get(USER_A, generation.id)
+    assert fetched is not None
+    assert fetched.playlist is not None
+    assert fetched.playlist.items[0].album_image_url == "https://i/64"
+    assert fetched.playlist.items[1].album_image_url is None
 
 
 @requires_db

@@ -114,6 +114,9 @@ class GeneratedPlaylistItem(Base):
     # Sağlayıcıdan gelen parça süresi. Nullable: 0009'dan önce üretilmiş listelerde
     # yok ve geriye dönük doldurmak için sağlayıcıya yeniden çıkmak gerekirdi.
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Liste satırındaki kapak. Nullable: 0010'dan önce üretilmiş listelerde yok ve
+    # geriye dönük doldurmak sağlayıcıya yeniden çıkmayı gerektirirdi.
+    album_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     relevance_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     diversity_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     transition_score: Mapped[float | None] = mapped_column(Float, nullable=True)
