@@ -36,6 +36,7 @@ from app.schemas.integration import ProviderConnection
 from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
+from app.services.metadata.describe import merge_stored_llm_tags
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
@@ -503,18 +504,44 @@ class SqlArtistMetadataRepository:
         )
         await self.session.commit()
 
+    async def _stored_llm_descriptors(self, mbids: list[str]) -> dict[str, dict]:
+        """Satırda duran ham LLM yanıtlarını getirir.
+
+        Süpürme ile betimleyici aynı satıra yazıyor ama birbirlerinden habersizler;
+        `tags_json` tek alan olduğu için son yazan kazanıyordu. Betimleyici verisi
+        ayrı kolonda hayatta kaldığından yazma anında yeniden birleştirmek yeterli.
+        """
+        if not mbids:
+            return {}
+        rows = (
+            await self.session.execute(
+                select(
+                    ArtistMetadataRow.mbid,
+                    ArtistMetadataRow.llm_descriptors_json,
+                ).where(ArtistMetadataRow.mbid.in_([_to_uuid(m) for m in mbids]))
+            )
+        ).all()
+        return {str(mbid): descriptors for mbid, descriptors in rows if descriptors}
+
     async def save_metadata_bulk(self, items: list[ArtistMetadata]) -> None:
         if not items:
             return
         now = datetime.now(UTC)
+        stored = await self._stored_llm_descriptors([m.mbid for m in items])
         rows: dict[str, dict] = {}
         for metadata in items:
+            tags = merge_stored_llm_tags(
+                list(metadata.tags),
+                mbid=metadata.mbid,
+                name=metadata.name,
+                descriptors=stored.get(metadata.mbid),
+            )
             rows[metadata.mbid] = {
                 "mbid": _to_uuid(metadata.mbid),
                 "name": metadata.name,
                 "tags_json": [
                     {"value": t.value, "weight": t.weight, "source": t.source.value}
-                    for t in metadata.tags
+                    for t in tags
                 ],
                 "raw_genres_json": list(metadata.raw_genres),
                 "confidence": metadata.confidence,
@@ -540,12 +567,19 @@ class SqlArtistMetadataRepository:
         await self.session.commit()
 
     async def save_metadata(self, metadata: ArtistMetadata) -> None:
+        stored = await self._stored_llm_descriptors([metadata.mbid])
+        tags = merge_stored_llm_tags(
+            list(metadata.tags),
+            mbid=metadata.mbid,
+            name=metadata.name,
+            descriptors=stored.get(metadata.mbid),
+        )
         statement = insert(ArtistMetadataRow).values(
             mbid=_to_uuid(metadata.mbid),
             name=metadata.name,
             tags_json=[
                 {"value": t.value, "weight": t.weight, "source": t.source.value}
-                for t in metadata.tags
+                for t in tags
             ],
             raw_genres_json=list(metadata.raw_genres),
             confidence=metadata.confidence,

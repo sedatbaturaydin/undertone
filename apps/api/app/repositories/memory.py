@@ -18,6 +18,7 @@ from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
 from app.services.catalog.models import CatalogMatch
+from app.services.metadata.describe import merge_stored_llm_tags
 from app.services.metadata.models import (
     ArtistMetadata,
     ArtistRef,
@@ -220,6 +221,9 @@ class InMemoryArtistMetadataRepository:
         self._metadata: dict[str, ArtistMetadata] = {}
         # mbid → LLM betimlemesinin denendiği an (negatif cache dahil)
         self._llm_attempted: dict[str, datetime] = {}
+        # mbid → ham LLM yanıtı. SQL tarafındaki `llm_descriptors_json` karşılığı:
+        # süpürme `tags_json`'ı ezdiğinde etiketler buradan yeniden türetiliyor.
+        self._llm_descriptors: dict[str, dict] = {}
 
     async def known_provider_ids(self, provider: str, provider_artist_ids: list[str]) -> set[str]:
         return {i for i in provider_artist_ids if (provider, i) in self._identities}
@@ -228,7 +232,15 @@ class InMemoryArtistMetadataRepository:
         self._identities[(ref.provider, ref.provider_artist_id)] = resolved
 
     async def save_metadata(self, metadata: ArtistMetadata) -> None:
-        self._metadata[metadata.mbid] = metadata
+        self._metadata[metadata.mbid] = replace(
+            metadata,
+            tags=merge_stored_llm_tags(
+                list(metadata.tags),
+                mbid=metadata.mbid,
+                name=metadata.name,
+                descriptors=self._llm_descriptors.get(metadata.mbid),
+            ),
+        )
 
     async def save_identities(self, resolutions: list[tuple[ArtistRef, ResolvedArtist]]) -> None:
         for ref, resolved in resolutions:
@@ -334,6 +346,8 @@ class InMemoryArtistMetadataRepository:
         self, mbid: str, *, tags: list[Tag], descriptors: dict, familiarity: str
     ) -> None:
         self._llm_attempted[mbid] = datetime.now(UTC)
+        if descriptors:
+            self._llm_descriptors[mbid] = descriptors
         existing = self._metadata.get(mbid)
         if existing is None or not tags:
             return

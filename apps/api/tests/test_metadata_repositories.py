@@ -160,6 +160,74 @@ async def test_save_metadata_is_idempotent(artists) -> None:
     assert [t.value for t in fetched.tags] == ["ambient"]
 
 
+async def test_bulk_save_preserves_llm_tags(artists) -> None:
+    """Toplu upsert LLM betimlemesini ezmemeli.
+
+    Wikidata süpürmesi haftalık turunda aynı sanatçıyı tür türevi vektörle yeniden
+    yazıyor. 2026-08-22'de bu, 12 günlük doldurmanın sonucunu sildi: farklı vektör
+    3.890 → 1.249, LLM etiketi taşıyan sanatçı 10.653 → 114. Betimleyiciler satırda
+    duruyordu; ezilen yalnızca `tags_json`'dı.
+    """
+    mbid = str(uuid.uuid4())
+    derived = [
+        Tag("indie_rock", 1.0, TagSource.wikidata),
+        Tag("driving", 0.3, TagSource.derived),
+    ]
+    await artists.save_metadata(make_metadata(mbid, tags=derived))
+    await artists.save_llm_description(
+        mbid,
+        tags=[
+            Tag("indie_rock", 1.0, TagSource.wikidata),
+            Tag("melancholic", 0.49, TagSource.llm),
+        ],
+        descriptors={
+            "mbid": mbid,
+            "familiarity": "medium",
+            "tags": [{"tag": "melancholic", "weight": 0.7}],
+        },
+        familiarity="medium",
+    )
+
+    # Süpürme turu: elinde yalnızca Wikidata genre'leri var, LLM'den haberi yok.
+    await artists.save_metadata_bulk([make_metadata(mbid, tags=derived)])
+
+    fetched = await artists.get_metadata(mbid)
+    assert fetched is not None
+    assert [t.value for t in fetched.tags if t.source is TagSource.llm] == ["melancholic"]
+
+
+async def test_bulk_save_ignores_low_familiarity_descriptors(artists) -> None:
+    """Nöbet testi: yeniden birleştirme bilinirlik eşiğini atlamamalı.
+
+    `llm_descriptors_json` HAM yanıtı tutuyor — `low`/`unknown` bilinirlikte model
+    yine de etiket önermiş olabilir, ama politika bunları yazmıyor (uydurmaya karşı
+    koruma, spec §3). Betimleyicileri doğrudan okuyan naif bir yeniden birleştirme
+    bu eşiği sessizce delerdi.
+    """
+    mbid = str(uuid.uuid4())
+    derived = [
+        Tag("indie_rock", 1.0, TagSource.wikidata),
+        Tag("driving", 0.3, TagSource.derived),
+    ]
+    await artists.save_metadata(make_metadata(mbid, tags=derived))
+    await artists.save_llm_description(
+        mbid,
+        tags=[],
+        descriptors={
+            "mbid": mbid,
+            "familiarity": "low",
+            "tags": [{"tag": "melancholic", "weight": 0.7}],
+        },
+        familiarity="low",
+    )
+
+    await artists.save_metadata_bulk([make_metadata(mbid, tags=derived)])
+
+    fetched = await artists.get_metadata(mbid)
+    assert fetched is not None
+    assert [t.value for t in fetched.tags] == ["indie_rock", "driving"]
+
+
 async def test_get_metadata_missing_returns_none(artists) -> None:
     assert await artists.get_metadata(str(uuid.uuid4())) is None
 
@@ -382,6 +450,37 @@ async def test_sql_save_identity_upserts(sql_metadata) -> None:
 
     tags = await artists.tags_by_provider_id("spotify", ["sp-1"])
     assert [t.value for t in tags["sp-1"]] == ["alternative"]
+
+
+@requires_db
+async def test_sql_bulk_save_preserves_llm_tags(sql_metadata) -> None:
+    """Üretimde kırılan yol bu: süpürme `ON CONFLICT DO UPDATE` ile tags_json'ı eziyordu."""
+    _, artists, _ = sql_metadata
+    mbid = str(uuid.uuid4())
+    derived = [
+        Tag("indie_rock", 1.0, TagSource.wikidata),
+        Tag("driving", 0.3, TagSource.derived),
+    ]
+    await artists.save_metadata(make_metadata(mbid, tags=derived))
+    await artists.save_llm_description(
+        mbid,
+        tags=[
+            Tag("indie_rock", 1.0, TagSource.wikidata),
+            Tag("melancholic", 0.49, TagSource.llm),
+        ],
+        descriptors={
+            "mbid": mbid,
+            "familiarity": "medium",
+            "tags": [{"tag": "melancholic", "weight": 0.7}],
+        },
+        familiarity="medium",
+    )
+
+    await artists.save_metadata_bulk([make_metadata(mbid, tags=derived)])
+
+    fetched = await artists.get_metadata(mbid)
+    assert fetched is not None
+    assert [t.value for t in fetched.tags if t.source is TagSource.llm] == ["melancholic"]
 
 
 @requires_db

@@ -208,6 +208,30 @@ def merge_tags(existing: list[Tag], llm_tags: list[Tag]) -> list[Tag]:
     return merged
 
 
+def merge_stored_llm_tags(
+    incoming: list[Tag], *, mbid: str, name: str, descriptors: dict | None
+) -> list[Tag]:
+    """Saklanan ham betimlemeyi gelen vektöre yeniden uygular.
+
+    Neden var: `artist_metadata` satırına iki ayrı yazar dokunuyor — Wikidata
+    süpürmesi (haftalık, elinde yalnızca genre var) ve LLM betimleyicisi. Süpürme
+    `tags_json`'ı koşulsuz ezdiği için 2026-08-22'de doldurmanın tamamını sildi
+    (farklı vektör 3.890 → 1.249). Betimleyiciler ayrı kolonda durduğundan
+    yazarken yeniden birleştirmek yeterli; LLM'e yeniden çıkmak gerekmiyor.
+
+    `llm_descriptors_json` HAM model yanıtını tutar — bilinirlik faktörü
+    uygulanmamış, ontoloji süzgecinden geçmemiş. Bu yüzden yeniden üretim
+    `to_artist_descriptions`'tan geçmek zorunda: `low`/`unknown` bilinirlikte
+    etiket yazılmaması (uydurmaya karşı koruma) ve `max_tags` orada yaşıyor.
+    """
+    if not descriptors:
+        return list(incoming)
+    described = to_artist_descriptions({"artists": [descriptors]}, requested={mbid: name})
+    if not described:
+        return list(incoming)
+    return merge_tags(incoming, described[0].tags)
+
+
 def is_low_resolution(tags: list[Tag], *, min_distinct: int) -> bool:
     """Sanatçı betimleme hedefi mi (spec §3).
 
