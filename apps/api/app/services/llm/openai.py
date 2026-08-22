@@ -1,11 +1,14 @@
-"""OpenAI chat completions üstünde iki istemci: prompt yorumlama ve sanatçı betimleme.
+"""OpenAI chat completions üstünde üç istemci: prompt yorumlama, sanatçı betimleme
+ve playlist üretimi.
 
 `OpenAIPromptInterpreter` kullanıcı prompt'unu `PromptIntent`'e çevirir;
 `OpenAIArtistDescriber` sanatçı listesini mood/energy etiketine (spec:
-llm-sanatci-betimlemesi §7.2). İkisi `_build_client`/`_post_with_single_retry`'i
-paylaşır: aynı IPv4/tek-retry/test-transport deseni, Spotify/MusicBrainz/Wikidata
-istemcileriyle tutarlı. Zaman aşımı paylaşılmaz — iki yolun gecikme kısıtı zıt,
-bkz. `LLM_TIMEOUT_SECONDS` ve `DESCRIBE_TIMEOUT_SECONDS`.
+llm-sanatci-betimlemesi §7.2); `OpenAIPlaylistGenerator` zevk profili + isteği tek
+çağrıda playlist'e (spec: llm-playlist-uretimi §3). Üçü `_build_client`/
+`_post_with_single_retry`'i paylaşır: aynı IPv4/tek-retry/test-transport deseni,
+Spotify/MusicBrainz/Wikidata istemcileriyle tutarlı. Zaman aşımı paylaşılmaz — üç
+yolun gecikme kısıtı farklı, bkz. `LLM_TIMEOUT_SECONDS`, `DESCRIBE_TIMEOUT_SECONDS`,
+`PLAYLIST_TIMEOUT_SECONDS`.
 
 İstemci kurulumu spotify/http.py'dekiyle aynı gerekçeyle burada yerel tutuluyor
 (metadata/http.py de kendi kopyasını taşıyor): paket sınırları arası bağımlılık
@@ -27,7 +30,14 @@ from collections.abc import Callable
 import httpx
 
 from app.schemas.intent import PromptIntent
-from app.services.llm.errors import LLMResponseInvalid
+from app.services.generation.llm_playlist import (
+    SuggestedTrack,
+    build_messages,
+    playlist_json_schema,
+    to_suggested_tracks,
+)
+from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.errors import LLMResponseInvalid, PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
 from app.services.llm.schema import SYSTEM_PROMPT, intent_json_schema, to_prompt_intent
 from app.services.metadata.describe import (
@@ -58,6 +68,11 @@ LLM_TIMEOUT_SECONDS = 15.0
 # kimse beklemiyor, uzun tavanın maliyeti yalnızca hatanın geç görünmesi.
 # Ölçülenin ~4 katı, yük ve daha büyük gruplara pay bırakıyor.
 DESCRIBE_TIMEOUT_SECONDS = 120.0
+
+# Playlist üretimi kullanıcı beklerken koşuyor ama 482 token çıktı üretiyor
+# (~12 sn, ölçüm spec §4). `LLM_TIMEOUT_SECONDS`'ın 15 sn'si buna dar. Ayrı sabit:
+# paylaşılan zaman aşımı iki farklı gecikme kısıtını taşıyamaz (commit 4607ae9).
+PLAYLIST_TIMEOUT_SECONDS = 40.0
 
 # 429'daki Retry-After tavanı: kullanıcı senkron bekliyor, daha fazlası bekletilemez.
 _MAX_RETRY_AFTER_SECONDS = 10.0
@@ -274,3 +289,70 @@ class OpenAIArtistDescriber:
             time.monotonic() - started,
         )
         return descriptions
+
+
+class OpenAIPlaylistGenerator:
+    """Playlist'i tek çağrıda üretir (spec: llm-playlist-uretimi §3).
+
+    `OpenAIPromptInterpreter`'ın kardeşi: aynı istemci kurulumu, aynı tek-retry.
+    Farkı hata politikası — düşüş yolu olmadığı için yükseltir.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    def _body(self, prompt: str, profile: TasteProfile, count: int) -> dict:
+        return {
+            "model": self._model,
+            "messages": build_messages(prompt, profile, count=count),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": playlist_json_schema(),
+            },
+        }
+
+    async def generate(
+        self, prompt: str, profile: TasteProfile, *, count: int
+    ) -> list[SuggestedTrack]:
+        started = time.monotonic()
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, PLAYLIST_TIMEOUT_SECONDS
+                ),
+                self._body(prompt, profile, count),
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            raise PlaylistGenerationFailed(
+                f"{type(exc).__name__} ({time.monotonic() - started:.1f} sn)"
+            ) from exc
+
+        tracks = to_suggested_tracks(raw)
+        usage = payload.get("usage") or {}
+        logger.info(
+            "llm playlist: model=%s girdi=%s çıktı=%s süre=%.1fsn istenen=%d dönen=%d",
+            self._model,
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+            count,
+            len(tracks),
+        )
+        return tracks
