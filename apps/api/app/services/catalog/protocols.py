@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from app.services.catalog.models import CatalogQuery
+from app.services.catalog.models import CatalogQuery, Resolution, TrackRef
 from app.services.music.models import ProviderTrack
 
 
@@ -33,6 +33,13 @@ class CatalogProvider(Protocol):
         `offset`: sayfalama. Şubat 2026'da limit tavanı 10'a inince aday üretimi
         genre başına birden çok sayfa istemek zorunda kaldı (2026-08-15).
         """
+        ...
+
+
+class TrackResolving(Protocol):
+    async def resolve(self, refs: list[TrackRef]) -> list[Resolution]:
+        """Girdi sırasını koruyarak çözümler. Somut karşılığı `resolver.TrackResolver`;
+        Protocol olarak duruyor ki çağıranlar ve testler somut sınıfa bağlanmasın."""
         ...
 
 

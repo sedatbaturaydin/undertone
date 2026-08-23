@@ -21,9 +21,13 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
+    ArtistPickerDep,
+    CatalogMatchRepoDep,
     CurrentUser,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
+    PlaylistCuratorDep,
+    PlaylistGeneratorDep,
     PromptInterpreterDep,
     SettingsDep,
     SpotifyTokenManagerDep,
@@ -32,8 +36,13 @@ from app.api.dependencies import (
 from app.core.ratelimit import SlidingWindowLimiter
 from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
 from app.schemas.listening import SnapshotType
+from app.services.catalog.resolver import TrackResolver
 from app.services.generation.errors import NoListeningData
+from app.services.generation.llm_pipeline import run_llm_pipeline
+from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.pipeline import run as run_pipeline
+from app.services.generation.taste_profile import build_taste_profile
+from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
 from app.services.metadata.collect import collect_artist_refs
 from app.services.metadata.jit import jit_enrich
@@ -48,6 +57,18 @@ router = APIRouter(prefix="/generations", tags=["generations"])
 _limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
 
 PROVIDER = "spotify"
+
+
+class _NoCurator:
+    """Kürasyonsuz `llm_v2`: havuz sırası listenin kendisi olur.
+
+    `curator` yalnızca anahtar yokken None gelir ve o durumda `llm_v2` yolu zaten
+    seçilmiyor; bu sınıf `picker` varken `curator`ın None olmasını tipte imkânsız
+    kılmak yerine davranışta güvenli kılıyor (hat kürasyonsuz çalışabiliyor).
+    """
+
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
+        return []
 
 # Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
 # değil: hat ileride bir alan eklerse (prompt parçası, sanatçı adı, kullanıcı kimliği)
@@ -78,6 +99,41 @@ _LOGGED_METADATA_KEYS = (
     "coverage_swaps",
     "coverage_deficit_before",
     "coverage_deficit_after",
+    # LLM yolu (`run_llm_pipeline`): istenen/dönen/çözülen sayısı, kısa kalma miktarı,
+    # tanıdıklık ölçümü (spec §3.3, §4 — Task 8).
+    "istenen",
+    "donen",
+    "cozulen",
+    "kisa_kaldi",
+    "tanidik",
+    "tanidik_orani",
+    "tanidik_sanatci",
+    "tanidik_sanatci_orani",
+    # Faz 0 ölçüm turu (V2 spec §3): çeşitlilik tabanı ve gecikme kırılımı. Hepsi
+    # sayısal, beyaz listenin gizlilik amacı korunuyor. Bu alanlar olmadan ölçüm
+    # turu kör: V1'in gecikme tahmini hangi katmanda tuttu/tutmadı görünmüyor.
+    "tekil_sanatci",
+    "tekil_album",
+    # V2 hattı (`run_llm_pipeline_v2`): havuz sayaçları, kürasyon ve kota
+    # gevşemeleri. Gevşeme görünmezse kalite iddiası doğrulanamaz (V2 spec §8).
+    "sanatci_istenen",
+    "sanatci_dondu",
+    "sanatci_hata",
+    "havuz",
+    "havuz_tanidik",
+    "kurator_secti",
+    "kurator_dustu",
+    "dolgu",
+    "album_kotasi_gevsedi",
+    "sanatci_kotasi_gevsedi",
+    "tanidik_tavani_gevsedi",
+    "komsuluk_gevsedi",
+    "pass1_ms",
+    "arama_ms",
+    "pass2_ms",
+    "uretim_ms",
+    "cozumleme_ms",
+    "katalog_ms",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir
@@ -121,11 +177,15 @@ async def create_generation(
     user: CurrentUser,
     generations: GenerationRepoDep,
     interpreter: PromptInterpreterDep,
+    generator: PlaylistGeneratorDep,
+    picker: ArtistPickerDep,
+    curator: PlaylistCuratorDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
     artists_repo: ArtistMetadataRepoDep,
     settings: SettingsDep,
     wikidata_lookup: WikidataLookupDep,
+    matches: CatalogMatchRepoDep,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -133,13 +193,31 @@ async def create_generation(
             detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
         )
 
-    if interpreter is None:
-        # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
-        intent = fallback_intent(payload.playlist_length)
+    llm_v2_ready = settings.playlist_engine == "llm_v2" and picker is not None
+    if llm_v2_ready or (settings.playlist_engine == "llm" and generator is not None):
+        # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
+        # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
+        intent = None
     else:
-        intent = await interpreter.interpret(
-            payload.prompt, playlist_length=payload.playlist_length
-        )
+        if settings.playlist_engine == "llm_v2" and picker is None:
+            logger.warning(
+                "PLAYLIST_ENGINE=llm_v2 ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
+            )
+        if settings.playlist_engine == "llm" and generator is None:
+            # Sessiz düşüş: anahtar yokken `get_playlist_generator` None döner ve
+            # endpoint fark ettirmeden skorlama motoruna (bu dalın var oluş sebebi
+            # onu kurtarmamak) düşer. Canlıdaki semptom teşhis edilemez bir "playlist'ler
+            # yine kötüleşti" olur (final inceleme Bulgu 4).
+            logger.warning(
+                "PLAYLIST_ENGINE=llm ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
+            )
+        if interpreter is None:
+            # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
+            intent = fallback_intent(payload.playlist_length)
+        else:
+            intent = await interpreter.interpret(
+                payload.prompt, playlist_length=payload.playlist_length
+            )
 
     if tokens is None:
         raise HTTPException(
@@ -169,51 +247,99 @@ async def create_generation(
         if snapshot is not None
     ]
 
-    refs = collect_artist_refs(stored, PROVIDER)
-    artist_ids = [ref.provider_artist_id for ref in refs]
-    tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
-    confidence_by_artist = await artists_repo.confidence_by_provider_id(PROVIDER, artist_ids)
-
-    # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
-    # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
-    missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
-    if missing and wikidata_lookup is not None:
-        resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
-        if resolved:
-            ids = sorted(resolved)
-            tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
-            confidence_by_artist.update(
-                await artists_repo.confidence_by_provider_id(PROVIDER, ids)
-            )
-
-    generation_id = str(uuid.uuid4())
-    catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
-    try:
-        pipeline_result = await run_pipeline(
-            catalog,
-            stored,
-            tags_by_artist,
-            confidence_by_artist,
-            intent,
-            # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
-            # yoksa canlı JIT'le tamamlanır.
-            artists=artists_repo,
-            lookup=wikidata_lookup,
-            provider=PROVIDER,
-        )
-    except NoListeningData as exc:
+    # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
+    # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
+    # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
+    # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
+    # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
+    if not stored:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
-        ) from exc
+        )
+
+    generation_id = str(uuid.uuid4())
+    catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
+    if intent is None:
+        try:
+            if llm_v2_ready:
+                # V2: parça çözümleyicisi YOK. Havuz katalogtan okunuyor, uydurma
+                # parça adı diye bir kategori kalmıyor (V2 spec §7 düzeltmesi).
+                assert picker is not None
+                result = await run_llm_pipeline_v2(
+                    picker,
+                    catalog,
+                    curator or _NoCurator(),
+                    prompt=payload.prompt,
+                    profile=build_taste_profile(stored),
+                )
+            else:
+                # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
+                # yalnızca o kontrol geçtiğinde None kalıyor.
+                assert generator is not None
+                result = await run_llm_pipeline(
+                    generator,
+                    TrackResolver(catalog, matches),
+                    catalog,
+                    prompt=payload.prompt,
+                    profile=build_taste_profile(stored),
+                )
+        except PlaylistGenerationFailed as exc:
+            # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                detail="Playlist üretilemedi, tekrar dener misin?",
+            ) from exc
+    else:
+        # Etiket zenginleştirme yalnızca skorlama yoluna özgü: LLM yolu sanatçı
+        # etiketlerine hiç bakmıyor (spec §2), burada koşarsa sonucu atılan bir
+        # Wikidata ağ turu olurdu (gecikme tavanını boşuna kötüleştirir).
+        refs = collect_artist_refs(stored, PROVIDER)
+        artist_ids = [ref.provider_artist_id for ref in refs]
+        tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
+        confidence_by_artist = await artists_repo.confidence_by_provider_id(
+            PROVIDER, artist_ids
+        )
+
+        # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
+        # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
+        missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
+        if missing and wikidata_lookup is not None:
+            resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
+            if resolved:
+                ids = sorted(resolved)
+                tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
+                confidence_by_artist.update(
+                    await artists_repo.confidence_by_provider_id(PROVIDER, ids)
+                )
+
+        try:
+            result = await run_pipeline(
+                catalog,
+                stored,
+                tags_by_artist,
+                confidence_by_artist,
+                intent,
+                # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
+                # yoksa canlı JIT'le tamamlanır.
+                artists=artists_repo,
+                lookup=wikidata_lookup,
+                provider=PROVIDER,
+            )
+        except NoListeningData as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+            ) from exc
 
     # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
     # kırılımı ve kısa liste sebebi loga yazılmazsa "sessizce az aday" canlıda hiçbir
-    # sinyal üretmeden aylarca sürebilir.
+    # sinyal üretmeden aylarca sürebilir. LLM yolunda da aynı sözlük geliyor
+    # (istenen/dönen/çözülen/kısa_kaldı/tanıdık/tanıdık_oranı), whitelist ortak.
     logger.info(
         "Üretim tamamlandı: generation_id=%s metadata=%s",
         generation_id,
-        _loggable_metadata(pipeline_result.metadata),
+        _loggable_metadata(result.metadata),
     )
 
     now = datetime.now(UTC)
@@ -228,7 +354,7 @@ async def create_generation(
             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
             title=payload.prompt[:60],
             description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
-            items=pipeline_result.playlist_items,
+            items=result.playlist_items,
         ),
         parsed_intent=intent,
         is_stub=False,

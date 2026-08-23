@@ -16,12 +16,22 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_spotify_token_manager, get_wikidata_lookup
+from app.api.dependencies import (
+    get_artist_picker,
+    get_playlist_curator,
+    get_playlist_generator,
+    get_spotify_token_manager,
+    get_wikidata_lookup,
+)
 from app.api.v1 import generations as generations_module
+from app.core.config import Settings, get_settings
 from app.main import app
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.budget import source_budget
 from app.services.generation.candidates import candidate_config
+from app.services.generation.llm_playlist import SuggestedTrack
+from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.metadata.errors import MetadataUnavailable
 from app.services.music.models import ProviderAlbum, ProviderTrack, TimeRange
 from app.services.recommendation.config import scoring_config
@@ -389,6 +399,23 @@ def test_loggable_metadata_serializes_whitelisted_dicts_only() -> None:
     assert "some_other_dict" not in result
 
 
+def test_llm_measurement_fields_survive_the_whitelist() -> None:
+    """Hat bir ölçüm alanı üretip beyaz listeye eklenmezse sessizce düşer ve Faz 0
+    ölçüm turu kör kalır (V2 spec §3). Alan adları `llm_pipeline.py` ile birebir."""
+    from app.api.v1.generations import _loggable_metadata
+
+    metadata: dict[str, object] = {
+        "tekil_sanatci": 13,
+        "tekil_album": 20,
+        "uretim_ms": 11_800,
+        "cozumleme_ms": 2_400,
+        "katalog_ms": 900,
+        "tanidik_orani": 0.24,
+    }
+
+    assert _loggable_metadata(metadata) == metadata
+
+
 # --- JIT zenginleştirme: üretim anında best-effort tamamlama (spec §4.4) -----------
 
 
@@ -506,3 +533,374 @@ def test_delete_foreign_generation_404_and_survives(
     assert resp.status_code == 404
     survivor = client.get(f"/api/v1/generations/{generation_id}", headers=auth_headers)
     assert survivor.status_code == 200
+
+
+# --- Task 8: PLAYLIST_ENGINE bayragi -----------------------------------------------
+#
+# Kontrolör kararı (Ruling 3): brief'in taslak testi iki hata içeriyordu — bağımlılık
+# geçersiz kılması `app.api.dependencies.get_playlist_generator` üzerinden yapılmalı
+# (bu fonksiyon `generations` modülünde tanımlı değil), ve `get_settings`
+# `app.core.config`'te. Üçüncü ve en önemlisi: bu görev varsayılanı `llm` yaptığı
+# için bayrağı açıkça kurmayan bir `scoring` testi anahtarsızlığı ölçerdi, bayrağın
+# işlediğini değil. Bu yüzden her iki motor testi de bayrağı `app.dependency_overrides`
+# ile AÇIKÇA kuruyor.
+
+
+class _StubGenerator:
+    """`generations` uç noktasına enjekte edilen sahte üretici — ağa çıkmaz."""
+
+    def __init__(self, tracks: list[SuggestedTrack], error: Exception | None = None) -> None:
+        self._tracks = tracks
+        self._error = error
+        self.called = False
+
+    async def generate(
+        self, prompt: str, profile: TasteProfile, *, count: int
+    ) -> list[SuggestedTrack]:
+        self.called = True
+        if self._error is not None:
+            raise self._error
+        return self._tracks
+
+
+def _engine_settings(playlist_engine: str) -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        app_env="development",
+        playlist_engine=playlist_engine,  # type: ignore[arg-type]
+    )
+
+
+def test_playlist_engine_rejects_unknown_value() -> None:
+    """Bulgu 5 (final inceleme, minör): `PLAYLIST_ENGINE=LLM` (büyük harf) ya da bir
+    yazım hatası eskiden sessizce `scoring`e düşüyordu -- `str` alan hiçbir şeyi
+    reddetmiyordu. `Literal["llm", "scoring"]` boot anında pydantic doğrulaması ister."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _engine_settings("LLM")
+
+
+@pytest.fixture
+def use_llm_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Bayrağı açıkça `llm`e alır. `app.dependency_overrides` üzerinden `get_settings`
+    geçersiz kılınıyor — `conftest.client` zaten kendi ayar nesnesini aynı yolla
+    veriyor, ayar nesnesine `monkeypatch.setattr` YAPILMIYOR (Ruling 3)."""
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: _engine_settings("llm"))
+    yield
+
+
+@pytest.fixture
+def use_scoring_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Bayrağı açıkça `scoring`e alır: varsayılan artık `llm` olduğu için bunu
+    belirtmeden geçen bir test bayrağın işlediğini değil anahtarsızlığı ölçerdi
+    (Ruling 3)."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("scoring")
+    )
+    yield
+
+
+def test_llm_engine_skips_the_scoring_pipeline(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`parsed_intent` None kalır: yorumlayıcı bu yolda hiç çağrılmıyor (spec §2)."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("skorlama motoru çağrılmamalıydı")
+
+    monkeypatch.setattr(generations_module, "run_pipeline", _explode)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert generator.called
+    assert response.json()["parsed_intent"] is None
+
+
+def test_scoring_engine_flag_keeps_the_old_path(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_scoring_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Geri dönüş yolu: bayrak `scoring` iken davranış birebir eski hali.
+
+    Sahte üretici enjekte edilse BİLE çağrılmamalı — bu, bayrağın gerçekten
+    skorlama yoluna dallandığını kanıtlar (anahtarsızlık değil, Ruling 3)."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert not generator.called
+    # Eski yol intent üretir; yeni yol üretmez. Ayrımın tek görünür işareti bu.
+    assert response.json()["parsed_intent"] is not None
+
+
+def test_generation_failure_becomes_502(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boş playlist sessiz başarısızlık olurdu; hata kullanıcıya görünür."""
+    generator = _StubGenerator([], error=PlaylistGenerationFailed("ConnectError"))
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 502
+
+
+# --- Fix round 1 (kontrolör bulgusu): JIT zenginleştirme yalnızca skorlama yolunda ---
+#
+# `tags_by_artist`/`confidence_by_artist` ve olası `jit_enrich` ağ turu yalnızca
+# `run_pipeline`e gidiyor; `run_llm_pipeline` bunlara hiç ihtiyaç duymuyor. Bu blok
+# LLM yolunda da koşarsa (üretimde `jit_enrichment_enabled` varsayılan `True`),
+# sonucu atılan gerçek bir Wikidata ağ turu olur ve spec §4'ün dar gecideği daha da
+# kötüleşir. `conftest` paket geneli JIT'i kapattığı (`JIT_ENRICHMENT_ENABLED=false`)
+# için bu, bayrak testlerinde görünmez -- bu yüzden `jit_enrich`i doğrudan sahteleyip
+# çağrılıp çağrılmadığını iddia ediyoruz.
+
+
+def test_llm_engine_skips_jit_enrichment(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLM yolu sanatçı etiketlerine hiç bakmıyor (spec §2): JIT zenginleştirme
+    (Wikidata ağ turu) bu yolda hiç çağrılmamalı."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+    monkeypatch.setitem(app.dependency_overrides, get_wikidata_lookup, lambda: FakeLookup())
+
+    calls: list[object] = []
+
+    async def _spy_jit_enrich(missing: object, artists: object, *, lookup: object) -> set[str]:
+        calls.append(missing)
+        return set()
+
+    monkeypatch.setattr(generations_module, "jit_enrich", _spy_jit_enrich)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert calls == []
+
+
+# --- Bulgu 1 (final whole-branch incelemesi): LLM yolu dinleme verisi koruması ------
+#
+# Skorlama yolu snapshot yoksa `NoListeningData` fırlatır (pipeline.py) ve 409'a
+# çevrilir. LLM yolunun eşdeğeri yoktu: `stored == []` doğrudan `build_taste_profile([])`e
+# gidiyor, boş profil üretiyor ve model 30 parçayı hiçbir şey bilmeden uyduruyor —
+# çıktı sessizce "doğru" görünüyor (spec §3.1: "Snapshot yoksa ... mevcut akışın
+# verdiği hata korunur").
+
+
+def test_llm_engine_without_listening_data_returns_409(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    use_llm_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hesap bağlı ama hiç senkron yapılmamış, motor `llm`: aynı 409 korunmalı."""
+    generator = _StubGenerator([SuggestedTrack(title="Bobby", artist="Alex G")])
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_generator, lambda: generator)
+    app.dependency_overrides[get_spotify_token_manager] = lambda: FakeTokenManager()
+    try:
+        response = client.post(
+            "/api/v1/generations",
+            headers=auth_headers,
+            json={"prompt": "gece yürüyüşü", "playlist_length": 10},
+        )
+    finally:
+        app.dependency_overrides.pop(get_spotify_token_manager, None)
+
+    assert response.status_code == 409
+    assert "senkron" in response.json()["detail"]
+    # Guard LLM çağrısından ÖNCE devrede: uydurma playlist üretilmemeli.
+    assert not generator.called
+
+
+def test_llm_engine_without_generator_logs_downgrade_warning(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_llm_engine: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bulgu 4 (final inceleme, minör): `PLAYLIST_ENGINE=llm` ama OpenAI anahtarı yok
+    -> `get_playlist_generator` None döner ve endpoint sessizce skorlama motoruna
+    düşer. Canlıda görünen semptom "playlist'ler yine kötüleşti" oluyor, hiçbir log
+    satırı sebebi göstermiyor. `get_playlist_generator` override edilmiyor: gerçek
+    dependency, conftest'in boşalttığı OPENAI_API_KEY ile None dönüyor (Bulgu 6)."""
+    with caplog.at_level(logging.WARNING, logger="app.api.v1.generations"):
+        response = client.post(
+            "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+        )
+
+    assert response.status_code == 201
+    # Skorlama yoluna düştüğünün kanıtı: bu yol intent üretir, LLM yolu üretmez.
+    assert response.json()["parsed_intent"] is not None
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("llm" in w and "skorlama" in w for w in warnings), warnings
+
+
+def test_scoring_engine_still_runs_jit_enrichment(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    use_scoring_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Karşılaştırma: bayrak `scoring` iken JIT zenginleştirme hâlâ çalışır -- yalnızca
+    LLM yolu atlamalı, bu bir genel regresyon olmamalı."""
+    monkeypatch.setitem(app.dependency_overrides, get_wikidata_lookup, lambda: FakeLookup())
+
+    calls: list[object] = []
+
+    async def _spy_jit_enrich(missing: object, artists: object, *, lookup: object) -> set[str]:
+        calls.append(missing)
+        return set()
+
+    monkeypatch.setattr(generations_module, "jit_enrich", _spy_jit_enrich)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    assert len(calls) == 1
+
+
+# --- V2: llm_v2 bayragi (V2 spec §11) --------------------------------------------
+
+
+class _StubPicker:
+    """V2 pass 1 sahtesi: sanatçı adı döndürür, ağa çıkmaz."""
+
+    def __init__(self, names: list[str]) -> None:
+        self._names = names
+        self.called = False
+
+    async def pick(self, prompt: str, profile: object, *, count: int):
+        from app.services.generation.llm_artists import ArtistPick, PickedArtist
+
+        self.called = True
+        return ArtistPick(artists=[PickedArtist(name=n) for n in self._names], plan="yol")
+
+
+class _StubCurator:
+    def __init__(self, selection: list[str]) -> None:
+        self._selection = selection
+        self.called = False
+
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
+        self.called = True
+        return [cid for cid in self._selection if cid in {r.id for r in rows}]
+
+
+class _SearchingCatalog:
+    """`search_tracks` gerçek parça döndürüyor; V2'nin havuz kaynağı bu."""
+
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
+        if query.artist_name != "Slow Pulp":
+            return []
+        return [
+            ProviderTrack(
+                provider_id="sp-1",
+                name="At Home",
+                artist_names=["Slow Pulp"],
+                artist_provider_ids=["a-slowpulp"],
+                album_name="Moveys",
+                album_type="album",
+                duration_ms=210_000,
+            )
+        ]
+
+    async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
+        raise AssertionError("V2 yolunda get_tracks çağrılmamalıydı")
+
+
+def test_llm_v2_engine_uses_the_catalog_pool_and_skips_the_resolver(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """V2'nin var oluş sebebi: parça adı çözümlemesi YOK.
+
+    `TrackResolver` çağrılırsa test patlar — V1'de uydurma parça adları bu yoldan
+    geçip çözülmezliği %60'a çıkarıyordu (V2 spec §13.2)."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("llm_v2")
+    )
+    picker = _StubPicker(["Slow Pulp"])
+    curator = _StubCurator(["c01"])
+    monkeypatch.setitem(app.dependency_overrides, get_artist_picker, lambda: picker)
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_curator, lambda: curator)
+    monkeypatch.setattr(
+        generations_module, "SpotifyCatalogProvider", lambda access_token, **kw: _SearchingCatalog()
+    )
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("V2 yolunda çağrılmamalıydı")
+
+    monkeypatch.setattr(generations_module, "run_pipeline", _explode)
+    monkeypatch.setattr(generations_module, "TrackResolver", _explode)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "sisli bir sey"}
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert picker.called
+    assert curator.called
+    # Yorumlayıcı bu yolda da çağrılmıyor.
+    assert body["parsed_intent"] is None
+    items = body["playlist"]["items"]
+    assert [i["track_name"] for i in items] == ["At Home"]
+    assert items[0]["provider_track_id"] == "sp-1"
+
+
+def test_llm_v2_without_picker_falls_back_to_scoring(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Anahtarsız kurulumda sessiz düşüş teşhis edilebilir olmalı (V1 Bulgu 4 ile
+    aynı gerekçe): bayrak `llm_v2` ama seçici yoksa skorlama yolu koşar."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("llm_v2")
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_artist_picker, lambda: None)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    # Eski yol intent üretir; V2 üretmez. Ayrımın tek görünür işareti bu.
+    assert response.json()["parsed_intent"] is not None

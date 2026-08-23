@@ -69,6 +69,7 @@ def _to_playlist(row: GeneratedPlaylist) -> Playlist:
                 album_name=item.album_name,
                 provider_track_id=item.provider_track_id,
                 duration_ms=item.duration_ms,
+                album_image_url=item.album_image_url,
                 relevance_score=item.relevance_score,
                 explanation=item.explanation,
             )
@@ -161,6 +162,7 @@ class SqlGenerationRepository:
                         album_name=item.album_name,
                         provider_track_id=item.provider_track_id,
                         duration_ms=item.duration_ms,
+                        album_image_url=item.album_image_url,
                         relevance_score=item.relevance_score,
                         explanation=item.explanation,
                     )

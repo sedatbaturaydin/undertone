@@ -51,6 +51,10 @@ class ProviderTrack:
     # Spotify 'YYYY', 'YYYY-MM' veya 'YYYY-MM-DD' döndürüyor; parse edilmiyor çünkü
     # tüketicisi yok (PromptIntent'te era alanı yok, spec §1.1).
     release_date: str | None = None
+    # Liste satırındaki kapak. `albums/{id}/tracks` sadeleştirilmiş nesne
+    # döndürdüğü için o yoldan gelen parçalarda None kalır (kabul edilen sınır,
+    # spec §6).
+    album_image_url: str | None = None
     explicit: bool = False
 
 

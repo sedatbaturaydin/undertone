@@ -10,6 +10,10 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.schemas.intent import PromptIntent
+from app.services.generation.llm_artists import ArtistPick
+from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_playlist import SuggestedTrack
+from app.services.generation.taste_profile import TasteProfile
 
 
 class PromptInterpreter(Protocol):
@@ -19,5 +23,41 @@ class PromptInterpreter(Protocol):
         Hata fırlatmaz: sağlayıcı hatası / zaman aşımı / şema ihlalinde
         `source="fallback"` işaretli deterministik intent döner — üretim akışı LLM
         yüzünden düşmez (MVP §8.10).
+        """
+        ...
+
+
+class PlaylistGenerator(Protocol):
+    async def generate(
+        self, prompt: str, profile: TasteProfile, *, count: int
+    ) -> list[SuggestedTrack]:
+        """İstek ve zevk profilinden playlist üretir.
+
+        Başarısızlıkta `PlaylistGenerationFailed` yükseltir — bu Protocol'ün
+        kardeşlerinden kasıtlı farkı (bkz. errors.py).
+        """
+        ...
+
+
+class ArtistPicker(Protocol):
+    async def pick(self, prompt: str, profile: TasteProfile, *, count: int) -> ArtistPick:
+        """V2 pass 1: istek ve profilden SANATÇI listesi üretir.
+
+        Parça istemiyor — model parça adı uydurduğu ölçüldü (V2 spec §13.2).
+        Başarısızlıkta `PlaylistGenerationFailed` yükseltir: havuz kurulamadan
+        playlist üretilemez, sessizce boş liste dönmek kullanıcı için gizli hata olur.
+        """
+        ...
+
+
+class PlaylistCurator(Protocol):
+    async def curate(
+        self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+    ) -> list[str]:
+        """V2 pass 2: gerçek aday havuzundan `count` aday kimliği seçer ve sıralar.
+
+        Kardeşlerinden farkı: hata fırlatmaz, **boş liste** döner. Kürator bir kalite
+        katmanı, bir bağımlılık değil — düştüğünde hat pass 1 sırasıyla devam eder
+        (V2 spec §9).
         """
         ...

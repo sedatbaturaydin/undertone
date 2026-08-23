@@ -11,6 +11,8 @@ export interface PlaylistItem {
   provider_track_id: string | null;
   /** Migration 0009 öncesi üretimlerde `null`; arayüz o durumda süreyi gizler. */
   duration_ms: number | null;
+  /** Migration 0010 öncesi üretimlerde `null`; satır o durumda renk karesine düşer. */
+  album_image_url: string | null;
   relevance_score: number | null;
   explanation: string | null;
 }

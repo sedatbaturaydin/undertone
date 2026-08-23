@@ -1,0 +1,356 @@
+"""V2 hattı: sanatçı seç -> katalogtan havuz kur -> kürasyon -> kotalar (spec §7-§9).
+
+Sahte seçici/katalog/kürator — ağa çıkılmıyor. Bu hatta parça çözümleyicisi hiç
+girmiyor: havuzdaki her parça sağlayıcıdan geldi.
+"""
+
+from __future__ import annotations
+
+from app.services.catalog.models import CatalogQuery
+from app.services.generation.familiarity import KnownSet
+from app.services.generation.llm_artists import ArtistPick, PickedArtist
+from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
+from app.services.generation.taste_profile import TasteProfile
+from app.services.music.models import ProviderTrack
+
+
+def _profile(known: KnownSet | None = None) -> TasteProfile:
+    return TasteProfile(
+        core_artists=["Ethel Cain"],
+        current_artists=[],
+        core_tracks=[("Tempest", "Ethel Cain")],
+        recent_tracks=[],
+        known=known or KnownSet(),
+    )
+
+
+def _track(pid: str, name: str, artist: str, *, album: str = "Bir Album") -> ProviderTrack:
+    return ProviderTrack(
+        provider_id=pid,
+        name=name,
+        artist_names=[artist],
+        artist_provider_ids=[f"a-{artist}"],
+        album_name=album,
+        album_type="album",
+        duration_ms=200_000,
+        album_image_url=f"https://i/{pid}",
+    )
+
+
+class FakePicker:
+    def __init__(self, artists: list[str], plan: str = "yol") -> None:
+        self._pick = ArtistPick(
+            artists=[PickedArtist(name=n) for n in artists], plan=plan
+        )
+        self.requested_count: int | None = None
+
+    async def pick(self, prompt, profile, *, count):
+        self.requested_count = count
+        return self._pick
+
+
+class FakeCatalog:
+    def __init__(self, by_artist: dict[str, list[ProviderTrack]]) -> None:
+        self._by_artist = by_artist
+
+    async def search_tracks(self, query: CatalogQuery, limit: int, *, offset: int = 0):
+        return list(self._by_artist.get(query.artist_name or "", []))[:limit]
+
+
+class FakeCurator:
+    """`selection` = döndürülecek aday kimlikleri. `None` = kürator düştü."""
+
+    def __init__(self, selection: list[str] | None) -> None:
+        self._selection = selection
+        self.rows: list[CandidateRow] = []
+        self.plan: str | None = None
+
+    async def curate(self, prompt, plan, rows, *, count):
+        self.rows = rows
+        self.plan = plan
+        if self._selection is None:
+            return []
+        return [cid for cid in self._selection if cid in {r.id for r in rows}]
+
+
+def _catalog_for(artists: dict[str, int], *, album_per_track: bool = True) -> FakeCatalog:
+    """Sanatçı -> kaç parça. Her parça ayrı albümde (kota testleri sanatçı kotasını
+    albüm kotasıyla maskelemesin)."""
+    by_artist: dict[str, list[ProviderTrack]] = {}
+    for artist, count in artists.items():
+        by_artist[artist] = [
+            _track(
+                f"{artist[:2]}{i}",
+                f"{artist} {i}",
+                artist,
+                album=f"{artist} albüm {i}" if album_per_track else f"{artist} tek albüm",
+            )
+            for i in range(count)
+        ]
+    return FakeCatalog(by_artist)
+
+
+async def test_happy_path_follows_curator_order() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(["c03", "c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["B 0", "A 0"]
+    assert [i.position for i in result.playlist_items] == [1, 2]
+    assert result.metadata["kurator_dustu"] is False
+
+
+async def test_items_carry_provider_truth_including_cover() -> None:
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 1})
+    curator = FakeCurator(["c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    item = result.playlist_items[0]
+    assert item.provider_track_id == "A0"
+    assert item.album_image_url == "https://i/A0"
+    assert item.duration_ms == 200_000
+    # Bu yolda skor ve gerekçe yok; uydurma değer yazılmıyor.
+    assert item.relevance_score is None
+    assert item.explanation is None
+
+
+async def test_curator_receives_pool_rows_with_flags_and_plan() -> None:
+    picker = FakePicker(["Ethel Cain"], plan="hazy")
+    catalog = FakeCatalog({"Ethel Cain": [_track("t1", "Tempest", "Ethel Cain")]})
+    curator = FakeCurator([])
+    known = KnownSet(track_ids=frozenset({"t1"}), artist_ids=frozenset({"a-Ethel Cain"}))
+
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(known), target=1
+    )
+
+    assert curator.plan == "hazy"
+    assert curator.rows[0].known_track is True
+    assert curator.rows[0].known_artist is True
+    assert curator.rows[0].title == "Tempest"
+
+
+async def test_falls_back_to_pool_order_when_curator_fails() -> None:
+    """Kürator bir kalite katmanı, bağımlılık değil (spec §9): düştüğünde hat
+    pass 1'in sanatçı sırasıyla devam eder, 502 olmaz."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 1, "B": 1})
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["A 0", "B 0"]
+    assert result.metadata["kurator_dustu"] is True
+
+
+async def test_no_artists_from_pass_one_raises() -> None:
+    """Havuz kurulamazsa boş playlist döndürmek sessiz başarısızlık olurdu."""
+    from app.services.llm.errors import PlaylistGenerationFailed
+
+    picker = FakePicker([])
+    curator = FakeCurator([])
+
+    try:
+        await run_llm_pipeline_v2(
+            picker, FakeCatalog({}), curator, prompt="p", profile=_profile(), target=2
+        )
+    except PlaylistGenerationFailed:
+        return
+    raise AssertionError("PlaylistGenerationFailed beklendi")
+
+
+async def test_empty_pool_raises() -> None:
+    from app.services.llm.errors import PlaylistGenerationFailed
+
+    picker = FakePicker(["Yok"])
+    curator = FakeCurator([])
+
+    try:
+        await run_llm_pipeline_v2(
+            picker, FakeCatalog({}), curator, prompt="p", profile=_profile(), target=2
+        )
+    except PlaylistGenerationFailed:
+        return
+    raise AssertionError("PlaylistGenerationFailed beklendi")
+
+
+async def test_artist_quota_caps_at_two() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 5, "B": 5})
+    # Kürator A'dan dört parça istiyor; kota ikisini eliyor ve yerine B geliyor.
+    curator = FakeCurator(["c01", "c02", "c03", "c04"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=4
+    )
+
+    artists = [i.artist_name for i in result.playlist_items]
+    assert artists.count("A") == 2
+    assert result.metadata["sanatci_kotasi_gevsedi"] is False
+
+
+async def test_album_quota_caps_at_one() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = FakeCatalog(
+        {
+            "A": [
+                _track("a1", "A 1", "A", album="Ayni Album"),
+                _track("a2", "A 2", "A", album="Ayni Album"),
+            ],
+            "B": [_track("b1", "B 1", "B", album="B Album")],
+        }
+    )
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2
+    )
+
+    ids = [i.provider_track_id for i in result.playlist_items]
+    assert ids == ["a1", "b1"]
+
+
+async def test_fill_takes_the_rejected_slot_not_the_end() -> None:
+    """Dolgu pozisyonlanır (spec §8): sona eklemek küratörün kurduğu akışı bozar.
+
+    Kurulum albüm kotasını tetikliyor, sanatçı kotasını değil — böylece komşuluk
+    kuralı sonucu karıştırmıyor (üç parça, üç ayrı sanatçı).
+    """
+    picker = FakePicker(["A", "B", "C"])
+    catalog = FakeCatalog(
+        {
+            "A": [
+                _track("a1", "A 1", "A", album="Ayni Album"),
+                _track("a2", "A 2", "A", album="Ayni Album"),
+            ],
+            "B": [_track("b1", "B 1", "B", album="B Album")],
+            "C": [_track("c1", "C 1", "C", album="C Album")],
+        }
+    )
+    # Kürator: A1, A2, B1 -> A2 albüm kotasını aşar, yerine sıradaki yedek (C1)
+    # AYNI yuvaya girer, listenin sonuna değil.
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["A 1", "C 1", "B 1"]
+    assert result.metadata["dolgu"] == 1
+
+
+async def test_artist_quota_relaxes_when_pool_is_too_narrow() -> None:
+    """Havuz yetmiyorsa kota gevşer AMA loglanır: sessiz gevşeme eski motorun
+    `source_cap_relaxed` hatasıydı."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 5})
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3
+    )
+
+    assert len(result.playlist_items) == 3
+    assert result.metadata["sanatci_kotasi_gevsedi"] is True
+
+
+async def test_short_list_is_reported_not_raised() -> None:
+    """Havuz hedeften küçükse liste kısa çıkar ve loglanır (V1'in kabul edilmiş
+    davranışı; sert doğrulama çözülmezliği 502'ye çevirirdi)."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01", "c02"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=25
+    )
+
+    assert len(result.playlist_items) == 2
+    assert result.metadata["kisa_kaldi"] == 23
+
+
+async def test_known_ratio_ceiling_prefers_new_tracks() -> None:
+    """Tanıdık parçalar çapa, çoğunluk değil: tavan aşılırsa yeni parça öne geçer."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 4, "B": 4})
+    known = KnownSet(track_ids=frozenset({"A0", "A1", "A2", "A3"}))
+    # Kürator dört tanıdık parça istiyor; tavan (%35 * 4 = 1) birini geçirir.
+    curator = FakeCurator(["c01", "c02", "c03", "c04"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(known), target=4
+    )
+
+    tanidik = int(result.metadata["tanidik"])  # type: ignore[call-overload]
+    assert tanidik <= 2
+    assert result.metadata["tanidik_tavani_gevsedi"] is False
+
+
+async def test_metadata_reports_pool_and_timing() -> None:
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    for key in ("pass1_ms", "arama_ms", "pass2_ms", "havuz", "sanatci_istenen"):
+        assert key in result.metadata
+    assert result.metadata["kurator_secti"] == 1
+    assert result.metadata["tekil_sanatci"] == 1
+    assert result.metadata["tekil_album"] == 1
+
+
+async def test_same_song_cannot_appear_twice_as_a_live_version() -> None:
+    """Faz 2 turu bulgusu: prompt 1'de "Night Shift" ile "Night Shift - Live" aynı
+    listede yan yana çıktı. `catalog/dedup.py` canlı sürümü bilinçli olarak ayrı
+    aday tutuyor (farklı dinleme deneyimi), ama tek bir 25'likte aynı şarkıdır.
+    Bu kural asla gevşemez."""
+    picker = FakePicker(["Lucy Dacus", "B"])
+    catalog = FakeCatalog(
+        {
+            "Lucy Dacus": [
+                _track("ld1", "Night Shift", "Lucy Dacus", album="Historian"),
+                _track("ld2", "Night Shift - Live", "Lucy Dacus", album="Live Session"),
+            ],
+            "B": [_track("b1", "B 1", "B", album="B Album")],
+        }
+    )
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3
+    )
+
+    ids = [i.provider_track_id for i in result.playlist_items]
+    assert "ld1" in ids
+    assert "ld2" not in ids
+    assert "b1" in ids
+
+
+async def test_adjacent_same_artist_is_separated() -> None:
+    """Aynı sanatçının iki parçası yan yana gelmemeli; sıralama kotası en son
+    gevşeyen kural."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    # Kürator A, A, B, B sıralıyor -> komşuluk düzeltilmeli.
+    curator = FakeCurator(["c01", "c02", "c03", "c04"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=4
+    )
+
+    artists = [i.artist_name for i in result.playlist_items]
+    assert all(a != b for a, b in zip(artists, artists[1:], strict=False))
