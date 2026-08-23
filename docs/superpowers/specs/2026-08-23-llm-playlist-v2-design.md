@@ -173,6 +173,44 @@ teşhis değeri var. Kullanıcıya gösterilmiyor.
 
 ## 7. Faz 2 — fan-out aday üretimi
 
+> **DÜZELTME (Faz 1 turu, 2026-08-23 — §13.2).** Aşağıdaki fan-out tasarımı LLM'in
+> **parça** ürettiğini varsayıyor. Ölçüm bunu çürüttü: model keşfe itildiğinde
+> gerçek sanatçılara var olmayan parça adları uyduruyor, çözülmezlik %60'a çıkıyor
+> ve fan-out aritmetiği bunu kurtaramıyor (%35 çözülmede 25 parça için ~170 aday).
+>
+> **Düzeltilmiş Faz 2 mimarisi — aday üretimi katalogdan, seçim LLM'de:**
+>
+> ```text
+> pass 1 (fan-out, 4 mercek)  ->  SANATÇI + niyet listesi, parça DEĞİL
+>         |                        (modelin güvenilir olduğu düzey)
+>         v
+> Spotify katalog okuması     ->  her sanatçının gerçek parçaları
+>         |                        (top tracks + albüm deep cut)
+>         v
+> known/new bayrakları + deterministik ön filtreler
+>         |
+>         v
+> pass 2 kürator              ->  gerçek havuzdan 25 parça + sıra
+> ```
+>
+> Uydurma inşa gereği sıfırlanıyor: listeye giren her parça Spotify'dan okundu.
+> LLM hâlâ ana karar verici (hangi sanatçılar, hangi parçalar, hangi sıra), ama
+> **var olmayan bir şey öneremiyor**.
+>
+> Bu, eski skorlama motorunun aday TOPLAMA katmanını (`candidates.py`, `budget.py`
+> — sanatçı kataloğu okuma, çağrı bütçesi) yeniden kullanılabilir kılıyor;
+> geri gelmeyen şey **skorlama/vektör** katmanı (V1 spec §1'in kök nedeni).
+> Getirilen şey aday toplama, geri getirilen şey öneri algoritması değil.
+>
+> Ölçülmesi gereken yeni kısıt: sanatçı kataloğu okumanın Spotify çağrı bütçesi ve
+> gecikmesi. Eski motor bunu `max_spotify_calls` ile yönetiyordu ve uçtan uca 13,4
+> sn ölçülmüştü — bugünkü 8,2 sn'nin üstüne çıkabilir.
+>
+> **Alternatif kaldıraç (ölçülmedi): pass 1 için güçlü model.** Uydurma bir
+> hatırlama problemi; `gpt-4.1` sınıfı bir model oranı düşürür ama sıfırlamaz,
+> çünkü garanti veremez. Katalog temelli mimari garanti verir. İkisi dik: güçlü
+> model katalog temelli mimaride de sanatçı seçimini iyileştirir.
+
 **Girdi dokümanından sapılan en büyük yer.** §13/§26 tek çağrıda 40 aday istiyor.
 Bunun yerine **4 paralel çağrı × 20 aday**, her biri farklı mercekle:
 
@@ -384,14 +422,14 @@ V1'in ilkesi sürüyor: saf katman DB'siz ve ağsız test edilir, testler gerçe
 Faz 0 turu bu tabloyu dolduracak; Faz 1 ve Faz 2-3 turları aynı tabloyu tekrar
 dolduracak.
 
-| Ölçüm | V1 taban (medyan) | Faz 1 | Faz 2-3 | Hedef |
+| Ölçüm | V1 taban (medyan) | Faz 1 (medyan) | Faz 2-3 | Hedef |
 |---|---|---|---|---|
-| `uretim_ms` | **5.094** | ? | ? | < 8.000 |
-| Uçtan uca | **8.202 ms** | ? | ? | < 15.000 ms |
-| Çözülmezlik | **< %14 / %40** | ? | ? | < %20 |
-| Tanıdık parça oranı | **1,00** | ? | ? | %25 ± 10 |
-| Tanıdık sanatçı oranı | **1,00** | ? | ? | <= %50 |
-| Tekil sanatçı (25 parçada) | **15** | ? | ? | >= 13 |
+| `uretim_ms` | **5.094** | **5.921** | ? | < 8.000 |
+| Uçtan uca | **8.202 ms** | **9.202 ms** | ? | < 15.000 ms |
+| Çözülmezlik | **< %14 / %40** | **%60** | ? | < %20 |
+| Tanıdık parça oranı | **1,00** | **0,091** | ? | %25 ± 10 |
+| Tanıdık sanatçı oranı | **1,00** | **0,40** | ? | <= %50 |
+| Tekil sanatçı (25 parçada) | **15** | **12** | ? | >= 13 |
 | Gevşeme sayaçları | — | — | ? | 0 olmalı |
 
 ### 13.1 Faz 0 turu — ölçüm (2026-08-23)
@@ -442,6 +480,62 @@ opsiyonel değil.
 hızı **~73 token/sn** (365 token / 5,0 sn), V1'in vardığı 40 token/sn değil. Uçtan
 uca medyan **8,2 sn** — 15 sn'lik kullanıcı tavanının rahatça altında. Bu, §10'un
 bütçesini ve Faz 3'ün asenkron ön koşulunu geçersiz kılıyor (bkz. §10 düzeltmesi).
+
+### 13.2 Faz 1 turu — istem V2 tanıdıklığı çözdü, çözümlemeyi kırdı (2026-08-23)
+
+Aynı yedi prompt, aynı hesap, bölümlü profil (istem bloğu 4.319 → 2.745 karakter)
+ve V2 istem kuralları.
+
+| # | dönen | çözülen | kısa kaldı | tanıdık | tanıdık sanatçı | tekil sanatçı |
+|---|---|---|---|---|---|---|
+| 1 Clairo sis | 28 | 18 | 7 | 0,167 | 0,50 | 15 |
+| 2 BCNR sakin | 30 | 11 | 14 | 0,091 | 0,091 | 10 |
+| 3 yakın+yeni | 30 | 12 | 13 | **0,00** | 0,25 | 12 |
+| 4 gece yürüyüş | 30 | 25 | 0 | **1,00** | 1,00 | 17 |
+| 5 melankolik | 30 | 19 | 6 | 0,053 | 0,263 | 17 |
+| 6 hiç bilmediğim | 30 | 10 | 15 | 0,00 | 0,40 | 10 |
+| 7 genel zevk | 25 | **4** | 21 | 0,25 | 1,00 | 3 |
+
+**İstem çalıştı.** Tanıdık parça oranı medyan **1,00 → 0,091**. "Clairo sis temalı"
+artık Clairo dolu değil (0,167). §6'nın kuralları hedefi vurdu.
+
+**Ama çözümleme çöktü.** Çözülmezlik medyan %0 → **%60**; #7 yalnızca **4 parça**
+döndürdü. Liste kullanılamaz hâle geldi, yani Faz 1 tek başına net bir iyileşme
+DEĞİL — bir başarısızlığı başkasıyla değiştirdi.
+
+**Teşhis (yapıldı, tahmin değil).** `catalog_track_matches`'teki 142 negatif
+girdinin **141'i "hiç aday çıkmadı"** (`confidence IS NULL`), yalnızca 1'i eşik
+altı. Yani çözümleyicinin puanlama eşiği suçlu değil, Spotify aramaları sıfır
+sonuç döndürüyor. Çözülemeyen 14 adı filtresiz serbest metin aramasıyla yeniden
+sorguladık:
+
+| Sonuç | Sayı |
+|---|---|
+| İstenen parça bulundu | **0 / 14** |
+| Aynı sanatçının BAŞKA bir parçası döndü | 6 / 14 |
+| Alakasız sonuç ya da sıfır sonuç | 8 / 14 |
+
+Örnekler: `Slow Pulp — Television Song` → "Falling Apart — Slow Pulp";
+`Phoebe Bridgers — Saint Elmo's Fire` → "Motion Sickness — Phoebe Bridgers";
+`This Is Lorelei — I See You` → "You're Over You — This Is Lorelei".
+
+**Sonuç: model sanatçıyı biliyor, parça adını UYDURUYOR.** Keşfe itildiğinde
+ezberindeki güvenli kümeden çıkıyor ve gerçek sanatçılara var olmayan şarkı adları
+yakıştırıyor. Tanıdıklık ile çözülebilirlik `gpt-4.1-mini`'de aynı eksene bağlı:
+%100 tanıdık = %100 çözülür, %9 tanıdık = %40 çözülür.
+
+**Bu, aday üretiminin mimarisini değiştiriyor (bkz. §7 düzeltmesi).** Fan-out
+aritmetiği bu oranı kurtarmaz: %35 çözülme oranında 25 parça için ~170 aday
+gerekir. Kalıcı çözüm, pass 1'in **parça değil sanatçı/sahne** üretmesi — modelin
+güvenilir olduğu düzey o — ve parçaların sağlayıcının gerçek kataloğundan
+gelmesidir. Bu, kodun kendi ilkesiyle de aynı hizada (§27.7: "Spotify final track
+metadata kaynağıdır") ve uydurmayı inşa gereği sıfırlar.
+
+**Yan bulgu — negatif cache kalıcı.** Ad araması sıfır sonuç verince
+`CatalogMatch(provider_track_id=None)` yazılıyor ve bir daha denenmiyor. Uydurma
+adlar için doğru davranış (bedava), ama geçici bir arama hatası da kalıcı olarak
+"bulunamaz" damgası yiyor. Bugün zarar vermiyor (141/142 gerçekten yok) ama
+Faz 2'de aday hacmi arttığında izlenmeli.
 
 **Asıl ölçüt sayısal değil** (V1 ile aynı): kullanıcı listeyi dinleyip "bana hitap
 ediyor" diyecek mi. Girdi dokümanı §24'ün yedi boyutlu 1-5 skalası bunun için var;
