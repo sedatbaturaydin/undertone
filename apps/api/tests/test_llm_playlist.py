@@ -95,3 +95,54 @@ def test_ignores_extra_fields() -> None:
 def test_malformed_payload_yields_empty_list() -> None:
     assert to_suggested_tracks({}) == []
     assert to_suggested_tracks({"tracks": "hayir"}) == []
+
+
+def _system() -> str:
+    """Sistem istemi, küçük harfe indirilmiş: iddialar cümle başı büyük harfine
+    takılmasın."""
+    return str(build_messages("p", _profile(), count=OVER_REQUEST)[0]["content"]).casefold()
+
+
+def test_system_prompt_states_history_is_context_not_a_repeat_list() -> None:
+    """V2 spec §6 kural 1. Faz 0 turunda yedi promptun BEŞİ %100 tanıdık parça
+    döndürdü: model profili kopyalanacak liste gibi okuyor."""
+    system = _system()
+
+    assert "bağlam" in system
+    assert "kopyalanacak" in system
+
+
+def test_system_prompt_prefers_discovery_by_default() -> None:
+    """Faz 0 #3: kullanıcı 'çoğu yeni olsun' dediği hâlde %100 tanıdık geldi.
+    Keşif varsayılan olmalı, kullanıcının istemesine bağlı değil."""
+    system = _system()
+
+    assert "keşif" in system
+    assert "çapa" in system
+
+
+def test_system_prompt_defines_reference_artist_as_anchor() -> None:
+    """Faz 0 #1: 'Clairo sis temalı' isteğinde 25 parçanın 10'u Clairo'nun kendi
+    şarkısıydı (V2 spec §13.1 Bulgu 2)."""
+    system = _system()
+
+    assert "estetik" in system
+    assert "zorunda değil" in system
+
+
+def test_system_prompt_warns_against_canonical_picks() -> None:
+    """Faz 0 #6: keşif istendiğinde gelen liste tür kanonundan çıktı — popüler
+    indie, crate digging değil (Bulgu 3)."""
+    system = _system()
+
+    assert "popülerlik" in system
+
+
+def test_system_prompt_keeps_format_rules() -> None:
+    """Yeni kurallar biçim kurallarını ezmemeli: parça sayısı, uydurma yasağı ve
+    akış talebi istemde kalmalı."""
+    system = _system()
+
+    assert str(OVER_REQUEST) in system
+    assert "uydurma" in system
+    assert "json" in system

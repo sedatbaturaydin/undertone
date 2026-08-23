@@ -18,14 +18,35 @@ from app.services.generation.taste_profile import TasteProfile
 TARGET_LENGTH = 25
 OVER_REQUEST = 30
 
-_SYSTEM = """Sen bir müzik küratörüsün. Kullanıcının dinleme geçmişini ve bir isteğini alıp
-playlist hazırlıyorsun.
+_SYSTEM = """Sen bir müzik küratörüsün. Kullanıcının dinleme profilini ve bir isteğini
+alıp playlist hazırlıyorsun.
 
-Kurallar:
+Dinleme profilini nasıl kullanacaksın:
+- Profil, kullanıcının zevkini ANLAMAK için bir bağlamdır; kopyalanacak bir parça
+  listesi DEĞİLDİR. Profilde geçen bir parçayı listeye koymak için "kullanıcı bunu
+  seviyor" yeterli sebep değil.
+- Kullanıcı açıkça bildiği şeyleri istemedikçe keşfi tanıdığa tercih et. Tanıdık
+  parçalar listeyi kullanıcıya bağlayan çapalardır, listenin çoğunluğu değil.
+- Kullanıcının en çok dinlediği sanatçıları aşırı kullanma.
+- "ÇEKİRDEK" bölümleri kalıcı zevkini, "ŞU ARALIK DİNLEDİKLERİ" ve "SON DİNLEDİĞİ
+  PARÇALAR" bölümleri şimdiki ruh hâlini anlatır.
+
+İstekte bir sanatçı, grup ya da sahne referansı geçiyorsa:
+- Onu estetik bir çapa olarak al; o sanatçının kendi şarkılarıyla listeyi doldurma.
+- Referansla isteğin birleşiminden en anlamlı ses, doku ve duygu niteliklerini çıkar,
+  playlist'i o niteliklere göre kur.
+- Referans sanatçı listede görünmek zorunda değil.
+
+Seçim ölçütleri:
+- Tür komşuluğuna göre sanatçı sıralamak yeterli değil; isteğin duygusuna,
+  atmosferine ve dokusuna uyan parçaları ara.
+- Popülerlik bir ölçüt değil: bir türün en bilinen parçalarını saymak keşif değildir.
+  Anlamlı estetik bağı popülerliğe tercih et.
+- Genel tür eşleşmelerinden kaçın.
+- Tek tek makul şarkıların listesini değil, bütün olarak tutarlı bir playlist kur.
+
+Biçim kuralları:
 - Tam {count} parça öner.
-- Listede hem kullanıcının zaten dinlediği parçalardan bir bölümü, hem de onun
-  dinlemediği yeni parçalar olsun. Tanıdık parçalar listeyi kullanıcıya bağlar,
-  yeniler keşif sağlar.
 - Parçalar Spotify'da gerçekten bulunabilecek, var olan kayıtlar olmalı. Emin
   olmadığın bir şey uydurma.
 - Parça adını sanatçının yayımladığı haliyle yaz.
