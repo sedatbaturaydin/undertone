@@ -313,6 +313,33 @@ async def test_metadata_reports_pool_and_timing() -> None:
     assert result.metadata["tekil_album"] == 1
 
 
+async def test_same_song_cannot_appear_twice_as_a_live_version() -> None:
+    """Faz 2 turu bulgusu: prompt 1'de "Night Shift" ile "Night Shift - Live" aynı
+    listede yan yana çıktı. `catalog/dedup.py` canlı sürümü bilinçli olarak ayrı
+    aday tutuyor (farklı dinleme deneyimi), ama tek bir 25'likte aynı şarkıdır.
+    Bu kural asla gevşemez."""
+    picker = FakePicker(["Lucy Dacus", "B"])
+    catalog = FakeCatalog(
+        {
+            "Lucy Dacus": [
+                _track("ld1", "Night Shift", "Lucy Dacus", album="Historian"),
+                _track("ld2", "Night Shift - Live", "Lucy Dacus", album="Live Session"),
+            ],
+            "B": [_track("b1", "B 1", "B", album="B Album")],
+        }
+    )
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3
+    )
+
+    ids = [i.provider_track_id for i in result.playlist_items]
+    assert "ld1" in ids
+    assert "ld2" not in ids
+    assert "b1" in ids
+
+
 async def test_adjacent_same_artist_is_separated() -> None:
     """Aynı sanatçının iki parçası yan yana gelmemeli; sıralama kotası en son
     gevşeyen kural."""

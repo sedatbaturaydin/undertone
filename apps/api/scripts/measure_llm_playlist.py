@@ -12,6 +12,7 @@ dinlenebilir. Silmek için uygulamadaki geçmişten sil ya da
     PYTHONPATH=. .venv/Scripts/python.exe scripts/measure_llm_playlist.py <user_id>
 
 `--dry-run` verilirse LLM'e çıkılmaz, yalnızca profil boyutu yazdırılır.
+`--engine llm_v2` V2 hattını koşar (sanatçı seçimi + katalog havuzu + kürasyon).
 """
 
 from __future__ import annotations
@@ -38,8 +39,13 @@ from app.repositories.sql import (
 from app.schemas.generation import Generation, GenerationStatus, Playlist
 from app.services.catalog.resolver import TrackResolver
 from app.services.generation.llm_pipeline import run_llm_pipeline
+from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.taste_profile import build_taste_profile
-from app.services.llm.openai import OpenAIPlaylistGenerator
+from app.services.llm.openai import (
+    OpenAIArtistPicker,
+    OpenAICurator,
+    OpenAIPlaylistGenerator,
+)
 from app.services.spotify.catalog import SpotifyCatalogProvider
 from app.services.spotify.oauth import SpotifyOAuthClient
 from app.services.spotify.tokens import SpotifyTokenManager
@@ -63,10 +69,15 @@ logger = logging.getLogger("measure")
 
 
 async def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    dry_run = "--dry-run" in sys.argv
+    argv = sys.argv[1:]
+    args = [a for a in argv if not a.startswith("--")]
+    dry_run = "--dry-run" in argv
+    engine = "llm_v2" if "llm_v2" in argv or "--engine=llm_v2" in argv else "llm"
+    if "--engine" in argv:
+        engine = argv[argv.index("--engine") + 1]
+        args = [a for a in args if a != engine]
     if not args:
-        print("kullanim: measure_llm_playlist.py <user_id> [--dry-run]")
+        print("kullanim: measure_llm_playlist.py <user_id> [--dry-run] [--engine llm|llm_v2]")
         raise SystemExit(2)
     user_id = args[0]
 
@@ -125,22 +136,33 @@ async def main() -> None:
         catalog = SpotifyCatalogProvider(
             access_token, prefer_ipv4=settings.prefer_ipv4_egress
         )
+        model = settings.llm_model or DEFAULT_LLM_MODEL
         generator = OpenAIPlaylistGenerator(
-            settings.openai_api_key,
-            settings.llm_model or DEFAULT_LLM_MODEL,
-            prefer_ipv4=settings.prefer_ipv4_egress,
+            settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
         )
+        picker = OpenAIArtistPicker(
+            settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
+        )
+        curator = OpenAICurator(
+            settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
+        )
+        print(f"motor: {engine}")
 
         for index, prompt in enumerate(PROMPTS, start=1):
             print(f"\n=== {index}/{len(PROMPTS)}  {prompt}")
             started = time.monotonic()
-            result = await run_llm_pipeline(
-                generator,
-                TrackResolver(catalog, matches),
-                catalog,
-                prompt=prompt,
-                profile=profile,
-            )
+            if engine == "llm_v2":
+                result = await run_llm_pipeline_v2(
+                    picker, catalog, curator, prompt=prompt, profile=profile
+                )
+            else:
+                result = await run_llm_pipeline(
+                    generator,
+                    TrackResolver(catalog, matches),
+                    catalog,
+                    prompt=prompt,
+                    profile=profile,
+                )
             total_ms = int((time.monotonic() - started) * 1000)
 
             generation_id = str(uuid.uuid4())
@@ -174,7 +196,7 @@ async def main() -> None:
 
     print("\n=== ozet")
     keys = (
-        "donen",
+        "havuz",
         "cozulen",
         "kisa_kaldi",
         "tanidik_orani",
@@ -183,7 +205,10 @@ async def main() -> None:
         "tekil_album",
         "uretim_ms",
         "cozumleme_ms",
-        "katalog_ms",
+        "dolgu",
+        "pass1_ms",
+        "arama_ms",
+        "pass2_ms",
         "toplam_ms",
     )
     print("prompt".ljust(8) + "".join(k.rjust(23) for k in keys))

@@ -27,6 +27,7 @@ import time
 from dataclasses import dataclass, replace
 
 from app.schemas.generation import PlaylistItem
+from app.services.catalog.matching import name_key
 from app.services.generation.catalog_pool import PoolTrack, TrackSearching, build_pool
 from app.services.generation.llm_artists import TARGET_ARTISTS
 from app.services.generation.llm_curator import CandidateRow
@@ -66,6 +67,15 @@ def _album_key(item: PoolTrack) -> str | None:
     return album.casefold() if album else None
 
 
+def _song_key(item: PoolTrack) -> str:
+    """Şarkı kimliği: sürüm ekleri atılmış (ad, sanatçı).
+
+    `name_key` "Night Shift", "Night Shift - Live" ve "Night Shift (Acoustic)"ı aynı
+    anahtara indirger — bir playlist içinde bunlar aynı şarkıdır.
+    """
+    return name_key(_artist_key(item), item.track.name)
+
+
 class _Accumulator:
     """Kota sayaçlarını tutar. Sınıf, çünkü üç sayaç birlikte değişiyor ve seçim
     döngüsü ile dolgu döngüsü aynı sayaçları paylaşmak zorunda."""
@@ -74,10 +84,19 @@ class _Accumulator:
         self._limits = limits
         self._by_artist: dict[str, int] = {}
         self._by_album: dict[str, int] = {}
+        self._songs: set[str] = set()
         self._known = 0
         self.chosen: list[PoolTrack] = []
 
     def accepts(self, item: PoolTrack) -> bool:
+        # Aynı ŞARKI iki kez giremez ve bu kural asla gevşemez (spec §8 adım 1).
+        # `provider_id` tekilleştirmesi yetmiyor: `catalog/dedup.py` canlı/akustik
+        # sürümleri BİLİNÇLİ olarak ayrı aday tutuyor (farklı dinleme deneyimi),
+        # ama tek bir 25'likte "Night Shift" ile "Night Shift - Live" yan yana
+        # durunca liste kendini tekrar ediyor (Faz 2 turu, prompt 1'de görüldü).
+        # `name_key` sürüm eklerini atıyor, yani ikisi aynı anahtara çöküyor.
+        if _song_key(item) in self._songs:
+            return False
         if self._by_artist.get(_artist_key(item), 0) >= self._limits.per_artist:
             return False
         album = _album_key(item)
@@ -92,6 +111,7 @@ class _Accumulator:
         return True
 
     def add(self, item: PoolTrack) -> None:
+        self._songs.add(_song_key(item))
         self._by_artist[_artist_key(item)] = self._by_artist.get(_artist_key(item), 0) + 1
         album = _album_key(item)
         if album is not None:
