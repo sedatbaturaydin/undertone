@@ -45,6 +45,7 @@ from app.repositories.sql import (
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
+from app.services.generation.catalog_pool import ArtistTrackCache
 from app.services.llm.openai import (
     OpenAIArtistPicker,
     OpenAICurator,
@@ -84,6 +85,12 @@ _memory_catalog_matches = InMemoryCatalogMatchRepository()
 # Playlist deposu üretim deposunun üzerinde duruyor ve **aynı** örneği görmek zorunda:
 # ayrı bir örnek olsa bellek içi modda export "playlist bulunamadı" derdi.
 _memory_playlists = InMemoryPlaylistRepository(_memory_generations)
+
+# V2 havuzunun sanatçı arama cache'i. Süreç seviyesinde ve kullanıcıdan bağımsız:
+# sanatçı kataloğu herkes için aynı, ve asıl kazanç ÜRETİMLER ARASI tekrar
+# (aynı kullanıcının zevk komşuluğu her üretimde büyük ölçüde aynı sanatçılar).
+# Cache'siz koşuldu ve Spotify 429 döndürdü (canlı bulgu 2026-08-23, 28 kez).
+_artist_track_cache = ArtistTrackCache()
 
 
 async def get_user_repository(settings: SettingsDep) -> AsyncIterator[UserRepository]:
@@ -353,3 +360,12 @@ def get_playlist_curator(settings: SettingsDep) -> PlaylistCurator | None:
 
 
 PlaylistCuratorDep = Annotated[PlaylistCurator | None, Depends(get_playlist_curator)]
+
+
+def get_artist_track_cache() -> ArtistTrackCache:
+    """Süreç ömürlü tek örnek: istekler arasında yaşamalı, yoksa hiçbir şey
+    cache'lenmiş olmaz (`_memory_catalog_matches` ile aynı gerekçe)."""
+    return _artist_track_cache
+
+
+ArtistTrackCacheDep = Annotated[ArtistTrackCache, Depends(get_artist_track_cache)]

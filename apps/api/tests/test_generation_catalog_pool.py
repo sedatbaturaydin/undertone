@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 
 from app.services.catalog.models import CatalogQuery
-from app.services.generation.catalog_pool import build_pool
+from app.services.generation.catalog_pool import ArtistTrackCache, build_pool
 from app.services.generation.familiarity import KnownSet
 from app.services.music.models import ProviderTrack
 
@@ -261,3 +261,92 @@ async def test_metadata_reports_timing() -> None:
     arama_ms = pool.metadata["arama_ms"]
     assert isinstance(arama_ms, int)
     assert arama_ms >= 0
+
+
+class CountingCatalog:
+    """Kaç kez aranmış sayar: cache'in gerçekten çağrıyı kestiğini ölçmek için."""
+
+    def __init__(self, by_artist: dict[str, list[ProviderTrack]]) -> None:
+        self._by_artist = by_artist
+        self.calls = 0
+
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]:
+        self.calls += 1
+        return list(self._by_artist.get(query.artist_name or "", []))
+
+
+async def test_cache_prevents_a_second_search_for_the_same_artist() -> None:
+    """Canlı bulgu: üretim başına 24 cache'siz arama, bes üretim ust uste = 28 kez
+    429. Ayni sanatci uretimler arasi tekrar ediyor, ikinci kez aranmamali."""
+    catalog = CountingCatalog({"Slow Pulp": [_track("t1", "At Home", "Slow Pulp")]})
+    cache = ArtistTrackCache()
+
+    first = await build_pool(catalog, ["Slow Pulp"], KnownSet(), cache=cache)
+    second = await build_pool(catalog, ["Slow Pulp"], KnownSet(), cache=cache)
+
+    assert catalog.calls == 1
+    assert [p.track.provider_id for p in first.tracks] == ["t1"]
+    assert [p.track.provider_id for p in second.tracks] == ["t1"]
+    assert second.metadata["sanatci_cache"] == 1
+    assert first.metadata["sanatci_cache"] == 0
+
+
+async def test_cache_is_case_insensitive() -> None:
+    catalog = CountingCatalog({"Slow Pulp": [_track("t1", "At Home", "Slow Pulp")]})
+    cache = ArtistTrackCache()
+
+    await build_pool(catalog, ["Slow Pulp"], KnownSet(), cache=cache)
+    await build_pool(catalog, ["slow pulp"], KnownSet(), cache=cache)
+
+    assert catalog.calls == 1
+
+
+async def test_cache_stores_empty_results_too() -> None:
+    """"Bu sanatçı Spotify'da yok" bilgisi de bir çağrıya mal oldu; her üretimde
+    yeniden öğrenmenin bedeli aynı."""
+    catalog = CountingCatalog({})
+    cache = ArtistTrackCache()
+
+    await build_pool(catalog, ["Yok"], KnownSet(), cache=cache)
+    await build_pool(catalog, ["Yok"], KnownSet(), cache=cache)
+
+    assert catalog.calls == 1
+
+
+async def test_cache_expires_after_ttl() -> None:
+    now = [1000.0]
+    catalog = CountingCatalog({"A": [_track("t1", "P", "A")]})
+    cache = ArtistTrackCache(ttl_seconds=60, clock=lambda: now[0])
+
+    await build_pool(catalog, ["A"], KnownSet(), cache=cache)
+    now[0] += 61
+    await build_pool(catalog, ["A"], KnownSet(), cache=cache)
+
+    assert catalog.calls == 2
+
+
+async def test_cache_trims_the_oldest_when_full() -> None:
+    cache = ArtistTrackCache(max_artists=2)
+
+    cache.put("A", [])
+    cache.put("B", [])
+    cache.put("C", [])
+
+    assert cache.get("A") is None
+    assert cache.get("B") is not None
+    assert cache.get("C") is not None
+
+
+async def test_rewriting_a_key_moves_it_to_the_back() -> None:
+    """Sık kullanılan sanatçı taşma temizliğinde erken atılmamalı."""
+    cache = ArtistTrackCache(max_artists=2)
+
+    cache.put("A", [])
+    cache.put("B", [])
+    cache.put("A", [])  # A tazelendi -> en eski artık B
+    cache.put("C", [])
+
+    assert cache.get("A") is not None
+    assert cache.get("B") is None

@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, status
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
     ArtistPickerDep,
+    ArtistTrackCacheDep,
     CatalogMatchRepoDep,
     CurrentUser,
     GenerationRepoDep,
@@ -189,6 +190,7 @@ async def create_generation(
     generator: PlaylistGeneratorDep,
     picker: ArtistPickerDep,
     curator: PlaylistCuratorDep,
+    artist_cache: ArtistTrackCacheDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
     artists_repo: ArtistMetadataRepoDep,
@@ -281,6 +283,7 @@ async def create_generation(
                     curator or _NoCurator(),
                     prompt=payload.prompt,
                     profile=build_taste_profile(stored),
+                    cache=artist_cache,
                 )
             else:
                 # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`

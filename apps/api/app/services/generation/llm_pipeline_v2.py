@@ -28,7 +28,12 @@ from dataclasses import dataclass, replace
 
 from app.schemas.generation import PlaylistItem
 from app.services.catalog.matching import name_key
-from app.services.generation.catalog_pool import PoolTrack, TrackSearching, build_pool
+from app.services.generation.catalog_pool import (
+    ArtistTrackCache,
+    PoolTrack,
+    TrackSearching,
+    build_pool,
+)
 from app.services.generation.llm_artists import TARGET_ARTISTS
 from app.services.generation.llm_curator import CandidateRow
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
@@ -222,6 +227,7 @@ async def run_llm_pipeline_v2(
     profile: TasteProfile,
     target: int = TARGET_LENGTH,
     artist_count: int = TARGET_ARTISTS,
+    cache: ArtistTrackCache | None = None,
 ) -> LlmPipelineResult:
     started = time.monotonic()
     pick = await picker.pick(prompt, profile, count=artist_count)
@@ -231,10 +237,21 @@ async def run_llm_pipeline_v2(
         # Havuz kurulamaz. Boş playlist döndürmek sessiz başarısızlık olurdu.
         raise PlaylistGenerationFailed("pass 1 hiç sanatçı döndürmedi")
 
-    pool = await build_pool(catalog, [a.name for a in pick.artists], profile.known)
+    pool = await build_pool(
+        catalog, [a.name for a in pick.artists], profile.known, cache=cache
+    )
     if not pool.tracks:
+        # Sebep kırılımı mesaja giriyor: "havuz boş" tek başına teşhis edilemez.
+        # Canlı vaka (2026-08-23): art arda koşan ölçüm turları Spotify'ın kayan
+        # pencere sınırını doldurdu, 24 aramanın hepsi 429 aldı ve hat 502'ye
+        # düştü. `hata` yüksekse sorun sağlayıcıda, `dondu=0` ise seçilen
+        # sanatçılar katalogda yok.
         raise PlaylistGenerationFailed(
-            f"katalog havuzu boş ({len(pick.artists)} sanatçı arandı)"
+            f"katalog havuzu boş ({len(pick.artists)} sanatçı arandı, "
+            f"hata={pool.metadata.get('sanatci_hata')} "
+            f"yavaş={pool.metadata.get('sanatci_yavas')} "
+            f"atlandı={pool.metadata.get('sanatci_atlandi')} "
+            f"cache={pool.metadata.get('sanatci_cache')})"
         )
 
     # Aday kimlikleri sunucuda üretiliyor; Spotify kimliği modele gitmiyor.

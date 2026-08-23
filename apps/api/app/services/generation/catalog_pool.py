@@ -54,6 +54,65 @@ PER_CALL_TIMEOUT_SECONDS = 2.5
 POOL_DEADLINE_SECONDS = 6.0
 
 
+# Sanatçı kataloğu yavaş değişir; bir gün fazlasıyla güvenli.
+CACHE_TTL_SECONDS = 24 * 3600
+
+# Süreç ömürlü sözlüğün üst sınırı. 2.000 sanatçı ~20.000 parça nesnesi tutar;
+# taşınca en eski girdiler atılır.
+CACHE_MAX_ARTISTS = 2000
+
+
+class ArtistTrackCache:
+    """Sanatçı -> arama sonucu, süreç ömürlü.
+
+    **Neden var (canlı bulgu 2026-08-23).** Üretim başına 24 arama yapılıyor ve
+    hiçbiri cache'lenmiyordu; beş üretim üst üste koşunca Spotify 429 döndürmeye
+    başladı (28 kez) ve bir turda havuz tamamen boş kaldı. Kullanıcı başına dakikada
+    5 üretim izni = dakikada 120 arama, Spotify'ın kayan pencere sınırına yakın.
+
+    Vuruş oranı yüksek olmak zorunda: aynı kullanıcının zevk komşuluğu üretimler
+    arası büyük ölçüde tekrar ediyor.
+
+    Süreç içi, DB değil — `dependencies.py::_memory_catalog_matches` ile aynı
+    gerekçe ve aynı sınır: yeniden başlatmada soğuk, süreçler arası paylaşılmıyor.
+    Kalıcı sürüm (tablo + migration) gerekirse ayrı iş; bu, gözlenen patlama
+    desenini kapatıyor.
+    """
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = CACHE_TTL_SECONDS,
+        max_artists: int = CACHE_MAX_ARTISTS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._ttl = ttl_seconds
+        self._max = max_artists
+        self._clock = clock
+        # Ekleme sırası korunuyor: taşma durumunda en eski atılıyor.
+        self._entries: dict[str, tuple[float, list[ProviderTrack]]] = {}
+
+    def get(self, name: str) -> list[ProviderTrack] | None:
+        key = name.casefold()
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        stored_at, tracks = entry
+        if self._clock() - stored_at > self._ttl:
+            del self._entries[key]
+            return None
+        return tracks
+
+    def put(self, name: str, tracks: list[ProviderTrack]) -> None:
+        key = name.casefold()
+        # Var olan anahtar yeniden yazılırken sıranın sonuna taşınıyor: sık kullanılan
+        # sanatçı taşma temizliğinde erken atılmasın.
+        self._entries.pop(key, None)
+        self._entries[key] = (self._clock(), tracks)
+        while len(self._entries) > self._max:
+            self._entries.pop(next(iter(self._entries)))
+
+
 class TrackSearching(Protocol):
     """`SpotifyCatalogProvider`'ın bu modülün kullandığı yüzeyi: yalnızca arama.
 
@@ -101,6 +160,7 @@ async def build_pool(
     per_call_timeout: float = PER_CALL_TIMEOUT_SECONDS,
     deadline_seconds: float = POOL_DEADLINE_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    cache: ArtistTrackCache | None = None,
 ) -> Pool:
     """Sanatçı başına tek arama çağrısı; sonuçları tekilleştirip bayraklar.
 
@@ -117,6 +177,7 @@ async def build_pool(
                 "sanatci_hata": 0,
                 "sanatci_yavas": 0,
                 "sanatci_atlandi": 0,
+                "sanatci_cache": 0,
                 "havuz": 0,
                 "havuz_tanidik": 0,
                 "arama_ms": 0,
@@ -133,6 +194,13 @@ async def build_pool(
         Boş liste = sanatçı bulunamadı; sebep kodları ondan ayrı sayılıyor, çünkü
         biri veri sorunu diğeri altyapı/gecikme sorunu ve ikisi farklı iş gerektirir.
         """
+        if cache is not None:
+            cached = cache.get(name)
+            if cached is not None:
+                # Cache vuruşu semaforu HİÇ tutmuyor: bekleyen gerçek çağrılara
+                # yer açıyor ve son tarihi tüketmiyor.
+                return cached
+
         async with semaphore:
             # Sıra beklerken son tarih dolmuş olabilir: başlamamış çağrı hiç
             # denenmez. Kuyruğun sonundaki sanatçıyı beklemek listeye bir şey
@@ -152,8 +220,15 @@ async def build_pool(
                 # 0 parçadan iyidir (zenginleştirme hattının ilkesiyle aynı).
                 logger.warning("Sanatçı araması başarısız: %s", name)
                 return "hata"
-        return [t for t in found if _matches_artist(t, name)]
 
+        matched = [t for t in found if _matches_artist(t, name)]
+        if cache is not None:
+            # Boş sonuç da yazılıyor: "bu sanatçı Spotify'da yok" bilgisi de pahalı
+            # ve her üretimde yeniden öğrenmenin bedeli aynı çağrı.
+            cache.put(name, matched)
+        return matched
+
+    hits = sum(1 for name in artists if cache is not None and cache.get(name) is not None)
     results = await asyncio.gather(*(fetch(name) for name in artists))
     arama_ms = int((clock() - started) * 1000)
 
@@ -196,6 +271,7 @@ async def build_pool(
             "sanatci_hata": failures.get("hata", 0),
             "sanatci_yavas": failures.get("yavas", 0),
             "sanatci_atlandi": failures.get("atlandi", 0),
+            "sanatci_cache": hits,
             "havuz": len(pool),
             "havuz_tanidik": familiar,
             "arama_ms": arama_ms,

@@ -38,6 +38,7 @@ from app.repositories.sql import (
 )
 from app.schemas.generation import Generation, GenerationStatus, Playlist
 from app.services.catalog.resolver import TrackResolver
+from app.services.generation.catalog_pool import ArtistTrackCache
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.taste_profile import build_taste_profile
@@ -147,13 +148,21 @@ async def main() -> None:
             settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
         )
         print(f"motor: {engine}")
+        # Endpoint'te süreç ömürlü (dependencies.py); burada tur ömürlü. Turlar
+        # arası tekrar eden sanatçılar ikinci kez aranmıyor.
+        artist_cache = ArtistTrackCache()
 
         for index, prompt in enumerate(PROMPTS, start=1):
             print(f"\n=== {index}/{len(PROMPTS)}  {prompt}")
             started = time.monotonic()
             if engine == "llm_v2":
                 result = await run_llm_pipeline_v2(
-                    picker, catalog, curator, prompt=prompt, profile=profile
+                    picker,
+                    catalog,
+                    curator,
+                    prompt=prompt,
+                    profile=profile,
+                    cache=artist_cache,
                 )
             else:
                 result = await run_llm_pipeline(
@@ -208,6 +217,7 @@ async def main() -> None:
         "dolgu",
         "pass1_ms",
         "arama_ms",
+        "sanatci_cache",
         "pass2_ms",
         "toplam_ms",
     )
