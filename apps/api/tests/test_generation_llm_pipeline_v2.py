@@ -9,9 +9,10 @@ from __future__ import annotations
 from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, PickedArtist
-from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.usage import LlmUsage
 from app.services.music.models import ProviderTrack
 
 
@@ -41,7 +42,9 @@ def _track(pid: str, name: str, artist: str, *, album: str = "Bir Album") -> Pro
 class FakePicker:
     def __init__(self, artists: list[str], plan: str = "yol") -> None:
         self._pick = ArtistPick(
-            artists=[PickedArtist(name=n) for n in artists], plan=plan
+            artists=[PickedArtist(name=n) for n in artists],
+            plan=plan,
+            usage=LlmUsage(prompt_tokens=1000, completion_tokens=150),
         )
         self.requested_count: int | None = None
 
@@ -70,8 +73,11 @@ class FakeCurator:
         self.rows = rows
         self.plan = plan
         if self._selection is None:
-            return []
-        return [cid for cid in self._selection if cid in {r.id for r in rows}]
+            return CurationResult()
+        return CurationResult(
+            selected=[cid for cid in self._selection if cid in {r.id for r in rows}],
+            usage=LlmUsage(prompt_tokens=300, completion_tokens=40),
+        )
 
 
 def _catalog_for(artists: dict[str, int], *, album_per_track: bool = True) -> FakeCatalog:
@@ -295,6 +301,103 @@ async def test_known_ratio_ceiling_prefers_new_tracks() -> None:
     tanidik = int(result.metadata["tanidik"])  # type: ignore[call-overload]
     assert tanidik <= 2
     assert result.metadata["tanidik_tavani_gevsedi"] is False
+
+
+async def test_metadata_breaks_down_which_rule_rejected_candidates() -> None:
+    """Girdi dokümanı §22: tek bir `dolgu` sayacı "kürasyon mu kota mı bozdu"
+    sorusunu cevaplamıyor. Her kural kendi sayacını taşımalı, yoksa kalan
+    kalibrasyon (familiarity hedefi, sanatçı tavanı) yine tahmine dayanır."""
+    picker = FakePicker(["A", "B", "C"])
+    catalog = FakeCatalog(
+        {
+            # A: aynı albümden iki parça -> ikincisi ALBÜM kotasına takılır.
+            "A": [
+                _track("a1", "A 1", "A", album="Ayni Album"),
+                _track("a2", "A 2", "A", album="Ayni Album"),
+            ],
+            # B: üç ayrı albüm -> üçüncüsü SANATÇI kotasına takılır.
+            "B": [
+                _track("b1", "B 1", "B", album="B1"),
+                _track("b2", "B 2", "B", album="B2"),
+                _track("b3", "B 3", "B", album="B3"),
+            ],
+            "C": [_track("c1", "C 1", "C", album="C1")],
+        }
+    )
+    curator = FakeCurator(["c01", "c02", "c03", "c04", "c05", "c06"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=4
+    )
+
+    assert result.metadata["atilan_album_kotasi"] == 1
+    assert result.metadata["atilan_sanatci_kotasi"] == 1
+    assert result.metadata["atilan_tekrar"] == 0
+    assert result.metadata["atilan_tanidik_tavani"] == 0
+
+
+async def test_rejection_counters_name_the_familiarity_ceiling() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 4, "B": 4})
+    known = KnownSet(track_ids=frozenset({"A0", "A1"}))
+    curator = FakeCurator(["c01", "c02", "c05", "c06"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(known), target=4
+    )
+
+    # Tavan floor(4 * 0.35) = 1; ikinci tanıdık parça tavana takılır.
+    assert result.metadata["atilan_tanidik_tavani"] == 1
+
+
+async def test_duplicate_song_rejection_is_counted_separately() -> None:
+    picker = FakePicker(["Lucy Dacus", "B"])
+    catalog = FakeCatalog(
+        {
+            "Lucy Dacus": [
+                _track("ld1", "Night Shift", "Lucy Dacus", album="Historian"),
+                _track("ld2", "Night Shift - Live", "Lucy Dacus", album="Live"),
+            ],
+            "B": [_track("b1", "B 1", "B", album="B Album")],
+        }
+    )
+    curator = FakeCurator(["c01", "c02", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3
+    )
+
+    assert result.metadata["atilan_tekrar"] == 1
+    assert result.metadata["atilan_album_kotasi"] == 0
+
+
+async def test_metadata_sums_token_usage_across_both_passes() -> None:
+    """Girdi dokümanı §21: üretim başına token. İki pass ayrı çağrı, metadata tek
+    sayı taşıyor — kredi sistemi maliyeti bundan hesaplayacak."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    assert result.metadata["llm_girdi_token"] == 1300  # 1000 + 300
+    assert result.metadata["llm_cikti_token"] == 190  # 150 + 40
+
+
+async def test_token_usage_survives_a_failed_curator() -> None:
+    """Kürator düşse bile pass 1'in tokenı ödendi ve sayılmalı."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    assert result.metadata["llm_girdi_token"] == 1000
+    assert result.metadata["llm_cikti_token"] == 150
 
 
 async def test_metadata_reports_pool_and_timing() -> None:

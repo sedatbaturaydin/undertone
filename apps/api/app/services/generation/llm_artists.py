@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.usage import LlmUsage
 
 # Sanatçı başına Spotify aramasından 6-10 gerçek parça dönüyor (ölçüm 2026-08-23),
 # yani 24 sanatçı ~150-240 parçalık havuz demek. 25 parçalık liste `max 2/sanatçı`
@@ -77,6 +78,10 @@ class ArtistPick:
     # Kürator girdisi (spec §8'in `playlist_plan`'ının sadeleşmiş hâli): bir cümle,
     # ~20 token. Kullanıcıya gösterilmiyor.
     plan: str
+    # Token kullanımı (girdi dokümanı §21). Saf katman bunu üretmez — istemci
+    # `dataclasses.replace` ile ekler; parser ağı görmediği için burada varsayılan
+    # sıfır kalıyor.
+    usage: LlmUsage = LlmUsage()
 
 
 def artist_json_schema() -> dict:

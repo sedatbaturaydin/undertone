@@ -28,6 +28,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 import httpx
 
@@ -40,6 +41,7 @@ from app.services.generation.llm_artists import (
 )
 from app.services.generation.llm_curator import (
     CandidateRow,
+    CurationResult,
     build_curator_messages,
     curator_json_schema,
     to_selection,
@@ -54,6 +56,7 @@ from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import LLMResponseInvalid, PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
 from app.services.llm.schema import SYSTEM_PROMPT, intent_json_schema, to_prompt_intent
+from app.services.llm.usage import usage_from_payload
 from app.services.metadata.describe import (
     SYSTEM_PROMPT as DESCRIBE_SYSTEM_PROMPT,
 )
@@ -437,7 +440,7 @@ class OpenAIArtistPicker:
                 f"{type(exc).__name__} ({time.monotonic() - started:.1f} sn)"
             ) from exc
 
-        pick = to_artist_pick(raw)
+        pick = replace(to_artist_pick(raw), usage=usage_from_payload(payload))
         usage = payload.get("usage") or {}
         logger.info(
             "llm sanatçı seçimi: model=%s girdi=%s çıktı=%s süre=%.1fsn istenen=%d dönen=%d",
@@ -484,9 +487,9 @@ class OpenAICurator:
 
     async def curate(
         self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
-    ) -> list[str]:
+    ) -> CurationResult:
         if not rows:
-            return []
+            return CurationResult()
         started = time.monotonic()
         try:
             payload = await _post_with_single_retry(
@@ -509,7 +512,7 @@ class OpenAICurator:
                 len(rows),
                 time.monotonic() - started,
             )
-            return []
+            return CurationResult()
 
         selected = to_selection(raw, allowed={row.id for row in rows})
         usage = payload.get("usage") or {}
@@ -522,4 +525,4 @@ class OpenAICurator:
             usage.get("completion_tokens"),
             time.monotonic() - started,
         )
-        return selected
+        return CurationResult(selected=selected, usage=usage_from_payload(payload))

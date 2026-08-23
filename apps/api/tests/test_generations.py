@@ -411,6 +411,15 @@ def test_llm_measurement_fields_survive_the_whitelist() -> None:
         "cozumleme_ms": 2_400,
         "katalog_ms": 900,
         "tanidik_orani": 0.24,
+        # V2 hattı: red kırılımı, havuz gecikme sayaçları ve token (§21, §22).
+        "atilan_tekrar": 1,
+        "atilan_album_kotasi": 2,
+        "atilan_sanatci_kotasi": 3,
+        "atilan_tanidik_tavani": 0,
+        "sanatci_yavas": 1,
+        "sanatci_atlandi": 0,
+        "llm_girdi_token": 4900,
+        "llm_cikti_token": 294,
     }
 
     assert _loggable_metadata(metadata) == metadata
@@ -815,9 +824,13 @@ class _StubCurator:
         self._selection = selection
         self.called = False
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int):
+        from app.services.generation.llm_curator import CurationResult
+
         self.called = True
-        return [cid for cid in self._selection if cid in {r.id for r in rows}]
+        return CurationResult(
+            selected=[cid for cid in self._selection if cid in {r.id for r in rows}]
+        )
 
 
 class _SearchingCatalog:

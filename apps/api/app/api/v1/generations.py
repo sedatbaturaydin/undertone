@@ -38,6 +38,7 @@ from app.schemas.generation import Generation, GenerationCreate, GenerationStatu
 from app.schemas.listening import SnapshotType
 from app.services.catalog.resolver import TrackResolver
 from app.services.generation.errors import NoListeningData
+from app.services.generation.llm_curator import CurationResult
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.pipeline import run as run_pipeline
@@ -67,8 +68,8 @@ class _NoCurator:
     kılmak yerine davranışta güvenli kılıyor (hat kürasyonsuz çalışabiliyor).
     """
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
-        return []
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> CurationResult:
+        return CurationResult()
 
 # Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
 # değil: hat ileride bir alan eklerse (prompt parçası, sanatçı adı, kullanıcı kimliği)
@@ -131,6 +132,14 @@ _LOGGED_METADATA_KEYS = (
     "pass1_ms",
     "arama_ms",
     "pass2_ms",
+    "sanatci_yavas",
+    "sanatci_atlandi",
+    "atilan_tekrar",
+    "atilan_album_kotasi",
+    "atilan_sanatci_kotasi",
+    "atilan_tanidik_tavani",
+    "llm_girdi_token",
+    "llm_cikti_token",
     "uretim_ms",
     "cozumleme_ms",
     "katalog_ms",

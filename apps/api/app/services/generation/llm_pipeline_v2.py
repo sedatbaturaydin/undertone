@@ -88,7 +88,13 @@ class _Accumulator:
         self._known = 0
         self.chosen: list[PoolTrack] = []
 
-    def accepts(self, item: PoolTrack) -> bool:
+    def reject_reason(self, item: PoolTrack) -> str | None:
+        """Adayı hangi kural reddediyor — `None` ise kabul.
+
+        Sebep döndürüyor, boolean değil (girdi dokümanı §22): tek bir "atıldı"
+        sayacı "kürasyon mu kota mı bozdu" sorusunu cevaplamıyor ve kalan
+        kalibrasyon o veri olmadan yine tahmine dayanır.
+        """
         # Aynı ŞARKI iki kez giremez ve bu kural asla gevşemez (spec §8 adım 1).
         # `provider_id` tekilleştirmesi yetmiyor: `catalog/dedup.py` canlı/akustik
         # sürümleri BİLİNÇLİ olarak ayrı aday tutuyor (farklı dinleme deneyimi),
@@ -96,19 +102,22 @@ class _Accumulator:
         # durunca liste kendini tekrar ediyor (Faz 2 turu, prompt 1'de görüldü).
         # `name_key` sürüm eklerini atıyor, yani ikisi aynı anahtara çöküyor.
         if _song_key(item) in self._songs:
-            return False
-        if self._by_artist.get(_artist_key(item), 0) >= self._limits.per_artist:
-            return False
+            return "tekrar"
         album = _album_key(item)
         if album is not None and self._by_album.get(album, 0) >= self._limits.per_album:
-            return False
+            return "album_kotasi"
+        if self._by_artist.get(_artist_key(item), 0) >= self._limits.per_artist:
+            return "sanatci_kotasi"
         if (
             self._limits.max_known is not None
             and item.known_track
             and self._known >= self._limits.max_known
         ):
-            return False
-        return True
+            return "tanidik_tavani"
+        return None
+
+    def accepts(self, item: PoolTrack) -> bool:
+        return self.reject_reason(item) is None
 
     def add(self, item: PoolTrack) -> None:
         self._songs.add(_song_key(item))
@@ -123,18 +132,22 @@ class _Accumulator:
 
 def _select(
     curated: list[PoolTrack], leftovers: list[PoolTrack], target: int, limits: _Limits
-) -> tuple[list[PoolTrack], int]:
+) -> tuple[list[PoolTrack], int, dict[str, int]]:
     """Küratörün sırasını izler, kota ihlalinde yuvayı yedekle doldurur.
 
     Dolgu **pozisyonlanıyor**: reddedilen adayın yerine gelen yedek aynı yuvaya
     giriyor, listenin sonuna değil (spec §8). Sona eklemek küratörün kurduğu akışı
     bozar ve kürasyonun amacını siler.
 
-    `(seçilenler, dolgu_sayısı)` döndürür.
+    `(seçilenler, dolgu_sayısı, red_kırılımı)` döndürür. Kırılım **yalnızca
+    küratörün seçtiklerini** sayıyor: teşhis değeri olan sinyal "kürator bunu
+    seçti, kota attı". Yedek taranırken oluşan redler uygulama detayı — aynı yedek
+    her yuva denemesinde bir kez daha sayılırdı ve sayaç şişerdi.
     """
     acc = _Accumulator(limits)
     pending = list(leftovers)
     fills = 0
+    rejects: dict[str, int] = {}
 
     def take_replacement() -> PoolTrack | None:
         for index, candidate in enumerate(pending):
@@ -145,9 +158,11 @@ def _select(
     for item in curated:
         if len(acc.chosen) >= target:
             break
-        if acc.accepts(item):
+        reason = acc.reject_reason(item)
+        if reason is None:
             acc.add(item)
             continue
+        rejects[reason] = rejects.get(reason, 0) + 1
         replacement = take_replacement()
         if replacement is not None:
             acc.add(replacement)
@@ -161,7 +176,7 @@ def _select(
         acc.add(replacement)
         fills += 1
 
-    return acc.chosen, fills
+    return acc.chosen, fills, rejects
 
 
 def _separate_adjacent(items: list[PoolTrack]) -> list[PoolTrack]:
@@ -237,9 +252,10 @@ async def run_llm_pipeline_v2(
     by_id = {row.id: item for row, item in zip(rows, pool.tracks, strict=True)}
 
     started = time.monotonic()
-    selection = await curator.curate(prompt, pick.plan, rows, count=target)
+    curation = await curator.curate(prompt, pick.plan, rows, count=target)
     pass2_ms = int((time.monotonic() - started) * 1000)
 
+    selection = curation.selected
     curator_failed = not selection
     curated = [by_id[cid] for cid in selection]
     picked_ids = {item.track.provider_id for item in curated}
@@ -268,18 +284,20 @@ async def run_llm_pipeline_v2(
 
     chosen: list[PoolTrack] = []
     fills = 0
+    rejects: dict[str, int] = {}
     # Kaçıncı basamakta durduğumuz metadata'ya gidiyor: hangi kotanın gevşediği
     # görünmezse kalite iddiası doğrulanamaz.
     step = 0
     for index, limits in enumerate(ladder):
         step = index
-        chosen, fills = _select(curated, leftovers, target, limits)
+        chosen, fills, rejects = _select(curated, leftovers, target, limits)
         if len(chosen) >= target:
             break
 
     ordered = _separate_adjacent(chosen)
     items: list[PlaylistItem] = build_playlist_items([item.track for item in ordered])
 
+    usage = pick.usage + curation.usage
     familiar = sum(1 for item in ordered if item.known_track)
     familiar_artist = sum(1 for item in ordered if item.known_artist)
     metadata: dict[str, object] = {
@@ -287,6 +305,12 @@ async def run_llm_pipeline_v2(
         "kurator_secti": len(selection),
         "kurator_dustu": curator_failed,
         "dolgu": fills,
+        # Red kırılımı (girdi dokümanı §22): küratörün seçtiklerinden hangi kural
+        # kaçını attı. `dolgu` toplamı verir, bu satırlar sebebi verir.
+        "atilan_tekrar": rejects.get("tekrar", 0),
+        "atilan_album_kotasi": rejects.get("album_kotasi", 0),
+        "atilan_sanatci_kotasi": rejects.get("sanatci_kotasi", 0),
+        "atilan_tanidik_tavani": rejects.get("tanidik_tavani", 0),
         "cozulen": len(items),
         "kisa_kaldi": max(0, target - len(items)),
         "album_kotasi_gevsedi": step >= 1,
@@ -301,5 +325,9 @@ async def run_llm_pipeline_v2(
         "tekil_album": len({_album_key(item) for item in ordered if _album_key(item)}),
         "pass1_ms": pass1_ms,
         "pass2_ms": pass2_ms,
+        # Üretim başına token (girdi dokümanı §21). Maliyet burada hesaplanmıyor:
+        # fiyat tablosu kodda eskir, hesap fiyatın yaşadığı yerde yapılır.
+        "llm_girdi_token": usage.prompt_tokens,
+        "llm_cikti_token": usage.completion_tokens,
     }
     return LlmPipelineResult(playlist_items=items, metadata=metadata)

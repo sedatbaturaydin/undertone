@@ -11,7 +11,7 @@ from typing import Protocol
 
 from app.schemas.intent import PromptIntent
 from app.services.generation.llm_artists import ArtistPick
-from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_playlist import SuggestedTrack
 from app.services.generation.taste_profile import TasteProfile
 
@@ -53,10 +53,10 @@ class ArtistPicker(Protocol):
 class PlaylistCurator(Protocol):
     async def curate(
         self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
-    ) -> list[str]:
+    ) -> CurationResult:
         """V2 pass 2: gerçek aday havuzundan `count` aday kimliği seçer ve sıralar.
 
-        Kardeşlerinden farkı: hata fırlatmaz, **boş liste** döner. Kürator bir kalite
+        Kardeşlerinden farkı: hata fırlatmaz, **boş seçim** döner. Kürator bir kalite
         katmanı, bir bağımlılık değil — düştüğünde hat pass 1 sırasıyla devam eder
         (V2 spec §9).
         """

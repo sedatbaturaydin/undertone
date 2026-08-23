@@ -190,6 +190,69 @@ async def test_empty_artist_list_short_circuits() -> None:
     assert catalog.queries == []
 
 
+class SlowCatalog:
+    """`slow` kümesindeki sanatçı için uzun süren arama; ötekiler anında döner."""
+
+    def __init__(self, slow: set[str], by_artist: dict[str, list[ProviderTrack]]) -> None:
+        self._slow = slow
+        self._by_artist = by_artist
+        self.started: list[str] = []
+
+    async def search_tracks(
+        self, query: CatalogQuery, limit: int, *, offset: int = 0
+    ) -> list[ProviderTrack]:
+        name = query.artist_name or ""
+        self.started.append(name)
+        if name in self._slow:
+            await asyncio.sleep(5)
+        return list(self._by_artist.get(name, []))
+
+
+async def test_slow_artist_search_is_dropped_by_the_per_call_ceiling() -> None:
+    """Faz 2 turu bulgusu: yedi promptun ikisi 14-16 sn sürdü, darboğaz tek tek
+    yavaş Spotify aramalarıydı. Spotify istemcisinin kendi tavanı 20 sn — bir
+    yavaş çağrı bütün turu bekletiyor. 24 sanatçıdan birini kaybetmek bedava."""
+    catalog = SlowCatalog(
+        {"Yavas"},
+        {
+            "Yavas": [_track("s1", "P", "Yavas")],
+            "Hizli": [_track("h1", "P", "Hizli")],
+        },
+    )
+
+    pool = await build_pool(
+        catalog, ["Yavas", "Hizli"], KnownSet(), per_call_timeout=0.05
+    )
+
+    assert [p.track.provider_id for p in pool.tracks] == ["h1"]
+    assert pool.metadata["sanatci_yavas"] == 1
+    assert pool.metadata["sanatci_dondu"] == 1
+
+
+async def test_deadline_skips_searches_that_have_not_started() -> None:
+    """Son tarih dolduysa kalan sanatçılar hiç denenmez ve raporlanır — asla
+    süresiz bloklanmaz (`resolver.py`'nin `RESOLVE_DEADLINE_SECONDS` ilkesi)."""
+    catalog = SlowCatalog(
+        {"Yavas"},
+        {name: [_track(f"t{i}", "P", name)] for i, name in enumerate(["Yavas", "A", "B"])},
+    )
+
+    pool = await build_pool(
+        catalog,
+        ["Yavas", "A", "B"],
+        KnownSet(),
+        concurrency=1,
+        per_call_timeout=0.05,
+        deadline_seconds=0.0,
+    )
+
+    # İlk çağrı son tarih kontrolünden önce başlıyor; kalanlar atlanıyor.
+    atlandi = pool.metadata["sanatci_atlandi"]
+    assert isinstance(atlandi, int)
+    assert atlandi >= 1
+    assert len(catalog.started) < 3
+
+
 async def test_metadata_reports_timing() -> None:
     catalog = FakeCatalog({"Snail Mail": [_track("t1", "Pristine", "Snail Mail")]})
 

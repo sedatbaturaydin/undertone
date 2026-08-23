@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -38,6 +39,19 @@ PER_ARTIST = 10
 # Kayan 30 sn'lik pencere; token bucket gerekmiyor (`resolver.py`'nin gerekçesi).
 # 24 sanatçı / 8 = 3 dalga.
 POOL_CONCURRENCY = 8
+
+# Sanatçı başına arama tavanı. Spotify istemcisinin kendi tavanı 20 sn
+# (`spotify/http.py`), yani TEK yavaş çağrı bütün turu bekletebiliyor: Faz 2
+# turunda yedi promptun ikisi 14-16 sn sürdü ve darboğaz buydu (V2 spec §13.3
+# "Açık iş 1"). Ölçülen normal arama ~0,2-0,4 sn; 2,5 sn onun ~8 katı.
+# 24 sanatçıdan birini kaybetmek bedava — havuz 120+ parça, 25'lik liste için
+# fazlasıyla yeter.
+PER_CALL_TIMEOUT_SECONDS = 2.5
+
+# Havuz toplamanın tümü için sert tavan. Kullanıcı ekranda bekliyor; süre aşılırsa
+# başlamamış aramalar denenmeden atlanır ve raporlanır — asla süresiz bloklanmaz
+# (`resolver.py::RESOLVE_DEADLINE_SECONDS` ile aynı ilke).
+POOL_DEADLINE_SECONDS = 6.0
 
 
 class TrackSearching(Protocol):
@@ -84,6 +98,9 @@ async def build_pool(
     *,
     per_artist: int = PER_ARTIST,
     concurrency: int = POOL_CONCURRENCY,
+    per_call_timeout: float = PER_CALL_TIMEOUT_SECONDS,
+    deadline_seconds: float = POOL_DEADLINE_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Pool:
     """Sanatçı başına tek arama çağrısı; sonuçları tekilleştirip bayraklar.
 
@@ -98,6 +115,8 @@ async def build_pool(
                 "sanatci_istenen": 0,
                 "sanatci_dondu": 0,
                 "sanatci_hata": 0,
+                "sanatci_yavas": 0,
+                "sanatci_atlandi": 0,
                 "havuz": 0,
                 "havuz_tanidik": 0,
                 "arama_ms": 0,
@@ -105,32 +124,45 @@ async def build_pool(
         )
 
     semaphore = asyncio.Semaphore(concurrency)
-    started = time.monotonic()
+    started = clock()
+    deadline_at = started + deadline_seconds
 
-    async def fetch(name: str) -> list[ProviderTrack] | None:
-        """`None` = çağrı hata verdi. Boş liste = sanatçı bulunamadı; ikisi ayrı
-        sayılıyor, çünkü biri altyapı sorunu diğeri veri sorunu."""
-        try:
-            async with semaphore:
-                found = await catalog.search_tracks(
-                    CatalogQuery(artist_name=name), per_artist
+    async def fetch(name: str) -> list[ProviderTrack] | str:
+        """Parça listesi ya da başarısızlık sebebi (`"hata"`/`"yavas"`/`"atlandi"`).
+
+        Boş liste = sanatçı bulunamadı; sebep kodları ondan ayrı sayılıyor, çünkü
+        biri veri sorunu diğeri altyapı/gecikme sorunu ve ikisi farklı iş gerektirir.
+        """
+        async with semaphore:
+            # Sıra beklerken son tarih dolmuş olabilir: başlamamış çağrı hiç
+            # denenmez. Kuyruğun sonundaki sanatçıyı beklemek listeye bir şey
+            # katmıyor, yalnızca kullanıcıyı bekletiyor.
+            if clock() >= deadline_at:
+                return "atlandi"
+            try:
+                found = await asyncio.wait_for(
+                    catalog.search_tracks(CatalogQuery(artist_name=name), per_artist),
+                    timeout=per_call_timeout,
                 )
-        except Exception:  # noqa: BLE001
-            # Bir sanatçının çağrısı düşerse tur düşmez: 20 sanatçılık havuz
-            # 0 parçadan iyidir (zenginleştirme hattının ilkesiyle aynı).
-            logger.warning("Sanatçı araması başarısız: %s", name)
-            return None
+            except TimeoutError:
+                logger.info("Sanatçı araması tavanı aştı, atlandı: %s", name)
+                return "yavas"
+            except Exception:  # noqa: BLE001
+                # Bir sanatçının çağrısı düşerse tur düşmez: 20 sanatçılık havuz
+                # 0 parçadan iyidir (zenginleştirme hattının ilkesiyle aynı).
+                logger.warning("Sanatçı araması başarısız: %s", name)
+                return "hata"
         return [t for t in found if _matches_artist(t, name)]
 
     results = await asyncio.gather(*(fetch(name) for name in artists))
-    arama_ms = int((time.monotonic() - started) * 1000)
+    arama_ms = int((clock() - started) * 1000)
 
     collected: dict[str, ProviderTrack] = {}
-    errors = 0
+    failures: dict[str, int] = {}
     returned = 0
     for tracks in results:
-        if tracks is None:
-            errors += 1
+        if isinstance(tracks, str):
+            failures[tracks] = failures.get(tracks, 0) + 1
             continue
         if tracks:
             returned += 1
@@ -161,7 +193,9 @@ async def build_pool(
         metadata={
             "sanatci_istenen": len(artists),
             "sanatci_dondu": returned,
-            "sanatci_hata": errors,
+            "sanatci_hata": failures.get("hata", 0),
+            "sanatci_yavas": failures.get("yavas", 0),
+            "sanatci_atlandi": failures.get("atlandi", 0),
             "havuz": len(pool),
             "havuz_tanidik": familiar,
             "arama_ms": arama_ms,

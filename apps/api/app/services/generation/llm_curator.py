@@ -13,7 +13,9 @@ parça uyduramaz.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from app.services.llm.usage import LlmUsage
 
 _SYSTEM = """Sen bir playlist küratörüsün. Elinde gerçek parçalardan oluşan bir aday
 havuzu var; görevin bu havuzdan {count} parça seçip bir akış hâlinde sıralamak.
@@ -52,6 +54,19 @@ class CandidateRow:
             marks = " [tanıdık sanatçı]"
         album = f" · {self.album}" if self.album else ""
         return f"{self.id}: {self.title} — {self.artist}{album}{marks}"
+
+
+@dataclass(frozen=True)
+class CurationResult:
+    """Küratörün seçimi + token kullanımı.
+
+    Çıplak `list[str]` yerine nesne: token sayısı metadata'ya gitmek zorunda
+    (girdi dokümanı §21) ve onu global bir sayaçtan okumak, iki eşzamanlı üretimin
+    sayaçlarını karıştırırdı.
+    """
+
+    selected: list[str] = field(default_factory=list)
+    usage: LlmUsage = LlmUsage()
 
 
 def curator_json_schema() -> dict:
