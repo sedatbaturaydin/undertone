@@ -539,6 +539,38 @@ adlar için doğru davranış (bedava), ama geçici bir arama hatası da kalıc�
 "bulunamaz" damgası yiyor. V2'de bu yol hiç koşmuyor (çözümleyici devrede değil),
 yani sorun `PLAYLIST_ENGINE=llm` geri dönüş yoluyla sınırlı kaldı.
 
+### 13.4 Kapanan açık işler ve yeni bulgu (2026-08-23, ikinci oturum)
+
+Girdi dokümanının üç açık maddesi kapatıldı:
+
+| § | İş | Sonuç |
+|---|---|---|
+| 22 | Red kırılımı | `atilan_tekrar` / `atilan_album_kotasi` / `atilan_sanatci_kotasi` / `atilan_tanidik_tavani`. Kırılım yalnızca küratörün seçtiklerini sayıyor — yedek taranırken oluşan redler uygulama detayı, aynı yedek her yuvada yeniden sayılırdı. |
+| 20 | Havuz son tarihi | Çağrı başı 2,5 sn, tur için 6 sn. `arama_ms` 2,3-8,0 -> 1,7-1,8 sn. |
+| 21 | Token metadata'sı | `llm_girdi_token` / `llm_cikti_token`, iki pass'in toplamı. **Maliyet kodda hesaplanmıyor:** fiyat tablosu sessizce eskir, hesap fiyatın yaşadığı yerde (kredi sistemi) yapılacak. |
+
+**Yeni bulgu — Spotify rate limit.** Üretim başına 24 arama yapılıyor ve hiçbiri
+cache'lenmiyordu. Dört ölçüm turu art arda koşunca Spotify **429 döndürmeye
+başladı** (28 kez) ve bir turda havuzun tamamı boş kalıp üretim 502'ye düştü.
+Kullanıcı başına dakikada 5 üretim izni = dakikada 120 arama, Spotify'ın kayan
+pencere sınırına yakın.
+
+Çözüm `ArtistTrackCache` (süreç ömürlü, TTL 24 saat, 2.000 sanatçı tavanı): aynı
+kullanıcının zevk komşuluğu üretimler arası büyük ölçüde tekrar ettiği için vuruş
+oranı yüksek olmak zorunda. Boş sonuç da yazılıyor — "bu sanatçı Spotify'da yok"
+bilgisi de bir çağrıya mal oldu.
+
+**Doğrulanamayan kısım, dürüstlük notu:** cache'in canlı etkisi ölçülemedi, çünkü
+ölçüm turları Spotify'ın ceza penceresini doldurdu ve sonraki tur soğuk cache ile
+ilk promptta 429 aldı. Son tarihin etkisi ölçüldü (yukarıda), cache'in etkisi
+**ölçülmedi** — pencere açıldığında bir tur daha koşulmalı. Kalıcı çözüm gerekirse
+(süreçler arası paylaşılan, yeniden başlatmada sıcak) tablo + migration ayrı iş.
+
+**Açık iş — çağrı sayısını düşürmek.** Cache steady-state'i kurtarıyor ama soğuk
+başlangıçta hâlâ 24 çağrı var. `TARGET_ARTISTS` 24'ten 16'ya inse havuz ~100
+parçaya düşer (25'lik liste için hâlâ fazlasıyla yeterli) ve çağrı %33 azalır.
+Ölçmeden değiştirmedim.
+
 ### 13.3 Faz 2 turu — katalog temelli hat (2026-08-23)
 
 Aynı yedi prompt, aynı hesap, `PLAYLIST_ENGINE=llm_v2`: pass 1 sanatçı seçer,
@@ -573,10 +605,11 @@ kuralı 7 turun 2'sinde gevşedi ve loglandı.
 girdi / 215 çıktı) + pass 2 (3.450 girdi / 79 çıktı) = **$2,43/1000**, V1'in iki
 katı ve kabul edilen bandın (~$6) altında. Uçtan uca medyan 9,7 sn.
 
-**Açık iş 1 — gecikme kuyruğu.** #6 ve #7 14,4 ve 16,0 sn sürdü; ikisinde de
-darboğaz `arama_ms` (8,0 ve 6,4 sn) — Spotify arama gecikmesinin kuyruk
-değişkenliği. Medyan iyi, kuyruk 15 sn tavanını aşıyor. `POOL_CONCURRENCY` 8'den
-yükseltilebilir ya da yavaş sanatçı çağrıları için son tarih konulabilir.
+**Açık iş 1 — gecikme kuyruğu. KAPANDI (2026-08-23).** #6 ve #7 14,4 ve 16,0 sn
+sürdü; ikisinde de darboğaz `arama_ms` (8,0 ve 6,4 sn). Kök sebep: Spotify
+istemcisinin kendi tavanı 20 sn, yani TEK yavaş arama bütün turu bekletiyor.
+Çözüm çağrı başı 2,5 sn + tur için 6 sn son tarih (`catalog_pool.py`); aşan
+sanatçı atlanıp sayılıyor. Ölçülen etki: `arama_ms` 2,3-8,0 sn -> **1,7-1,8 sn**.
 
 **Açık iş 2 — tanıdık SANATÇI oranı hedefin üstünde** (0,68 vs ≤0,50). Pass 1'in
 "en fazla 3 tanıdık sanatçı" kuralı zayıf uygulanıyor: model kullanıcının 82
