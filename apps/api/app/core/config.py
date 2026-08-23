@@ -90,7 +90,11 @@ class Settings(BaseSettings):
     # `Literal`: `str` iken "LLM" (büyük harf) ya da bir yazım hatası sessizce
     # `scoring`e düşüyordu (final inceleme Bulgu 5) — artık boot anında pydantic
     # reddediyor.
-    playlist_engine: Literal["llm", "llm_v2", "scoring"] = "llm"
+    # Varsayılan `llm_v2`: Faz 2 turu (V2 spec §13.3) her metrikte V1'i geçti —
+    # çözülmezlik %60 -> %0, tanıdıklık 0,09 -> 0,20 (hedef bandı), tekil sanatçı
+    # 12 -> 19. `llm` geri dönüş yolu olarak duruyor ama V2 istemiyle birlikte
+    # 4-19 parçalık listeler üretiyor; tek başına seçilmemeli.
+    playlist_engine: Literal["llm", "llm_v2", "scoring"] = "llm_v2"
 
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
