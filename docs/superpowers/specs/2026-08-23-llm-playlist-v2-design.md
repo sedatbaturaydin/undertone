@@ -422,15 +422,17 @@ V1'in ilkesi sürüyor: saf katman DB'siz ve ağsız test edilir, testler gerçe
 Faz 0 turu bu tabloyu dolduracak; Faz 1 ve Faz 2-3 turları aynı tabloyu tekrar
 dolduracak.
 
-| Ölçüm | V1 taban (medyan) | Faz 1 (medyan) | Faz 2-3 | Hedef |
+| Ölçüm | V1 taban (medyan) | Faz 1 (medyan) | Faz 2 (medyan) | Hedef |
 |---|---|---|---|---|
-| `uretim_ms` | **5.094** | **5.921** | ? | < 8.000 |
-| Uçtan uca | **8.202 ms** | **9.202 ms** | ? | < 15.000 ms |
-| Çözülmezlik | **< %14 / %40** | **%60** | ? | < %20 |
-| Tanıdık parça oranı | **1,00** | **0,091** | ? | %25 ± 10 |
-| Tanıdık sanatçı oranı | **1,00** | **0,40** | ? | <= %50 |
-| Tekil sanatçı (25 parçada) | **15** | **12** | ? | >= 13 |
-| Gevşeme sayaçları | — | — | ? | 0 olmalı |
+| LLM süresi | **5.094** | **5.921** | **6.235** (pass1+pass2) | < 8.000 |
+| Uçtan uca | **8.202 ms** | **9.202 ms** | **9.686 ms** | < 15.000 ms |
+| Çözülmezlik | **< %14 / %40** | **%60** | **%0** | < %20 |
+| Tanıdık parça oranı | **1,00** | **0,091** | **0,20** | %25 ± 10 |
+| Tanıdık sanatçı oranı | **1,00** | **0,40** | **0,68** | <= %50 |
+| Tekil sanatçı (25 parçada) | **15** | **12** | **19** | >= 13 |
+| Tekil albüm (25 parçada) | **19** | — | **25** | — |
+| Kota gevşemesi | — | — | **0** | 0 olmalı |
+| $/1000 üretim | **1,22** | **1,22** | **2,43** | — |
 
 ### 13.1 Faz 0 turu — ölçüm (2026-08-23)
 
@@ -534,8 +536,61 @@ metadata kaynağıdır") ve uydurmayı inşa gereği sıfırlar.
 **Yan bulgu — negatif cache kalıcı.** Ad araması sıfır sonuç verince
 `CatalogMatch(provider_track_id=None)` yazılıyor ve bir daha denenmiyor. Uydurma
 adlar için doğru davranış (bedava), ama geçici bir arama hatası da kalıcı olarak
-"bulunamaz" damgası yiyor. Bugün zarar vermiyor (141/142 gerçekten yok) ama
-Faz 2'de aday hacmi arttığında izlenmeli.
+"bulunamaz" damgası yiyor. V2'de bu yol hiç koşmuyor (çözümleyici devrede değil),
+yani sorun `PLAYLIST_ENGINE=llm` geri dönüş yoluyla sınırlı kaldı.
+
+### 13.3 Faz 2 turu — katalog temelli hat (2026-08-23)
+
+Aynı yedi prompt, aynı hesap, `PLAYLIST_ENGINE=llm_v2`: pass 1 sanatçı seçer,
+havuz Spotify'dan okunur, pass 2 kürasyon yapar, kota merdiveni uygulanır.
+
+| # | havuz | çözülen | tanıdık | tanıdık sanatçı | tekil sanatçı | dolgu | toplam ms |
+|---|---|---|---|---|---|---|---|
+| 1 Clairo sis | 135 | **25** | 0,32 | 1,00 | 20 | 2 | 9.405 |
+| 2 BCNR sakin | 144 | **25** | 0,12 | 0,52 | 18 | 6 | 9.547 |
+| 3 yakın+yeni | 130 | **25** | 0,20 | 0,80 | 19 | 7 | 9.686 |
+| 4 gece yürüyüş | 153 | **25** | 0,20 | 0,68 | 17 | 3 | 8.500 |
+| 5 melankolik | 121 | **25** | 0,04 | 0,48 | 19 | 5 | 9.875 |
+| 6 hiç bilmediğim | 130 | **25** | 0,00 | 0,20 | 18 | 3 | 14.375 |
+| 7 genel zevk | 133 | **25** | 0,32 | 0,72 | 22 | 0 | 15.969 |
+
+**Bulgu 1 — çözülmezlik sıfırlandı, inşa gereği.** Yedi promptun yedisi tam 25
+parça döndürdü (`kisa_kaldi=0`). Havuz 121-153 gerçek parça; uydurma diye bir
+kategori kalmadı. Faz 1'in %60'lık çözülmezliği tek bir mimari değişiklikle yok
+oldu.
+
+**Bulgu 2 — tanıdıklık hedefte ve prompt'a duyarlı.** Medyan 0,20 (hedef %25±10).
+Uçlar doğru yerde: "hiç bilmediğim" → 0,00, "genel müzik zevkime göre" → 0,32.
+Faz 1'in 0,091'i fazla düşüktü (liste tümüyle yabancıydı), V1'in 1,00'i kullanıcının
+kendi kütüphanesiydi.
+
+**Bulgu 3 — çeşitlilik kotalar sayesinde tavan yaptı.** Tekil albüm 25/25 (her
+parça ayrı albümden), tekil sanatçı medyan 19 (V1: 15, Faz 1: 12). **Kota gevşemesi
+sıfır** — havuz 121+ olduğu için merdiven hiç devreye girmedi; yalnızca komşuluk
+kuralı 7 turun 2'sinde gevşedi ve loglandı.
+
+**Bulgu 4 — maliyet ve gecikme kabul edilebilir.** Üretim başına pass 1 (1.450
+girdi / 215 çıktı) + pass 2 (3.450 girdi / 79 çıktı) = **$2,43/1000**, V1'in iki
+katı ve kabul edilen bandın (~$6) altında. Uçtan uca medyan 9,7 sn.
+
+**Açık iş 1 — gecikme kuyruğu.** #6 ve #7 14,4 ve 16,0 sn sürdü; ikisinde de
+darboğaz `arama_ms` (8,0 ve 6,4 sn) — Spotify arama gecikmesinin kuyruk
+değişkenliği. Medyan iyi, kuyruk 15 sn tavanını aşıyor. `POOL_CONCURRENCY` 8'den
+yükseltilebilir ya da yavaş sanatçı çağrıları için son tarih konulabilir.
+
+**Açık iş 2 — tanıdık SANATÇI oranı hedefin üstünde** (0,68 vs ≤0,50). Pass 1'in
+"en fazla 3 tanıdık sanatçı" kuralı zayıf uygulanıyor: model kullanıcının 82
+tanıdık sanatçısının yalnızca 49'unu istemde görüyor, gerisini bilemiyor.
+**Bilinçli olarak deterministik bir tavan KOYMADIM:** tanıdık PARÇA oranı hedefte
+(0,20), yani 0,68 "bildiğim sanatçıların bilmediğim şarkıları" demek — bu keşfin
+bir başarısızlığı değil, bir türü. Hedefin kendisi ölçmeden konmuştu; dinleme
+testi hangisinin doğru olduğunu söyleyecek.
+
+**Düzeltilen hata.** İlk Faz 2 turunda prompt 1'de "Night Shift" ve "Night Shift -
+Live" aynı listede çıktı. `catalog/dedup.py` canlı sürümü bilinçli olarak ayrı aday
+tutuyor (farklı dinleme deneyimi) ama tek bir 25'likte aynı şarkıdır; kota
+merdiveninin asla gevşemeyen ilk adımına şarkı kimliği tekilleştirmesi eklendi
+(commit c959042) ve tur tekrarlandı. Yukarıdaki tablo düzeltme sonrası.
 
 **Asıl ölçüt sayısal değil** (V1 ile aynı): kullanıcı listeyi dinleyip "bana hitap
 ediyor" diyecek mi. Girdi dokümanı §24'ün yedi boyutlu 1-5 skalası bunun için var;
