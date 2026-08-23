@@ -289,6 +289,33 @@ düşme yok.
 
 ## 10. Gecikme ve maliyet bütçesi
 
+> **DÜZELTME (Faz 0 turu, 2026-08-23).** Aşağıdaki tablo V1'in **tahminlerine**
+> dayanıyordu ve tahmin kötümser çıktı. Ölçülen gerçek değerler:
+>
+> | | V1 tahmini | Ölçülen |
+> |---|---|---|
+> | Çıktı hızı | 40 tok/sn | **~73 tok/sn** |
+> | Girdi token | 2.459 | **1.590** |
+> | Çıktı token | 482 | **365** |
+> | LLM süresi | ~12 sn | **~5,0 sn** |
+> | Uçtan uca | ~15-16 sn | **8,2 sn** |
+> | Maliyet | $1,76/1000 | **$1,22/1000** |
+>
+> Bunun iki sonucu var:
+>
+> 1. **Fan-out'un gerekçesi değişiyor, kendisi değişmiyor.** Gerekçe artık gecikme
+>    değil (tek 40-aday çağrısı da ~7 sn), **havuz büyüklüğü ve çeşitlilik**:
+>    §13.1 Bulgu 5 kotaların zorunlu olduğunu, Bulgu 1-3 tek örneklemenin tek
+>    koridorda kaldığını gösterdi. Fan-out yine doğru hamle, çünkü 64 çözülen aday
+>    kotalara pay veriyor ve dört mercek dört koridor açıyor.
+> 2. **Asenkron akış artık Faz 3'ün ön koşulu DEĞİL.** Yeniden hesap: fan-out
+>    4×20 paralel (~3,5 sn) + çözümleme 80 ref (~3,5 sn) + toplu `get_tracks`
+>    (~0,5 sn) + kürator (~2,7 sn) ≈ **10-11 sn**. Senkron akış 15 sn tavanın
+>    altında kalıyor. Asenkron akış iyi bir fikir olarak duruyor ama V2'yi
+>    bloklamıyor.
+> 3. **§9'un `reason` alanı yine kapsam dışı.** 73 tok/sn'de bile üç alanlı reason
+>    40 adayda ~1.400 ek token = ~19 sn; tek başına gecikmeyi üçe katlıyor.
+
 Çıpa V1'in kendi ölçümleri: **40 tok/sn** çıktı hızı, **~16 token/parça**
 (ad+sanatçı), tek `familiar` boolean alanının 30 parçada **180 token** tuttuğu
 gözlemi.
@@ -357,15 +384,64 @@ V1'in ilkesi sürüyor: saf katman DB'siz ve ağsız test edilir, testler gerçe
 Faz 0 turu bu tabloyu dolduracak; Faz 1 ve Faz 2-3 turları aynı tabloyu tekrar
 dolduracak.
 
-| Ölçüm | V1 taban | Faz 1 | Faz 2-3 | Hedef |
+| Ölçüm | V1 taban (medyan) | Faz 1 | Faz 2-3 | Hedef |
 |---|---|---|---|---|
-| `uretim_ms` | ? | ? | ? | < 12.000 |
-| Uçtan uca | ? | ? | ? | < 22.000 ms |
-| Çözülmezlik | ? | ? | ? | < %20 |
-| Tanıdık parça oranı | ? | ? | ? | %25 ± 10 |
-| Tanıdık sanatçı oranı | ? | ? | ? | <= %50 |
-| Tekil sanatçı (25 parçada) | ? | ? | ? | >= 13 |
+| `uretim_ms` | **5.094** | ? | ? | < 8.000 |
+| Uçtan uca | **8.202 ms** | ? | ? | < 15.000 ms |
+| Çözülmezlik | **< %14 / %40** | ? | ? | < %20 |
+| Tanıdık parça oranı | **1,00** | ? | ? | %25 ± 10 |
+| Tanıdık sanatçı oranı | **1,00** | ? | ? | <= %50 |
+| Tekil sanatçı (25 parçada) | **15** | ? | ? | >= 13 |
 | Gevşeme sayaçları | — | — | ? | 0 olmalı |
+
+### 13.1 Faz 0 turu — ölçüm (2026-08-23)
+
+Yedi prompt, `sedatbaturaydin@gmail.com` hesabı (81 sanatçı / 100 parça profil),
+`gpt-4.1-mini`, `scripts/measure_llm_playlist.py`. Ham çıktı ve yedi playlist
+script logunda.
+
+| # | dönen | çözülen | tanıdık | tanıdık sanatçı | tekil sanatçı | tekil albüm | uretim_ms | toplam_ms |
+|---|---|---|---|---|---|---|---|---|
+| 1 Clairo sis | 29 | 25 | **1,00** | 1,00 | 12 | 16 | 5.547 | 8.812 |
+| 2 BCNR sakin | 29 | 17 | 0,765 | 0,882 | 14 | 14 | 5.171 | 8.546 |
+| 3 yakın+yeni | 30 | 25 | **1,00** | 1,00 | 15 | 20 | 5.015 | 7.953 |
+| 4 gece yürüyüş | 29 | 24 | 0,875 | 0,875 | 17 | 21 | 4.750 | 7.734 |
+| 5 melankolik | 28 | 25 | **1,00** | 1,00 | 13 | 19 | 4.609 | 7.030 |
+| 6 hiç bilmediğim | 30 | 18 | 0,222 | 0,333 | 18 | 18 | 5.094 | 8.813 |
+| 7 genel zevk | 29 | 25 | **1,00** | 1,00 | 18 | 22 | 5.219 | 8.202 |
+
+**Bulgu 1 — tanıdıklık felaket, §1'in tahmininden kötü.** Yedi promptun **beşi
+%100 tanıdık parça** döndürdü. Model profili zevk bağlamı olarak değil, kopyalanacak
+liste olarak okuyor. Yalnızca açıkça keşif isteyen prompt (#6) bunu kırıyor, o da
+%22'ye — yani "keşif" kelimesi geçmedikçe kullanıcı kendi kütüphanesini geri alıyor.
+
+**Bulgu 2 — referans sanatçı çapa değil, dolgu.** "Clairo sis temalı" isteğinde
+25 parçanın **10'u Clairo'nun kendi şarkısı**, 23'ü kullanıcının bildiği parça.
+§7'nin aesthetic anchor kuralı bu vakayı hedefliyor ve gerekliliği kanıtlandı.
+
+**Bulgu 3 — keşif istendiğinde bile sonuç kanonik.** #6'nın "hiç bilmediğim"
+listesi *In the Aeroplane Over the Sea*, *Mystery of Love*, *The New Year* gibi
+tür kanonundan çıkıyor; crate digging değil, popüler indie. Ayrıca listede
+kullanıcının çekirdek sanatçısından bir parça var (*Bags* — Clairo). §11'in
+"popülerlikten çok anlamlı estetik bağ" kuralı bunu hedefliyor.
+
+**Bulgu 4 — çözülmezlik keşifle birlikte patlıyor.** Zevk çapalı promptlarda
+çözülmezlik < %14, keşif promptlarında **%40-41** (#2: 17/29, #6: 18/30). Faz 2'nin
+`pure_discovery` merceği bu oranla çalışacak; over-request mercek başına eşit
+olamaz ve `MIN_RESOLVED_FOR_CURATOR` bu asimetriyi hesaplamalı.
+
+**Ölçüm sınırı:** `cozulen` 25'te sansürlü — hat hedefe ulaşınca çözümlemeyi
+bırakıyor, yani 25 dönen promptlarda gerçek çözülme oranı "≥ %86" olarak okunur,
+tam değeri bilinmiyor. Faz 2'nin büyük havuzu bunu kendiliğinden açacak.
+
+**Bulgu 5 — çeşitlilik zaten düşük.** 25 parça medyan 15 tekil sanatçıdan geliyor;
+#1'de 12. `MAX_TRACKS_PER_ARTIST = 2` bugünkü çıktının üçte birini keserdi. Kota
+opsiyonel değil.
+
+**Bulgu 6 — gecikme sorun DEĞİL, V1'in tahmini 2,4 kat kötümserdi.** Ölçülen çıktı
+hızı **~73 token/sn** (365 token / 5,0 sn), V1'in vardığı 40 token/sn değil. Uçtan
+uca medyan **8,2 sn** — 15 sn'lik kullanıcı tavanının rahatça altında. Bu, §10'un
+bütçesini ve Faz 3'ün asenkron ön koşulunu geçersiz kılıyor (bkz. §10 düzeltmesi).
 
 **Asıl ölçüt sayısal değil** (V1 ile aynı): kullanıcı listeyi dinleyip "bana hitap
 ediyor" diyecek mi. Girdi dokümanı §24'ün yedi boyutlu 1-5 skalası bunun için var;
