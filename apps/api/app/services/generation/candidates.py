@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.schemas.intent import PromptIntent
-from app.services.catalog.matching import extract_version_signals, name_key
+from app.services.catalog.dedup import dedup_by_version, dedup_key, version_rank
 from app.services.catalog.models import CatalogQuery
 from app.services.generation.budget import CandidateSource
 from app.services.metadata.models import CachedArtist
@@ -178,56 +178,17 @@ class CandidateCollection:
     source_by_track_id: dict[str, str] = field(default_factory=dict)
 
 
-def _version_rank(album_type: str | None) -> int:
-    """Sürüm rütbesi: aynı şarkının hangi sürümü hem albüm kesmesinde hem dedup'ta kazanır.
-
-    Tek fonksiyon iki yerden kullanılıyor (`_ordered_albums` ve `_dedup_by_version`) ki
-    ikisi ayrışmasın: albüm kesmesi zaten en iyi sürümü tutmazsa, dedup'ın hangi sürümü
-    seçtiğinin önemi kalmaz — spec §5.4'ün "albüm kazanır" kuralı iki noktada da geçerli.
-    Küçük değer kazanır; compilation ve single genelde aynı kaydın tekrarı.
-    """
-    return {"album": 0, "single": 1, "compilation": 2}.get(album_type or "", 3)
+# Sürüm tekilleştirmesi V2'nin katalog havuzuyla paylaşılıyor; kural sağlayıcı
+# verisinin şekliyle ilgili olduğu için katalog katmanında duruyor (dedup.py).
+# Takma adlar kalıyor: bu modülün testleri ve yorumları bu isimlere bakıyor.
+_version_rank = version_rank
+_dedup_key = dedup_key
+_dedup_by_version = dedup_by_version
 
 
 def _ordered_albums(albums: list[ProviderAlbum]) -> list[ProviderAlbum]:
     """Albümleri rütbeye göre sıralar: kesme (`albums_per_artist`) ham sırayı değil bunu izler."""
     return sorted(albums, key=lambda a: (_version_rank(a.album_type), a.provider_id))
-
-
-def _dedup_key(track: ProviderTrack) -> tuple[str, frozenset[str]]:
-    """İkinci kademe dedup anahtarı: ad + **semantik** sürüm sinyalleri.
-
-    `name_key` tek başına yetmiyor: `strip_version_suffix` semantik ekleri de attığı için
-    "Creep", "Creep - Acoustic" ve "Creep (Live)" aynı anahtara çöküyordu ve kazanan
-    yalnızca `album_type` rütbesiyle, prompt'tan bağımsız seçiliyordu. Spec §5.4 dedup'ı
-    "remaster ile orijinal" için istiyor, yani **nötr** ekler için.
-
-    `extract_version_signals` tam bu ayrımı yapıyor: remaster/deluxe/radio edit/mono boş
-    küme döndürüyor (→ aynı aday), acoustic/live/remix/instrumental/demo dolu (→ ayrı aday).
-    """
-    artist_name = track.artist_names[0] if track.artist_names else ""
-    return (
-        name_key(artist_name, track.name),
-        extract_version_signals(track.name, track.album_name),
-    )
-
-
-def _dedup_by_version(tracks: list[ProviderTrack]) -> list[ProviderTrack]:
-    """İkinci kademe tekilleştirme: aynı şarkının nötr sürümlerini tek adaya indirger.
-
-    Birinci kademe (`provider_track_id`) yalnızca birebir aynı Spotify kaydını yakalar;
-    remaster ile orijinal, ya da derleme albümündeki tekrar, farklı `provider_track_id`
-    taşıdığından oradan kaçar (spec §5.4). Gruplama sırası önemsiz: kazanan her grupta
-    `(rütbe, provider_track_id)` ile belirleniyor, dolayısıyla girdi sırasından bağımsız
-    deterministik.
-    """
-    groups: dict[tuple[str, frozenset[str]], list[ProviderTrack]] = {}
-    for track in tracks:
-        groups.setdefault(_dedup_key(track), []).append(track)
-    return [
-        min(group, key=lambda t: (_version_rank(t.album_type), t.provider_id))
-        for group in groups.values()
-    ]
 
 
 def _top_artist_ids(
