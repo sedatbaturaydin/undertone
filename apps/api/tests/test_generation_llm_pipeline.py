@@ -58,12 +58,14 @@ class FakeCatalog:
         return {i: self._tracks[i] for i in provider_ids if i in self._tracks}
 
 
-def _provider_track(tid: str, name: str, artist: str) -> ProviderTrack:
+def _provider_track(
+    tid: str, name: str, artist: str, album: str = "Bir Album"
+) -> ProviderTrack:
     return ProviderTrack(
         provider_id=tid,
         name=name,
         artist_names=[artist],
-        album_name="Bir Album",
+        album_name=album,
         duration_ms=200_000,
         album_image_url=f"https://i/{tid}",
     )
@@ -245,3 +247,79 @@ async def test_duplicate_resolution_is_deduplicated_and_frees_a_slot() -> None:
     assert result.metadata["cozulen"] == 2
     assert result.metadata["kisa_kaldi"] == 0
     assert catalog.get_tracks_calls == 1
+
+
+async def test_metadata_carries_timing_breakdown() -> None:
+    """Gecikmenin hangi katmanda geçtiği görünmezse ölçüm turu kör (V2 spec §3).
+
+    Toplam süre yerine kırılım: V1'in tahmini (~12 sn LLM + ~2-3 sn çözümleme)
+    doğrulanmadan Faz 2'nin fan-out kararı ölçüye oturmuyor.
+    """
+    generator = FakeGenerator([SuggestedTrack(title="Tempest", artist="Ethel Cain")])
+    resolver = FakeResolver({("Tempest", "Ethel Cain"): "sp1"})
+    catalog = FakeCatalog({"sp1": _provider_track("sp1", "Tempest", "Ethel Cain")})
+
+    result = await run_llm_pipeline(
+        generator, resolver, catalog, prompt="umutlu", profile=_profile([])
+    )
+
+    for key in ("uretim_ms", "cozumleme_ms", "katalog_ms"):
+        assert key in result.metadata
+        value = result.metadata[key]
+        assert isinstance(value, int)
+        assert value >= 0
+
+
+async def test_metadata_counts_unique_artists_and_albums() -> None:
+    """Çeşitlilik kotaları Faz 2'de geliyor; tabanı şimdi kaydediyoruz (spec §13)."""
+    generator = FakeGenerator(
+        [
+            SuggestedTrack(title="Tempest", artist="Ethel Cain"),
+            SuggestedTrack(title="Thoroughfare", artist="Ethel Cain"),
+            SuggestedTrack(title="Bobby", artist="Alex G"),
+        ]
+    )
+    resolver = FakeResolver(
+        {
+            ("Tempest", "Ethel Cain"): "sp1",
+            ("Thoroughfare", "Ethel Cain"): "sp2",
+            ("Bobby", "Alex G"): "sp3",
+        }
+    )
+    catalog = FakeCatalog(
+        {
+            "sp1": _provider_track("sp1", "Tempest", "Ethel Cain", "Preacher's Daughter"),
+            "sp2": _provider_track(
+                "sp2", "Thoroughfare", "Ethel Cain", "Preacher's Daughter"
+            ),
+            "sp3": _provider_track("sp3", "Bobby", "Alex G", "Rocket"),
+        }
+    )
+
+    result = await run_llm_pipeline(
+        generator, resolver, catalog, prompt="umutlu", profile=_profile([])
+    )
+
+    assert result.metadata["tekil_sanatci"] == 2
+    assert result.metadata["tekil_album"] == 2
+
+
+async def test_unique_album_count_ignores_missing_album_name() -> None:
+    """`albums/{id}/tracks` sadeleştirilmiş nesne döndürüyor, `album_name` None
+    gelebilir. O satır albüm sayısına girmemeli; 0 albüm 1 albümden farklı."""
+    generator = FakeGenerator([SuggestedTrack(title="Tempest", artist="Ethel Cain")])
+    resolver = FakeResolver({("Tempest", "Ethel Cain"): "sp1"})
+    catalog = FakeCatalog(
+        {
+            "sp1": ProviderTrack(
+                provider_id="sp1", name="Tempest", artist_names=["Ethel Cain"]
+            )
+        }
+    )
+
+    result = await run_llm_pipeline(
+        generator, resolver, catalog, prompt="umutlu", profile=_profile([])
+    )
+
+    assert result.metadata["tekil_sanatci"] == 1
+    assert result.metadata["tekil_album"] == 0

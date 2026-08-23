@@ -6,6 +6,7 @@ Skorlama yok, MMR yok, kota yok. Sıra LLM'in verdiği sıradır (spec §3.4).
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -46,10 +47,17 @@ async def run_llm_pipeline(
     target: int = TARGET_LENGTH,
     over_request: int = OVER_REQUEST,
 ) -> LlmPipelineResult:
+    # Üç katmanın süresi ayrı ölçülüyor (V2 spec §3): toplam süre hangi katmanın
+    # dar olduğunu söylemiyor ve V1'in gecikme tahmini (~12 sn LLM + ~2-3 sn
+    # çözümleme) hiç doğrulanmadı.
+    started = time.monotonic()
     suggested = await generator.generate(prompt, profile, count=over_request)
+    uretim_ms = int((time.monotonic() - started) * 1000)
 
     refs = [TrackRef(track_name=t.title, artist_name=t.artist) for t in suggested]
+    started = time.monotonic()
     resolutions = await resolver.resolve(refs)
+    cozumleme_ms = int((time.monotonic() - started) * 1000)
 
     # Sıra korunuyor: `resolve` girdi sırasını koruyor ve sıralama LLM'e ait.
     # Tekilleştirme burada, çözümleme SONRASI yapılıyor: Task 5'in (ad, sanatçı)
@@ -69,7 +77,9 @@ async def run_llm_pipeline(
 
     # Tek toplu çağrı. `Resolution` yalnızca kimlik taşıyor; kapak, süre ve albüm
     # adı buradan geliyor.
+    started = time.monotonic()
     found = await catalog.get_tracks(selected_ids) if selected_ids else {}
+    katalog_ms = int((time.monotonic() - started) * 1000)
 
     items: list[PlaylistItem] = []
     for provider_track_id in selected_ids:
@@ -94,6 +104,13 @@ async def run_llm_pipeline(
         )
 
     familiar = sum(1 for i in items if i.provider_track_id in profile.known_track_ids)
+
+    # Çeşitlilik tabanı (V2 spec §13): Faz 2'nin sanatçı/albüm kotaları bu
+    # sayıların bugünkü hâline göre kalibre edilecek. `album_name` None gelebilir
+    # (`albums/{id}/tracks` sadeleştirilmiş nesne döndürüyor); o satır sayılmaz.
+    tekil_sanatci = len({i.artist_name.casefold() for i in items if i.artist_name})
+    tekil_album = len({i.album_name.casefold() for i in items if i.album_name})
+
     metadata: dict[str, object] = {
         "istenen": over_request,
         "donen": len(suggested),
@@ -101,5 +118,10 @@ async def run_llm_pipeline(
         "kisa_kaldi": max(0, target - len(items)),
         "tanidik": familiar,
         "tanidik_orani": round(familiar / len(items), 3) if items else 0.0,
+        "tekil_sanatci": tekil_sanatci,
+        "tekil_album": tekil_album,
+        "uretim_ms": uretim_ms,
+        "cozumleme_ms": cozumleme_ms,
+        "katalog_ms": katalog_ms,
     }
     return LlmPipelineResult(playlist_items=items, metadata=metadata)

@@ -92,6 +92,14 @@ _LOGGED_METADATA_KEYS = (
     "kisa_kaldi",
     "tanidik",
     "tanidik_orani",
+    # Faz 0 ölçüm turu (V2 spec §3): çeşitlilik tabanı ve gecikme kırılımı. Hepsi
+    # sayısal, beyaz listenin gizlilik amacı korunuyor. Bu alanlar olmadan ölçüm
+    # turu kör: V1'in gecikme tahmini hangi katmanda tuttu/tutmadı görünmüyor.
+    "tekil_sanatci",
+    "tekil_album",
+    "uretim_ms",
+    "cozumleme_ms",
+    "katalog_ms",
 )
 
 # `reason` dışındaki her alan sayısal/boolean. `reason` kodun kendi ürettiği sabit bir

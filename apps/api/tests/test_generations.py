@@ -397,6 +397,23 @@ def test_loggable_metadata_serializes_whitelisted_dicts_only() -> None:
     assert "some_other_dict" not in result
 
 
+def test_llm_measurement_fields_survive_the_whitelist() -> None:
+    """Hat bir ölçüm alanı üretip beyaz listeye eklenmezse sessizce düşer ve Faz 0
+    ölçüm turu kör kalır (V2 spec §3). Alan adları `llm_pipeline.py` ile birebir."""
+    from app.api.v1.generations import _loggable_metadata
+
+    metadata: dict[str, object] = {
+        "tekil_sanatci": 13,
+        "tekil_album": 20,
+        "uretim_ms": 11_800,
+        "cozumleme_ms": 2_400,
+        "katalog_ms": 900,
+        "tanidik_orani": 0.24,
+    }
+
+    assert _loggable_metadata(metadata) == metadata
+
+
 # --- JIT zenginleştirme: üretim anında best-effort tamamlama (spec §4.4) -----------
 
 
