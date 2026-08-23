@@ -54,7 +54,7 @@ Bu oturumda alınan kararlar; girdi dokümanından **sapan** yerler işaretli:
 | Aday üretimi | **SAPMA: tek 40-aday çağrısı yerine 4 paralel × 20 mercek** | Aynı para, yarı gecikme, iki kat havuz. §7. |
 | §9 per-track `reason` | **SAPMA: kapsam dışı** | ~1.400 çıktı token ≈ +35 sn. V1 aynı gerekçeyle `explanation` ve `familiar` alanlarını öldürdü. §10. |
 | §10 `estimated_intensity` | **SAPMA: kapsam dışı** | Bu yolda tüketicisi yok; `sequencing.py` LLM yolunda koşmuyor. Okuyucusu olmayan alan ödenmiş token. |
-| §10 `role` | Enum olarak kalıyor | ~5 token/parça, kürator girdisi olarak okunuyor. |
+| §10 `role` | **Faz 2'de düştü** | Bu karar pass 1'in PARÇA ürettiği tasarıma aitti. §7 düzeltmesinden sonra pass 1 sanatçı üretiyor; rol atanacak bir parça yok. Kürator akışı `plan` + kendi sıralamasıyla kuruyor. |
 | §19 `exactly 25 tracks` | **SAPMA: yumuşak** | Mevcut kabul edilmiş davranış: kısa liste meşru, `kisa_kaldi` ile loglanıyor. Sert doğrulama çözülmezlik dalgalanmasını 502'ye çevirir. |
 | Kredi sistemi | Ayrı spec | V2 krediden yalnızca "maliyet bütçesi gevşek" varsayımını alıyor; ledger/IAP/paketleme ortogonal. |
 | Asenkron akış | Ayrı spec, Faz 3'ün ön koşulu | §10'daki gecikme bütçesi senkron akışta 21 sn'ye oturuyor. |
