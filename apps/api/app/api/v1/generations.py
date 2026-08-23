@@ -21,10 +21,12 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
+    ArtistPickerDep,
     CatalogMatchRepoDep,
     CurrentUser,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
+    PlaylistCuratorDep,
     PlaylistGeneratorDep,
     PromptInterpreterDep,
     SettingsDep,
@@ -37,6 +39,7 @@ from app.schemas.listening import SnapshotType
 from app.services.catalog.resolver import TrackResolver
 from app.services.generation.errors import NoListeningData
 from app.services.generation.llm_pipeline import run_llm_pipeline
+from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.pipeline import run as run_pipeline
 from app.services.generation.taste_profile import build_taste_profile
 from app.services.llm.errors import PlaylistGenerationFailed
@@ -54,6 +57,18 @@ router = APIRouter(prefix="/generations", tags=["generations"])
 _limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
 
 PROVIDER = "spotify"
+
+
+class _NoCurator:
+    """Kürasyonsuz `llm_v2`: havuz sırası listenin kendisi olur.
+
+    `curator` yalnızca anahtar yokken None gelir ve o durumda `llm_v2` yolu zaten
+    seçilmiyor; bu sınıf `picker` varken `curator`ın None olmasını tipte imkânsız
+    kılmak yerine davranışta güvenli kılıyor (hat kürasyonsuz çalışabiliyor).
+    """
+
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
+        return []
 
 # Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
 # değil: hat ileride bir alan eklerse (prompt parçası, sanatçı adı, kullanıcı kimliği)
@@ -99,6 +114,23 @@ _LOGGED_METADATA_KEYS = (
     # turu kör: V1'in gecikme tahmini hangi katmanda tuttu/tutmadı görünmüyor.
     "tekil_sanatci",
     "tekil_album",
+    # V2 hattı (`run_llm_pipeline_v2`): havuz sayaçları, kürasyon ve kota
+    # gevşemeleri. Gevşeme görünmezse kalite iddiası doğrulanamaz (V2 spec §8).
+    "sanatci_istenen",
+    "sanatci_dondu",
+    "sanatci_hata",
+    "havuz",
+    "havuz_tanidik",
+    "kurator_secti",
+    "kurator_dustu",
+    "dolgu",
+    "album_kotasi_gevsedi",
+    "sanatci_kotasi_gevsedi",
+    "tanidik_tavani_gevsedi",
+    "komsuluk_gevsedi",
+    "pass1_ms",
+    "arama_ms",
+    "pass2_ms",
     "uretim_ms",
     "cozumleme_ms",
     "katalog_ms",
@@ -146,6 +178,8 @@ async def create_generation(
     generations: GenerationRepoDep,
     interpreter: PromptInterpreterDep,
     generator: PlaylistGeneratorDep,
+    picker: ArtistPickerDep,
+    curator: PlaylistCuratorDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
     artists_repo: ArtistMetadataRepoDep,
@@ -159,11 +193,16 @@ async def create_generation(
             detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
         )
 
-    if settings.playlist_engine == "llm" and generator is not None:
+    llm_v2_ready = settings.playlist_engine == "llm_v2" and picker is not None
+    if llm_v2_ready or (settings.playlist_engine == "llm" and generator is not None):
         # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
         # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
         intent = None
     else:
+        if settings.playlist_engine == "llm_v2" and picker is None:
+            logger.warning(
+                "PLAYLIST_ENGINE=llm_v2 ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
+            )
         if settings.playlist_engine == "llm" and generator is None:
             # Sessiz düşüş: anahtar yokken `get_playlist_generator` None döner ve
             # endpoint fark ettirmeden skorlama motoruna (bu dalın var oluş sebebi
@@ -222,17 +261,29 @@ async def create_generation(
     generation_id = str(uuid.uuid4())
     catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
     if intent is None:
-        # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent` yalnızca
-        # o kontrol geçtiğinde None kalıyor.
-        assert generator is not None
         try:
-            result = await run_llm_pipeline(
-                generator,
-                TrackResolver(catalog, matches),
-                catalog,
-                prompt=payload.prompt,
-                profile=build_taste_profile(stored),
-            )
+            if llm_v2_ready:
+                # V2: parça çözümleyicisi YOK. Havuz katalogtan okunuyor, uydurma
+                # parça adı diye bir kategori kalmıyor (V2 spec §7 düzeltmesi).
+                assert picker is not None
+                result = await run_llm_pipeline_v2(
+                    picker,
+                    catalog,
+                    curator or _NoCurator(),
+                    prompt=payload.prompt,
+                    profile=build_taste_profile(stored),
+                )
+            else:
+                # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
+                # yalnızca o kontrol geçtiğinde None kalıyor.
+                assert generator is not None
+                result = await run_llm_pipeline(
+                    generator,
+                    TrackResolver(catalog, matches),
+                    catalog,
+                    prompt=payload.prompt,
+                    profile=build_taste_profile(stored),
+                )
         except PlaylistGenerationFailed as exc:
             # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
             raise HTTPException(

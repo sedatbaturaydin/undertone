@@ -81,13 +81,16 @@ class Settings(BaseSettings):
     llm_describe_max_idle_rounds: int = 3
     llm_describe_cooldown_seconds: float = 900.0
 
-    # --- Playlist üretim motoru (spec 2026-08-22: llm-playlist-uretimi §8) ---
-    # "llm": playlist'i tek LLM çağrısı üretir (spec 2026-08-22).
+    # --- Playlist üretim motoru (spec 2026-08-22 §8, V2 spec 2026-08-23 §11) ---
+    # "llm": V1 — playlist'i tek LLM çağrısı üretir, parça adları Spotify'da aranır.
+    # "llm_v2": V2 — LLM sanatçı seçer, parçalar katalogtan okunur, LLM kürasyon yapar.
+    #   Uydurma parça adı sorununu inşa gereği kapatıyor (V2 spec §13.2 ölçümü:
+    #   V1 istemi keşfe itildiğinde çözülmezlik %60'a çıkıyor).
     # "scoring": eski skorlama motoru. Geri dönüş yolu; motor silinmedi.
     # `Literal`: `str` iken "LLM" (büyük harf) ya da bir yazım hatası sessizce
     # `scoring`e düşüyordu (final inceleme Bulgu 5) — artık boot anında pydantic
     # reddediyor.
-    playlist_engine: Literal["llm", "scoring"] = "llm"
+    playlist_engine: Literal["llm", "llm_v2", "scoring"] = "llm"
 
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman

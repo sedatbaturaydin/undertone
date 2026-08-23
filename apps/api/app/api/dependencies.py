@@ -45,8 +45,18 @@ from app.repositories.sql import (
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
-from app.services.llm.openai import OpenAIPlaylistGenerator, OpenAIPromptInterpreter
-from app.services.llm.protocols import PlaylistGenerator, PromptInterpreter
+from app.services.llm.openai import (
+    OpenAIArtistPicker,
+    OpenAICurator,
+    OpenAIPlaylistGenerator,
+    OpenAIPromptInterpreter,
+)
+from app.services.llm.protocols import (
+    ArtistPicker,
+    PlaylistCurator,
+    PlaylistGenerator,
+    PromptInterpreter,
+)
 from app.services.metadata.wikidata import WikidataSpotifyProvider
 from app.services.spotify.oauth import SpotifyOAuthClient
 from app.services.spotify.tokens import SpotifyTokenManager
@@ -314,3 +324,32 @@ def get_admin_client(settings: SettingsDep) -> SupabaseAdminClient | None:
 
 
 AdminClientDep = Annotated[SupabaseAdminClient | None, Depends(get_admin_client)]
+
+
+def get_artist_picker(settings: SettingsDep) -> ArtistPicker | None:
+    """V2 pass 1. Anahtar yoksa None; endpoint V1/skorlama yoluna düşer."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIArtistPicker(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+ArtistPickerDep = Annotated[ArtistPicker | None, Depends(get_artist_picker)]
+
+
+def get_playlist_curator(settings: SettingsDep) -> PlaylistCurator | None:
+    """V2 pass 2. Anahtar yoksa None — hat kürasyonsuz da çalışır (havuz sırası),
+    ama `llm_v2` yolu zaten anahtar gerektiriyor."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAICurator(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+PlaylistCuratorDep = Annotated[PlaylistCurator | None, Depends(get_playlist_curator)]

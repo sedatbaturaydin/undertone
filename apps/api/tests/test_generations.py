@@ -17,6 +17,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import (
+    get_artist_picker,
+    get_playlist_curator,
     get_playlist_generator,
     get_spotify_token_manager,
     get_wikidata_lookup,
@@ -789,3 +791,116 @@ def test_scoring_engine_still_runs_jit_enrichment(
 
     assert response.status_code == 201
     assert len(calls) == 1
+
+
+# --- V2: llm_v2 bayragi (V2 spec §11) --------------------------------------------
+
+
+class _StubPicker:
+    """V2 pass 1 sahtesi: sanatçı adı döndürür, ağa çıkmaz."""
+
+    def __init__(self, names: list[str]) -> None:
+        self._names = names
+        self.called = False
+
+    async def pick(self, prompt: str, profile: object, *, count: int):
+        from app.services.generation.llm_artists import ArtistPick, PickedArtist
+
+        self.called = True
+        return ArtistPick(artists=[PickedArtist(name=n) for n in self._names], plan="yol")
+
+
+class _StubCurator:
+    def __init__(self, selection: list[str]) -> None:
+        self._selection = selection
+        self.called = False
+
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> list[str]:
+        self.called = True
+        return [cid for cid in self._selection if cid in {r.id for r in rows}]
+
+
+class _SearchingCatalog:
+    """`search_tracks` gerçek parça döndürüyor; V2'nin havuz kaynağı bu."""
+
+    async def search_tracks(self, query, limit: int, *, offset: int = 0):
+        if query.artist_name != "Slow Pulp":
+            return []
+        return [
+            ProviderTrack(
+                provider_id="sp-1",
+                name="At Home",
+                artist_names=["Slow Pulp"],
+                artist_provider_ids=["a-slowpulp"],
+                album_name="Moveys",
+                album_type="album",
+                duration_ms=210_000,
+            )
+        ]
+
+    async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]:
+        raise AssertionError("V2 yolunda get_tracks çağrılmamalıydı")
+
+
+def test_llm_v2_engine_uses_the_catalog_pool_and_skips_the_resolver(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """V2'nin var oluş sebebi: parça adı çözümlemesi YOK.
+
+    `TrackResolver` çağrılırsa test patlar — V1'de uydurma parça adları bu yoldan
+    geçip çözülmezliği %60'a çıkarıyordu (V2 spec §13.2)."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("llm_v2")
+    )
+    picker = _StubPicker(["Slow Pulp"])
+    curator = _StubCurator(["c01"])
+    monkeypatch.setitem(app.dependency_overrides, get_artist_picker, lambda: picker)
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_curator, lambda: curator)
+    monkeypatch.setattr(
+        generations_module, "SpotifyCatalogProvider", lambda access_token, **kw: _SearchingCatalog()
+    )
+
+    def _explode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("V2 yolunda çağrılmamalıydı")
+
+    monkeypatch.setattr(generations_module, "run_pipeline", _explode)
+    monkeypatch.setattr(generations_module, "TrackResolver", _explode)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "sisli bir sey"}
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert picker.called
+    assert curator.called
+    # Yorumlayıcı bu yolda da çağrılmıyor.
+    assert body["parsed_intent"] is None
+    items = body["playlist"]["items"]
+    assert [i["track_name"] for i in items] == ["At Home"]
+    assert items[0]["provider_track_id"] == "sp-1"
+
+
+def test_llm_v2_without_picker_falls_back_to_scoring(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Anahtarsız kurulumda sessiz düşüş teşhis edilebilir olmalı (V1 Bulgu 4 ile
+    aynı gerekçe): bayrak `llm_v2` ama seçici yoksa skorlama yolu koşar."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("llm_v2")
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_artist_picker, lambda: None)
+
+    response = client.post(
+        "/api/v1/generations", headers=auth_headers, json={"prompt": "umutlu sarkilar"}
+    )
+
+    assert response.status_code == 201
+    # Eski yol intent üretir; V2 üretmez. Ayrımın tek görünür işareti bu.
+    assert response.json()["parsed_intent"] is not None

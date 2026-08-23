@@ -1,0 +1,285 @@
+"""V2 hattı: sanatçı seç -> katalogtan havuz kur -> kürasyon -> kalite kontrolü.
+
+Akış (V2 spec §7 düzeltmesi):
+
+```
+pass 1 (LLM)     ->  sanatçı adları + plan
+katalog havuzu   ->  o sanatçıların GERÇEK parçaları
+known/new        ->  sunucuda ölçülüyor
+pass 2 (LLM)     ->  havuzdan 25 aday kimliği + sıra
+kota merdiveni   ->  deterministik kalite kontrolü, gevşemeler loglanır
+```
+
+**Parça çözümleyicisi bu yolda yok.** V1'de LLM parça adı öneriyordu ve adlar
+Spotify'da aranıyordu; Faz 1 turu bu adların uydurma olduğunu ölçtü (spec §13.2).
+Burada havuzun tamamı sağlayıcıdan okundu, `provider_id` elde: çözülmezlik diye
+bir kategori kalmıyor.
+
+Deterministik kurallar öneri algoritması değil, kalite kontrolü (spec §8): kota
+gevşerse **loglanıyor**, çünkü sessiz gevşeme eski motorun `source_cap_relaxed`
+hatasıydı — kısıt gevşiyor, kalite iddiası geçersizleşiyor, kimse görmüyor.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, replace
+
+from app.schemas.generation import PlaylistItem
+from app.services.generation.catalog_pool import PoolTrack, TrackSearching, build_pool
+from app.services.generation.llm_artists import TARGET_ARTISTS
+from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
+from app.services.generation.llm_playlist import TARGET_LENGTH
+from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.errors import PlaylistGenerationFailed
+from app.services.llm.protocols import ArtistPicker, PlaylistCurator
+
+logger = logging.getLogger(__name__)
+
+# Kota başlangıç değerleri (spec §8, girdi dokümanı §6).
+MAX_PER_ARTIST = 2
+MAX_PER_ALBUM = 1
+
+# Tanıdık parça tavanı: hedef %25, sert tavan %35 (girdi dokümanı §18). Hedef değil
+# TAVAN uygulanıyor — alt sınır zorlamak, iyi bir listeye tanıdık parça sokmak için
+# yeni bir parçayı atmak demek olurdu.
+MAX_KNOWN_RATIO = 0.35
+
+
+@dataclass(frozen=True)
+class _Limits:
+    per_artist: int
+    per_album: int
+    max_known: int | None
+    no_adjacent: bool
+
+
+def _artist_key(item: PoolTrack) -> str:
+    names = item.track.artist_names
+    return names[0].casefold() if names else ""
+
+
+def _album_key(item: PoolTrack) -> str | None:
+    album = item.track.album_name
+    return album.casefold() if album else None
+
+
+class _Accumulator:
+    """Kota sayaçlarını tutar. Sınıf, çünkü üç sayaç birlikte değişiyor ve seçim
+    döngüsü ile dolgu döngüsü aynı sayaçları paylaşmak zorunda."""
+
+    def __init__(self, limits: _Limits) -> None:
+        self._limits = limits
+        self._by_artist: dict[str, int] = {}
+        self._by_album: dict[str, int] = {}
+        self._known = 0
+        self.chosen: list[PoolTrack] = []
+
+    def accepts(self, item: PoolTrack) -> bool:
+        if self._by_artist.get(_artist_key(item), 0) >= self._limits.per_artist:
+            return False
+        album = _album_key(item)
+        if album is not None and self._by_album.get(album, 0) >= self._limits.per_album:
+            return False
+        if (
+            self._limits.max_known is not None
+            and item.known_track
+            and self._known >= self._limits.max_known
+        ):
+            return False
+        return True
+
+    def add(self, item: PoolTrack) -> None:
+        self._by_artist[_artist_key(item)] = self._by_artist.get(_artist_key(item), 0) + 1
+        album = _album_key(item)
+        if album is not None:
+            self._by_album[album] = self._by_album.get(album, 0) + 1
+        if item.known_track:
+            self._known += 1
+        self.chosen.append(item)
+
+
+def _select(
+    curated: list[PoolTrack], leftovers: list[PoolTrack], target: int, limits: _Limits
+) -> tuple[list[PoolTrack], int]:
+    """Küratörün sırasını izler, kota ihlalinde yuvayı yedekle doldurur.
+
+    Dolgu **pozisyonlanıyor**: reddedilen adayın yerine gelen yedek aynı yuvaya
+    giriyor, listenin sonuna değil (spec §8). Sona eklemek küratörün kurduğu akışı
+    bozar ve kürasyonun amacını siler.
+
+    `(seçilenler, dolgu_sayısı)` döndürür.
+    """
+    acc = _Accumulator(limits)
+    pending = list(leftovers)
+    fills = 0
+
+    def take_replacement() -> PoolTrack | None:
+        for index, candidate in enumerate(pending):
+            if acc.accepts(candidate):
+                return pending.pop(index)
+        return None
+
+    for item in curated:
+        if len(acc.chosen) >= target:
+            break
+        if acc.accepts(item):
+            acc.add(item)
+            continue
+        replacement = take_replacement()
+        if replacement is not None:
+            acc.add(replacement)
+            fills += 1
+
+    # Kürator hedeften az kimlik döndürdüyse kalan yuvalar yedeklerle tamamlanır.
+    while len(acc.chosen) < target:
+        replacement = take_replacement()
+        if replacement is None:
+            break
+        acc.add(replacement)
+        fills += 1
+
+    return acc.chosen, fills
+
+
+def _separate_adjacent(items: list[PoolTrack]) -> list[PoolTrack]:
+    """Aynı sanatçının yan yana iki parçasını ayırır.
+
+    Yalnızca SIRALAMA kuralı: hiçbir parça atılmıyor. Merdivenin en son gevşeyen
+    adımı bu, çünkü listenin içeriğini değil yalnızca akışını etkiliyor (spec §8).
+
+    Açgözlü yeniden dizme, ikili takas DEĞİL: takas yerel bir düzeltme ve iki
+    sanatçılı bir listede (A,A,B,B) alternasyonu bulamıyor — hangi çifti değiştirse
+    başka bir komşuluk açıyor. Buradaki döngü her adımda "önceki sanatçıdan farklı,
+    kürator sırasında en önde olan" parçayı alıyor; A,A,B,B -> A,B,A,B veriyor ve
+    kürator sırasını mümkün olduğunca koruyor.
+    """
+    remaining = list(items)
+    ordered: list[PoolTrack] = []
+    while remaining:
+        index = next(
+            (
+                i
+                for i, item in enumerate(remaining)
+                if not ordered or _artist_key(item) != _artist_key(ordered[-1])
+            ),
+            # Kalanların hepsi aynı sanatçıdan: kural gevşiyor, parça atılmıyor.
+            0,
+        )
+        ordered.append(remaining.pop(index))
+    return ordered
+
+
+def _has_adjacent_repeat(items: list[PoolTrack]) -> bool:
+    return any(
+        _artist_key(a) == _artist_key(b) for a, b in zip(items, items[1:], strict=False)
+    )
+
+
+async def run_llm_pipeline_v2(
+    picker: ArtistPicker,
+    catalog: TrackSearching,
+    curator: PlaylistCurator,
+    *,
+    prompt: str,
+    profile: TasteProfile,
+    target: int = TARGET_LENGTH,
+    artist_count: int = TARGET_ARTISTS,
+) -> LlmPipelineResult:
+    started = time.monotonic()
+    pick = await picker.pick(prompt, profile, count=artist_count)
+    pass1_ms = int((time.monotonic() - started) * 1000)
+
+    if not pick.artists:
+        # Havuz kurulamaz. Boş playlist döndürmek sessiz başarısızlık olurdu.
+        raise PlaylistGenerationFailed("pass 1 hiç sanatçı döndürmedi")
+
+    pool = await build_pool(catalog, [a.name for a in pick.artists], profile.known)
+    if not pool.tracks:
+        raise PlaylistGenerationFailed(
+            f"katalog havuzu boş ({len(pick.artists)} sanatçı arandı)"
+        )
+
+    # Aday kimlikleri sunucuda üretiliyor; Spotify kimliği modele gitmiyor.
+    rows = [
+        CandidateRow(
+            id=f"c{index:02d}",
+            title=item.track.name,
+            artist=item.track.artist_names[0] if item.track.artist_names else "",
+            album=item.track.album_name,
+            known_track=item.known_track,
+            known_artist=item.known_artist,
+        )
+        for index, item in enumerate(pool.tracks, start=1)
+    ]
+    by_id = {row.id: item for row, item in zip(rows, pool.tracks, strict=True)}
+
+    started = time.monotonic()
+    selection = await curator.curate(prompt, pick.plan, rows, count=target)
+    pass2_ms = int((time.monotonic() - started) * 1000)
+
+    curator_failed = not selection
+    curated = [by_id[cid] for cid in selection]
+    picked_ids = {item.track.provider_id for item in curated}
+    # Yedekler havuz sırasında: sağlayıcının alaka sırası ve pass 1'in sanatçı sırası.
+    # Kürator düştüğünde bu sıra listenin kendisi oluyor (spec §9 düşüş yolu).
+    leftovers = [item for item in pool.tracks if item.track.provider_id not in picked_ids]
+    if curator_failed:
+        curated, leftovers = leftovers, []
+
+    # Kota merdiveni (spec §8): sondan başlayarak gevşiyor. Her adım hedefe ulaşmayı
+    # denedikten sonra bir sonrakine geçiyor; hangi adımın gevşediği loglanıyor.
+    base = _Limits(
+        per_artist=MAX_PER_ARTIST,
+        per_album=MAX_PER_ALBUM,
+        max_known=int(target * MAX_KNOWN_RATIO),
+        no_adjacent=True,
+    )
+    ladder = [
+        base,
+        replace(base, per_album=MAX_PER_ALBUM + 1),
+        replace(base, per_album=MAX_PER_ALBUM + 1, per_artist=MAX_PER_ARTIST + 1),
+        replace(
+            base, per_album=MAX_PER_ALBUM + 1, per_artist=MAX_PER_ARTIST + 1, max_known=None
+        ),
+    ]
+
+    chosen: list[PoolTrack] = []
+    fills = 0
+    # Kaçıncı basamakta durduğumuz metadata'ya gidiyor: hangi kotanın gevşediği
+    # görünmezse kalite iddiası doğrulanamaz.
+    step = 0
+    for index, limits in enumerate(ladder):
+        step = index
+        chosen, fills = _select(curated, leftovers, target, limits)
+        if len(chosen) >= target:
+            break
+
+    ordered = _separate_adjacent(chosen)
+    items: list[PlaylistItem] = build_playlist_items([item.track for item in ordered])
+
+    familiar = sum(1 for item in ordered if item.known_track)
+    familiar_artist = sum(1 for item in ordered if item.known_artist)
+    metadata: dict[str, object] = {
+        **pool.metadata,
+        "kurator_secti": len(selection),
+        "kurator_dustu": curator_failed,
+        "dolgu": fills,
+        "cozulen": len(items),
+        "kisa_kaldi": max(0, target - len(items)),
+        "album_kotasi_gevsedi": step >= 1,
+        "sanatci_kotasi_gevsedi": step >= 2,
+        "tanidik_tavani_gevsedi": step >= 3,
+        "komsuluk_gevsedi": _has_adjacent_repeat(ordered),
+        "tanidik": familiar,
+        "tanidik_orani": round(familiar / len(items), 3) if items else 0.0,
+        "tanidik_sanatci": familiar_artist,
+        "tanidik_sanatci_orani": round(familiar_artist / len(items), 3) if items else 0.0,
+        "tekil_sanatci": len({_artist_key(item) for item in ordered}),
+        "tekil_album": len({_album_key(item) for item in ordered if _album_key(item)}),
+        "pass1_ms": pass1_ms,
+        "pass2_ms": pass2_ms,
+    }
+    return LlmPipelineResult(playlist_items=items, metadata=metadata)

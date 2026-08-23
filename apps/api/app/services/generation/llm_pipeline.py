@@ -32,6 +32,29 @@ class TrackLookup(Protocol):
     async def get_tracks(self, provider_ids: list[str]) -> dict[str, ProviderTrack]: ...
 
 
+def build_playlist_items(tracks: list[ProviderTrack]) -> list[PlaylistItem]:
+    """Sağlayıcı parçalarını playlist satırlarına çevirir. V1 ve V2 hatları paylaşıyor.
+
+    Sağlayıcı doğrusu esas: ad/sanatçı/albüm/kapak katalogtan yazılıyor, LLM'in
+    yazdığı metin listeye geçmiyor (V1 spec §27.7). Skor ve gerekçe alanları boş
+    kalıyor — bu yolda ikisi de yok, uydurma değer yazılmıyor.
+    """
+    return [
+        PlaylistItem(
+            position=index,
+            track_name=track.name,
+            artist_name=track.artist_names[0] if track.artist_names else "",
+            album_name=track.album_name,
+            provider_track_id=track.provider_id,
+            duration_ms=track.duration_ms,
+            album_image_url=track.album_image_url,
+            relevance_score=None,
+            explanation=None,
+        )
+        for index, track in enumerate(tracks, start=1)
+    ]
+
+
 @dataclass(frozen=True)
 class LlmPipelineResult:
     playlist_items: list[PlaylistItem]
@@ -82,31 +105,15 @@ async def run_llm_pipeline(
     found = await catalog.get_tracks(selected_ids) if selected_ids else {}
     katalog_ms = int((time.monotonic() - started) * 1000)
 
-    items: list[PlaylistItem] = []
     # Tanıdıklık `PlaylistItem` üzerinden ölçülemez: ISRC ve sanatçı kimlikleri
     # orada taşınmıyor, ölçüm ise üçüne birden bakıyor (V2 spec §5).
-    chosen: list[ProviderTrack] = []
-    for provider_track_id in selected_ids:
-        track = found.get(provider_track_id)
-        if track is None:
-            # `get_tracks` eksik anahtar döndürebilir: parça kaldırılmış olabilir.
-            continue
-        chosen.append(track)
-        items.append(
-            PlaylistItem(
-                position=len(items) + 1,
-                # Sağlayıcı doğrusu esas: LLM adı yanlış yazmış olabilir.
-                track_name=track.name,
-                artist_name=track.artist_names[0] if track.artist_names else "",
-                album_name=track.album_name,
-                provider_track_id=provider_track_id,
-                duration_ms=track.duration_ms,
-                album_image_url=track.album_image_url,
-                # Bu yolda skor ve gerekçe yok; uydurma değer yazılmıyor.
-                relevance_score=None,
-                explanation=None,
-            )
-        )
+    chosen: list[ProviderTrack] = [
+        # `get_tracks` eksik anahtar döndürebilir: parça kaldırılmış olabilir.
+        track
+        for track in (found.get(pid) for pid in selected_ids)
+        if track is not None
+    ]
+    items = build_playlist_items(chosen)
 
     familiar = sum(1 for t in chosen if is_known_track(t, profile.known))
     # Tanıdık SANATÇI ayrı ölçülüyor: bilinen sanatçının bilinmeyen şarkısı keşif
