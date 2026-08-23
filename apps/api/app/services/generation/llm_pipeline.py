@@ -13,6 +13,7 @@ from typing import Protocol
 from app.schemas.generation import PlaylistItem
 from app.services.catalog.models import TrackRef
 from app.services.catalog.protocols import TrackResolving
+from app.services.generation.familiarity import is_known_artist, is_known_track
 from app.services.generation.llm_playlist import OVER_REQUEST, TARGET_LENGTH
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.protocols import PlaylistGenerator
@@ -82,11 +83,15 @@ async def run_llm_pipeline(
     katalog_ms = int((time.monotonic() - started) * 1000)
 
     items: list[PlaylistItem] = []
+    # Tanıdıklık `PlaylistItem` üzerinden ölçülemez: ISRC ve sanatçı kimlikleri
+    # orada taşınmıyor, ölçüm ise üçüne birden bakıyor (V2 spec §5).
+    chosen: list[ProviderTrack] = []
     for provider_track_id in selected_ids:
         track = found.get(provider_track_id)
         if track is None:
             # `get_tracks` eksik anahtar döndürebilir: parça kaldırılmış olabilir.
             continue
+        chosen.append(track)
         items.append(
             PlaylistItem(
                 position=len(items) + 1,
@@ -103,7 +108,11 @@ async def run_llm_pipeline(
             )
         )
 
-    familiar = sum(1 for i in items if i.provider_track_id in profile.known_track_ids)
+    familiar = sum(1 for t in chosen if is_known_track(t, profile.known))
+    # Tanıdık SANATÇI ayrı ölçülüyor: bilinen sanatçının bilinmeyen şarkısı keşif
+    # değil komşuluk, ve iki oran ayrışmazsa "hangi tür keşif" sorusu sorulamaz
+    # (V2 spec §5, hedefler §18).
+    familiar_artist = sum(1 for t in chosen if is_known_artist(t, profile.known))
 
     # Çeşitlilik tabanı (V2 spec §13): Faz 2'nin sanatçı/albüm kotaları bu
     # sayıların bugünkü hâline göre kalibre edilecek. `album_name` None gelebilir
@@ -118,6 +127,10 @@ async def run_llm_pipeline(
         "kisa_kaldi": max(0, target - len(items)),
         "tanidik": familiar,
         "tanidik_orani": round(familiar / len(items), 3) if items else 0.0,
+        "tanidik_sanatci": familiar_artist,
+        "tanidik_sanatci_orani": (
+            round(familiar_artist / len(items), 3) if items else 0.0
+        ),
         "tekil_sanatci": tekil_sanatci,
         "tekil_album": tekil_album,
         "uretim_ms": uretim_ms,

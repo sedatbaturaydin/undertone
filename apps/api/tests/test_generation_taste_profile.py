@@ -34,7 +34,7 @@ def test_collects_tracks_and_artists() -> None:
 
     assert profile.tracks == [("Tempest", "Ethel Cain")]
     assert profile.artist_names == ["Ethel Cain"]
-    assert profile.known_track_ids == frozenset({"t1"})
+    assert profile.known.track_ids == frozenset({"t1"})
 
 
 def test_deduplicates_across_snapshots_keeping_first() -> None:
@@ -65,7 +65,7 @@ def test_skips_items_without_metadata() -> None:
     profile = build_taste_profile([_snapshot([bad])])
 
     assert profile.tracks == []
-    assert profile.known_track_ids == frozenset({"t9"})
+    assert profile.known.track_ids == frozenset({"t9"})
 
 
 def test_prompt_block_lists_artists_then_tracks() -> None:

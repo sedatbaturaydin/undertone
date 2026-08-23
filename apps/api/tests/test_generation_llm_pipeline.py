@@ -65,6 +65,9 @@ def _provider_track(
         provider_id=tid,
         name=name,
         artist_names=[artist],
+        # Tanıdık sanatçı ölçümü kimlikle yapılıyor (V2 spec §5); `_profile` aynı
+        # kimlik şemasını yazıyor.
+        artist_provider_ids=[f"a-{artist}"],
         album_name=album,
         duration_ms=200_000,
         album_image_url=f"https://i/{tid}",
@@ -78,7 +81,13 @@ def _profile(known: list[tuple[str, str, str]]):
             rank=i,
             provider_track_id=tid,
             weight=1.0,
-            item_metadata={"name": name, "artist_names": [artist]},
+            item_metadata={
+                "name": name,
+                "artist_names": [artist],
+                # `sync.py::_track_metadata` bu alanı yazıyor; tanıdık SANATÇI
+                # ölçümü buna dayanıyor (V2 spec §5).
+                "artist_provider_ids": [f"a-{artist}"],
+            },
         )
         for i, (tid, name, artist) in enumerate(known, start=1)
     ]
@@ -181,6 +190,71 @@ async def test_counts_familiar_tracks_against_history() -> None:
 
     assert result.metadata["tanidik"] == 1
     assert result.metadata["tanidik_orani"] == 0.5
+
+
+async def test_counts_familiar_artists_separately_from_familiar_tracks() -> None:
+    """Tanıdık PARÇA yok ama tanıdık SANATÇI var: bilinen sanatçının bilinmeyen
+    şarkısı keşif değil, komşuluk. İki oran ayrışmazsa keşfin türü sorulamaz."""
+    generator = FakeGenerator([SuggestedTrack(title="Thoroughfare", artist="Ethel Cain")])
+    resolver = FakeResolver({("Thoroughfare", "Ethel Cain"): "sp2"})
+    catalog = FakeCatalog({"sp2": _provider_track("sp2", "Thoroughfare", "Ethel Cain")})
+
+    result = await run_llm_pipeline(
+        generator,
+        resolver,
+        catalog,
+        prompt="umutlu",
+        profile=_profile([("sp1", "Tempest", "Ethel Cain")]),
+    )
+
+    assert result.metadata["tanidik"] == 0
+    assert result.metadata["tanidik_sanatci"] == 1
+    assert result.metadata["tanidik_sanatci_orani"] == 1.0
+
+
+async def test_isrc_match_counts_as_familiar_across_releases() -> None:
+    """Aynı kaydın albüm sürümü farklı `provider_track_id` taşıyor; ISRC aynı.
+    Kimliğe bakan eski ölçüm bunu 'yeni keşif' sayıyordu (V2 spec §5)."""
+    item = SnapshotItem(
+        rank=1,
+        provider_track_id="sp1",
+        weight=1.0,
+        item_metadata={
+            "name": "Tempest",
+            "artist_names": ["Ethel Cain"],
+            "artist_provider_ids": ["a-Ethel Cain"],
+            "isrc": "USX1",
+        },
+    )
+    profile = build_taste_profile(
+        [
+            Snapshot(
+                snapshot_type=SnapshotType.top_tracks,
+                captured_at=datetime.now(UTC),
+                items=[item],
+            )
+        ]
+    )
+    generator = FakeGenerator([SuggestedTrack(title="Tempest", artist="Ethel Cain")])
+    resolver = FakeResolver({("Tempest", "Ethel Cain"): "sp-baska"})
+    catalog = FakeCatalog(
+        {
+            "sp-baska": ProviderTrack(
+                provider_id="sp-baska",
+                name="Tempest",
+                artist_names=["Ethel Cain"],
+                artist_provider_ids=["a-Ethel Cain"],
+                album_name="Preacher's Daughter",
+                isrc="USX1",
+            )
+        }
+    )
+
+    result = await run_llm_pipeline(
+        generator, resolver, catalog, prompt="umutlu", profile=profile
+    )
+
+    assert result.metadata["tanidik"] == 1
 
 
 async def test_resolved_id_missing_from_catalog_is_dropped() -> None:
