@@ -197,10 +197,11 @@ async def main() -> None:
             return ordered[mid]
         return (ordered[mid - 1] + ordered[mid]) / 2
 
-    print("medyan".ljust(8) + "".join(
-        f"{_median([float(r[k]) for r in rows if isinstance(r.get(k), (int, float))]):.3f}".rjust(23)
-        for k in keys
-    ))
+    def _column(key: str) -> str:
+        values = [float(r[key]) for r in rows if isinstance(r.get(key), int | float)]
+        return f"{_median(values):.3f}".rjust(23)
+
+    print("medyan".ljust(8) + "".join(_column(k) for k in keys))
     print("\n" + json.dumps(rows, ensure_ascii=False, indent=2))
 
 
