@@ -112,8 +112,10 @@ async def main() -> None:
 
         profile = build_taste_profile(stored)
         print(
-            f"profil: {len(profile.artist_names)} sanatci, {len(profile.tracks)} parca, "
-            f"bilinen {len(profile.known.track_ids)} parca kimligi / "
+            f"profil: cekirdek {len(profile.core_artists)} sanatci / "
+            f"{len(profile.core_tracks)} parca, guncel {len(profile.current_artists)} "
+            f"sanatci / {len(profile.recent_tracks)} parca; bilinen "
+            f"{len(profile.known.track_ids)} parca kimligi / "
             f"{len(profile.known.isrcs)} ISRC / {len(profile.known.artist_ids)} sanatci"
         )
         print(f"istem blogu: {len(profile.as_prompt_block())} karakter")

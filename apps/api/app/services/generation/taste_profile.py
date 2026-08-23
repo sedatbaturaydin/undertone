@@ -1,11 +1,18 @@
-"""Dinleme snapshot'larından LLM istemine giden zevk profili.
+"""Dinleme snapshot'larından LLM istemine giden bölümlü zevk profili.
 
 Saf: ağ yok, DB yok. `describe.py` ile aynı ilke — pahalı kısım (LLM çağrısı) ile
 ucuz kısım (biçimlendirme, kesme) ayrı test edilebilsin.
 
-Neden parça listesi de var: kullanıcı listede tanıdık parçalar istiyor
-(spec §3.1). LLM hangi ŞARKILARI sevdiğini bilmeden tanıdık çapa seçemez;
-sanatçı adı tek başına yetmiyor.
+Neden parça listesi de var (V1 spec §3.1): LLM hangi ŞARKILARI sevdiğini bilmeden
+tanıdık çapa seçemez; sanatçı adı tek başına yetmiyor.
+
+Neden bölümlü (V2 spec §4): V1 altı snapshot'ı tek listeye düzleştiriyordu ve zaman
+aralığı bilgisi kayboluyordu — modelin elinde "yıllardır dinliyor" ile "bu hafta
+keşfetti" arasında ayrım yoktu. Snapshot'lar `generations.py::_PROFILE_SNAPSHOTS`
+üzerinden zaten ayrı geliyor, yani bölümleme yeni veri gerektirmiyor.
+
+Amaç daha fazla token değil, daha yüksek sinyal/gürültü oranı. Ölçülen yan ürün:
+V1 profili 1.590 girdi token, bölümlü profil ~1.000.
 """
 
 from __future__ import annotations
@@ -14,74 +21,116 @@ from dataclasses import dataclass
 
 from app.schemas.listening import Snapshot, SnapshotType
 from app.services.generation.familiarity import KnownSet, build_known_set
+from app.services.music.models import TimeRange
 
-# Ölçüm (spec §3.1): 123 sanatçı 630 token, +100 parça 1.539 token, +150 parça
-# 1.999. 100'de duruyoruz — 150'nin kazancı token artışını karşılamıyor.
-MAX_PROFILE_TRACKS = 100
+# Bölüm limitleri (V2 spec §4). Bağımsız: bir bölümün taşması diğerini kısmıyor.
+MAX_CORE_ARTISTS = 30
+MAX_CURRENT_ARTISTS = 20
+MAX_CORE_TRACKS = 30
+MAX_RECENT_TRACKS = 30
+
+# `long`/`medium` kalıcı zevk, `short` ve `recently_played` (time_range=None) şu an.
+_CORE_RANGES = (TimeRange.long_term, TimeRange.medium_term)
+
+_ARTIST_SECTIONS = (
+    ("ÇEKİRDEK SANATÇILAR (yıllardır dinlediği)", "core_artists"),
+    ("ŞU ARALIK DİNLEDİKLERİ (son dönemde öne çıkan)", "current_artists"),
+)
 
 
 @dataclass(frozen=True)
 class TasteProfile:
-    artist_names: list[str]
-    tracks: list[tuple[str, str]]
-    # Tanıdıklık ölçümü için (spec §3.3, V2 spec §5). LLM'e sorulmuyor, sunucuda
-    # hesaplanıyor. Kesilmez: parça listesi token bütçesi için kırpılsa da ölçüm
-    # tam kümeye bakar, yoksa keşif oranı olduğundan yüksek görünür.
+    core_artists: list[str]
+    current_artists: list[str]
+    core_tracks: list[tuple[str, str]]
+    recent_tracks: list[tuple[str, str]]
+    # Tanıdıklık ölçümü için (V2 spec §5). LLM'e sorulmuyor, sunucuda hesaplanıyor.
+    # Bölüm limitlerinden ETKİLENMEZ: kesme yalnızca istem bloğunu küçültür, ölçüm
+    # tam kümeye bakar — aksi hâlde keşif oranı olduğundan yüksek görünür.
     known: KnownSet
 
     def as_prompt_block(self) -> str:
-        artists = "\n".join(f"- {name}" for name in self.artist_names)
-        tracks = "\n".join(f"- {title} — {artist}" for title, artist in self.tracks)
-        return f"Sık dinlediği sanatçılar:\n{artists}\n\nSık dinlediği parçalar:\n{tracks}"
+        sections = (
+            (_ARTIST_SECTIONS[0][0], _artist_lines(self.core_artists)),
+            (_ARTIST_SECTIONS[1][0], _artist_lines(self.current_artists)),
+            ("ÇEKİRDEK PARÇALAR (kalıcı favorileri)", _track_lines(self.core_tracks)),
+            ("SON DİNLEDİĞİ PARÇALAR", _track_lines(self.recent_tracks)),
+        )
+        # Boş bölüm atlanıyor: başlık altında hiçbir şey olmaması modele "bu boyut
+        # önemsiz" diye okunuyor, satır da bedava değil.
+        return "\n\n".join(f"{title}:\n{body}" for title, body in sections if body)
 
 
-def build_taste_profile(
-    snapshots: list[Snapshot], *, max_tracks: int = MAX_PROFILE_TRACKS
-) -> TasteProfile:
-    """Snapshot'ları tek profile indirger. Girdi sırası korunur: snapshot'lar
-    rank'e göre sıralı geldiği için ilk görülen en çok dinlenendir.
+def _artist_lines(names: list[str]) -> str:
+    return "\n".join(f"- {name}" for name in names)
 
-    Çağıran sıra varsayımı: `generations.py::_PROFILE_SNAPSHOTS` `top_artists`'i
-    (short/medium/long) `top_tracks`'ten ÖNCE veriyor. "İlk görülen kazanır"
-    tekilleştirmesi bu sırayla anlamlı — bir sanatçı hem `top_artists`'te hem bir
-    parçanın sanatçısı olarak geçiyorsa, `top_artists`'teki (daha güvenilir, doğrudan
-    sıralanmış) ad kazanır. Sıra tersine dönerse bu garanti kaybolur.
+
+def _track_lines(tracks: list[tuple[str, str]]) -> str:
+    return "\n".join(f"- {title} — {artist}" for title, artist in tracks)
+
+
+def build_taste_profile(snapshots: list[Snapshot]) -> TasteProfile:
+    """Snapshot'ları dört bölüme ayırır. Girdi sırası korunur: snapshot'lar rank'e
+    göre sıralı geldiği için ilk görülen en çok dinlenendir.
+
+    Bölüm eşlemesi (V2 spec §4): `top_artists` long+medium -> çekirdek sanatçılar,
+    short -> şu aralık; `top_tracks` long+medium -> çekirdek parçalar, short +
+    `recently_played` -> son dinlenenler.
+
+    Tekilleştirme bölümler arası: bir sanatçı hem çekirdekte hem güncelde varsa
+    yalnızca çekirdekte kalır. Aynı adı iki kez listelemek token harcar, yeni bilgi
+    vermez — "şu aralık" bölümünün taşıdığı sinyal ŞU ANA ÖZGÜ olandır.
     """
-    artist_names: list[str] = []
+    core_artists: list[str] = []
+    current_artists: list[str] = []
+    core_tracks: list[tuple[str, str]] = []
+    recent_tracks: list[tuple[str, str]] = []
     seen_artists: set[str] = set()
-    tracks: list[tuple[str, str]] = []
     seen_tracks: set[tuple[str, str]] = set()
 
     for snapshot in snapshots:
+        is_core = snapshot.time_range in _CORE_RANGES
+
         for item in snapshot.items:
             if snapshot.snapshot_type is SnapshotType.top_artists:
                 # `sync.py::_artist_metadata` yalnızca `name`/`genres`/`popularity`/
-                # `image_url` yazar — `artist_names` YOK. Bu satırlar `title`/`artist`
-                # akışına hiç girmez, yalnızca sanatçı katkısı verir (Bulgu 2).
-                artist = item.item_metadata.get("name")
-                if artist and artist not in seen_artists:
-                    seen_artists.add(artist)
-                    artist_names.append(artist)
+                # `image_url` yazar — `artist_names` YOK. Bu satırlar parça akışına
+                # hiç girmez, yalnızca sanatçı katkısı verir (V1 Bulgu 2).
+                name = item.item_metadata.get("name")
+                if not name or name in seen_artists:
+                    continue
+                seen_artists.add(name)
+                (core_artists if is_core else current_artists).append(name)
                 continue
 
             title = item.item_metadata.get("name")
             names = item.item_metadata.get("artist_names") or []
             artist = names[0] if names else None
             if not title or not artist:
+                # `recently_played` sadeleştirilmiş nesne döndürebiliyor.
                 continue
 
+            key = (title, artist)
+            if key in seen_tracks:
+                continue
+            seen_tracks.add(key)
+            (core_tracks if is_core else recent_tracks).append(key)
+
+    if not core_artists and not current_artists:
+        # Taze hesapta `top_artists` senkronu eksik olabilir. Sanatçı bölümü boş
+        # kalırsa model zevki yalnızca parça listesinden okumak zorunda kalır;
+        # parçaların sanatçıları sıra korunarak devreye giriyor. Yedek YALNIZCA
+        # bölüm tamamen boşken çalışır: aksi hâlde parça sanatçıları gerçek
+        # `top_artists` sıralamasını bozar.
+        for _title, artist in core_tracks + recent_tracks:
             if artist not in seen_artists:
                 seen_artists.add(artist)
-                artist_names.append(artist)
-
-            key = (title, artist)
-            if key not in seen_tracks:
-                seen_tracks.add(key)
-                tracks.append(key)
+                core_artists.append(artist)
 
     return TasteProfile(
-        artist_names=artist_names,
-        # Sanatçı adları kesilmiyor: ucuzlar ve profili asıl anlatan onlar.
-        tracks=tracks[:max_tracks],
+        core_artists=core_artists[:MAX_CORE_ARTISTS],
+        current_artists=current_artists[:MAX_CURRENT_ARTISTS],
+        core_tracks=core_tracks[:MAX_CORE_TRACKS],
+        recent_tracks=recent_tracks[:MAX_RECENT_TRACKS],
         known=build_known_set(snapshots),
     )
