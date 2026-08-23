@@ -1,0 +1,108 @@
+"""Pass 2'nin saf katmanı: gerçek aday havuzundan 25 parça seçimi (V2 spec §9).
+
+Ağ yok, DB yok.
+
+Kürator **yalnızca verilen havuzdan** seçer ve seçimini kısa aday kimliğiyle
+(`c01`, `c02`, …) bildirir. Spotify kimliği modele gönderilmiyor: 22 karakterlik
+base62 kimliği kopyalarken hata yapmak bedava bir başarısızlık, kısa kimlik ise
+token olarak da ucuz. Eşleme sunucuda tutuluyor.
+
+Bu adım halüsinasyona kapalı: havuzda olmayan bir kimlik atılır, model yeni bir
+parça uyduramaz.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+_SYSTEM = """Sen bir playlist küratörüsün. Elinde gerçek parçalardan oluşan bir aday
+havuzu var; görevin bu havuzdan {count} parça seçip bir akış hâlinde sıralamak.
+
+Kurallar:
+- YALNIZCA verilen havuzdaki adaylardan seç. Yeni parça ekleme, havuzda olmayan bir
+  kimlik yazma.
+- Seçimini aday kimlikleriyle (ör. c03) bildir, parça adıyla değil.
+- Her satırda `[tanıdık]` işareti kullanıcının o parçayı zaten dinlediğini,
+  `[tanıdık sanatçı]` sanatçısını bildiğini gösterir. Tanıdık parçalar listeyi
+  kullanıcıya bağlayan çapalardır; listenin çoğunluğu olmamalı.
+- Aynı sanatçıdan ikiden fazla parça koyma; aynı albümden birden fazla koyma.
+- Listeyi bir akış olarak sırala: isteğin duygusuna uygun bir açılış, ortada gelişim,
+  sona doğru oturma. Aynı sanatçının parçaları yan yana gelmesin.
+- Tek tek makul şarkıların listesini değil, bütün olarak anlamlı bir playlist kur.
+- Tam {count} kimlik döndür, seçtiğin sırayla.
+- Yalnızca istenen JSON'u döndür."""
+
+
+@dataclass(frozen=True)
+class CandidateRow:
+    """Küratöre gönderilen aday satırı. Spotify kimliği taşımaz (bkz. modül notu)."""
+
+    id: str
+    title: str
+    artist: str
+    album: str | None
+    known_track: bool
+    known_artist: bool
+
+    def as_line(self) -> str:
+        marks = ""
+        if self.known_track:
+            marks = " [tanıdık]"
+        elif self.known_artist:
+            marks = " [tanıdık sanatçı]"
+        album = f" · {self.album}" if self.album else ""
+        return f"{self.id}: {self.title} — {self.artist}{album}{marks}"
+
+
+def curator_json_schema() -> dict:
+    return {
+        "name": "curated_playlist",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["selected"],
+            "properties": {
+                "selected": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    }
+
+
+def build_curator_messages(
+    prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+) -> list[dict]:
+    """Dinleme geçmişi TEKRAR GÖNDERİLMİYOR (spec §15): zaten pass 1'in sanatçı
+    seçimine yansıdı, ikinci kez göndermek ~1.000 token bedelinde tekrar olurdu."""
+    listing = "\n".join(row.as_line() for row in rows)
+    plan_line = f"Playlist yönü: {plan}\n\n" if plan else ""
+    return [
+        {"role": "system", "content": _SYSTEM.format(count=count)},
+        {
+            "role": "user",
+            "content": f"{plan_line}İsteği: {prompt}\n\nAday havuzu:\n{listing}",
+        },
+    ]
+
+
+def to_selection(raw: dict, *, allowed: set[str]) -> list[str]:
+    """Yanıtı doğrular: tanınmayan kimlik atılır, tekrar tekilleşir, sıra korunur.
+
+    Sıra korunuyor çünkü küratörün ürettiği değer sadece seçim değil, **sıralama**;
+    akış (`arc`) onun işi.
+    """
+    entries = raw.get("selected") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return []
+
+    selected: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        key = entry.strip()
+        if key not in allowed or key in seen:
+            continue
+        seen.add(key)
+        selected.append(key)
+    return selected

@@ -1,14 +1,16 @@
-"""OpenAI chat completions üstünde üç istemci: prompt yorumlama, sanatçı betimleme
-ve playlist üretimi.
+"""OpenAI chat completions üstünde beş istemci: prompt yorumlama, sanatçı betimleme,
+playlist üretimi (V1) ve V2'nin iki adımı (sanatçı seçimi + kürasyon).
 
 `OpenAIPromptInterpreter` kullanıcı prompt'unu `PromptIntent`'e çevirir;
 `OpenAIArtistDescriber` sanatçı listesini mood/energy etiketine (spec:
 llm-sanatci-betimlemesi §7.2); `OpenAIPlaylistGenerator` zevk profili + isteği tek
-çağrıda playlist'e (spec: llm-playlist-uretimi §3). Üçü `_build_client`/
-`_post_with_single_retry`'i paylaşır: aynı IPv4/tek-retry/test-transport deseni,
-Spotify/MusicBrainz/Wikidata istemcileriyle tutarlı. Zaman aşımı paylaşılmaz — üç
-yolun gecikme kısıtı farklı, bkz. `LLM_TIMEOUT_SECONDS`, `DESCRIBE_TIMEOUT_SECONDS`,
-`PLAYLIST_TIMEOUT_SECONDS`.
+çağrıda playlist'e (spec: llm-playlist-uretimi §3); `OpenAIArtistPicker` ve
+`OpenAICurator` V2'nin iki pass'ini karşılar (spec: llm-playlist-v2 §7, §9).
+Hepsi `_build_client`/`_post_with_single_retry`'i paylaşır: aynı IPv4/tek-retry/
+test-transport deseni, Spotify/MusicBrainz/Wikidata istemcileriyle tutarlı. Zaman
+aşımı paylaşılmaz — her yolun gecikme kısıtı farklı, bkz. `LLM_TIMEOUT_SECONDS`,
+`DESCRIBE_TIMEOUT_SECONDS`, `PLAYLIST_TIMEOUT_SECONDS`, `ARTIST_TIMEOUT_SECONDS`,
+`CURATOR_TIMEOUT_SECONDS`.
 
 İstemci kurulumu spotify/http.py'dekiyle aynı gerekçeyle burada yerel tutuluyor
 (metadata/http.py de kendi kopyasını taşıyor): paket sınırları arası bağımlılık
@@ -30,6 +32,18 @@ from collections.abc import Callable
 import httpx
 
 from app.schemas.intent import PromptIntent
+from app.services.generation.llm_artists import (
+    ArtistPick,
+    artist_json_schema,
+    build_artist_messages,
+    to_artist_pick,
+)
+from app.services.generation.llm_curator import (
+    CandidateRow,
+    build_curator_messages,
+    curator_json_schema,
+    to_selection,
+)
 from app.services.generation.llm_playlist import (
     SuggestedTrack,
     build_messages,
@@ -73,6 +87,17 @@ DESCRIBE_TIMEOUT_SECONDS = 120.0
 # (~12 sn, ölçüm spec §4). `LLM_TIMEOUT_SECONDS`'ın 15 sn'si buna dar. Ayrı sabit:
 # paylaşılan zaman aşımı iki farklı gecikme kısıtını taşıyamaz (commit 4607ae9).
 PLAYLIST_TIMEOUT_SECONDS = 40.0
+
+# V2 pass 1 (sanatçı seçimi) yalnızca ~150 token çıktı üretiyor, ölçülen hız
+# ~73 token/sn (spec §10 düzeltmesi) — yani ~2 sn. 25 sn tavanı yükün dört katı pay
+# bırakıyor. Playlist üreticisinin 40 sn'sini MİRAS ALMIYOR: iki çağrı seri koşuyor,
+# ikisinin tavanı toplanır ve kullanıcı ikisini birlikte bekler.
+ARTIST_TIMEOUT_SECONDS = 25.0
+
+# V2 pass 2 (kürasyon): girdi büyük (~200 aday satırı) ama çıktı 25 kısa kimlik.
+# Pass 1'den ayrı sabit, çünkü darboğazı girdi işleme, çıktı üretimi değil
+# (paylaşılan zaman aşımının iki farklı kısıtı taşıyamadığı commit 4607ae9'da ölçüldü).
+CURATOR_TIMEOUT_SECONDS = 30.0
 
 # 429'daki Retry-After tavanı: kullanıcı senkron bekliyor, daha fazlası bekletilemez.
 _MAX_RETRY_AFTER_SECONDS = 10.0
@@ -356,3 +381,145 @@ class OpenAIPlaylistGenerator:
             len(tracks),
         )
         return tracks
+
+
+class OpenAIArtistPicker:
+    """V2 pass 1: istek + profil -> sanatçı listesi (spec §7).
+
+    `OpenAIPlaylistGenerator`'ın kardeşi ve onun yerine geçiyor. Fark, modelden
+    parça DEĞİL sanatçı istemesi: Faz 1 turu modelin parça adı uydurduğunu ölçtü
+    (spec §13.2), sanatçı düzeyinde ise güvenilir.
+
+    Hata politikası üreticiyle aynı: düşüş yolu yok, yükseltir.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    def _body(self, prompt: str, profile: TasteProfile, count: int) -> dict:
+        return {
+            "model": self._model,
+            "messages": build_artist_messages(prompt, profile, count=count),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": artist_json_schema(),
+            },
+        }
+
+    async def pick(self, prompt: str, profile: TasteProfile, *, count: int) -> ArtistPick:
+        started = time.monotonic()
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, ARTIST_TIMEOUT_SECONDS
+                ),
+                self._body(prompt, profile, count),
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            raise PlaylistGenerationFailed(
+                f"{type(exc).__name__} ({time.monotonic() - started:.1f} sn)"
+            ) from exc
+
+        pick = to_artist_pick(raw)
+        usage = payload.get("usage") or {}
+        logger.info(
+            "llm sanatçı seçimi: model=%s girdi=%s çıktı=%s süre=%.1fsn istenen=%d dönen=%d",
+            self._model,
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+            count,
+            len(pick.artists),
+        )
+        return pick
+
+
+class OpenAICurator:
+    """V2 pass 2: gerçek aday havuzundan seçim ve sıralama (spec §9).
+
+    Hata politikası kardeşlerinden FARKLI: yükseltmez, boş liste döner. Kürator bir
+    kalite katmanı; düştüğünde hat pass 1 sırasıyla devam eder ve üretim düşmez.
+    Yükseltmek, iki çağrılı hattın hata yüzeyini ikiye katlamak olurdu.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    def _body(self, prompt: str, plan: str, rows: list[CandidateRow], count: int) -> dict:
+        return {
+            "model": self._model,
+            "messages": build_curator_messages(prompt, plan, rows, count=count),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": curator_json_schema(),
+            },
+        }
+
+    async def curate(
+        self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+    ) -> list[str]:
+        if not rows:
+            return []
+        started = time.monotonic()
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, CURATOR_TIMEOUT_SECONDS
+                ),
+                self._body(prompt, plan, rows, count),
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Kürasyon alınamadı, pass 1 sırasına dönülüyor: %s (%d aday, %.1f sn)",
+                type(exc).__name__,
+                len(rows),
+                time.monotonic() - started,
+            )
+            return []
+
+        selected = to_selection(raw, allowed={row.id for row in rows})
+        usage = payload.get("usage") or {}
+        logger.info(
+            "llm kürasyon: model=%s aday=%d seçilen=%d girdi=%s çıktı=%s süre=%.1fsn",
+            self._model,
+            len(rows),
+            len(selected),
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+        )
+        return selected
