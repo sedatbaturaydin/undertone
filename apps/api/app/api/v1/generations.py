@@ -8,6 +8,12 @@ ve `NoListeningData` bu dosyada duruma çevrilir (`integrations.py` ile aynı il
 Rate limit LLM çağrısından ÖNCE: korunan şey maliyet (TECH_STACK §6.5). Limiter
 süreç içi ve modül seviyesinde — istekler arasında yaşamalı; dev-mode tek süreç
 için yeterli, gerçek dağıtık limit Faz 6'nın işi.
+
+Kredi zorlaması (Task 7, spec 2026-08-24): 429'dan hemen sonra, motor seçiminden
+ÖNCE 1 kredi düşülüyor -- yoksa kredisi olmayan bir kullanıcı için LLM çağrısı
+yapılır ve kredi bir tavan olmaktan çıkardı. `credits_enforced=False` bloğu
+kaldırıyor ama ölçümü kaldırmıyor: `spend` her zaman çağrılıyor, yalnızca 402
+atılmıyor (bkz. aşağıdaki blok).
 """
 
 from __future__ import annotations
@@ -16,14 +22,16 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
     ArtistPickerDep,
     ArtistTrackCacheDep,
     CatalogMatchRepoDep,
+    CreditServiceDep,
     CurrentUser,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
@@ -35,9 +43,11 @@ from app.api.dependencies import (
     WikidataLookupDep,
 )
 from app.core.ratelimit import SlidingWindowLimiter
+from app.schemas.credits import Bucket
 from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
 from app.schemas.listening import SnapshotType
 from app.services.catalog.resolver import TrackResolver
+from app.services.credits import IdempotencyKeyConflict, InsufficientCredits
 from app.services.generation.errors import NoListeningData
 from app.services.generation.llm_curator import CurationResult
 from app.services.generation.llm_pipeline import run_llm_pipeline
@@ -197,6 +207,8 @@ async def create_generation(
     settings: SettingsDep,
     wikidata_lookup: WikidataLookupDep,
     matches: CatalogMatchRepoDep,
+    credits: CreditServiceDep,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -204,174 +216,224 @@ async def create_generation(
             detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
         )
 
-    llm_v2_ready = settings.playlist_engine == "llm_v2" and picker is not None
-    if llm_v2_ready or (settings.playlist_engine == "llm" and generator is not None):
-        # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
-        # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
-        intent = None
-    else:
-        if settings.playlist_engine == "llm_v2" and picker is None:
-            logger.warning(
-                "PLAYLIST_ENGINE=llm_v2 ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
-            )
-        if settings.playlist_engine == "llm" and generator is None:
-            # Sessiz düşüş: anahtar yokken `get_playlist_generator` None döner ve
-            # endpoint fark ettirmeden skorlama motoruna (bu dalın var oluş sebebi
-            # onu kurtarmamak) düşer. Canlıdaki semptom teşhis edilemez bir "playlist'ler
-            # yine kötüleşti" olur (final inceleme Bulgu 4).
-            logger.warning(
-                "PLAYLIST_ENGINE=llm ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
-            )
-        if interpreter is None:
-            # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
-            intent = fallback_intent(payload.playlist_length)
-        else:
-            intent = await interpreter.interpret(
-                payload.prompt, playlist_length=payload.playlist_length
-            )
-
-    if tokens is None:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
+    # Kredi bloğu 429'dan hemen sonra, motor seçiminden ÖNCE: yoksa kredisi olmayan
+    # kullanıcı için LLM/interpreter çağrısı yapılır ve kredi bir tavan olmaktan
+    # çıkardı. `generation_id` de buraya taşındı (eskiden ~270. satırdaydı): `spend`
+    # ledger satırının bu üretimi taşıması gerekiyor.
+    generation_id = str(uuid.uuid4())
+    spent_from: Bucket | None = None
+    try:
+        spent_from = await credits.spend(
+            user.id, generation_id=generation_id, idempotency_key=idempotency_key
         )
+    except InsufficientCredits as exc:
+        if settings.credits_enforced:
+            raise HTTPException(
+                status.HTTP_402_PAYMENT_REQUIRED,
+                detail={
+                    "code": "insufficient_credits",
+                    "free_balance": exc.balance.free_balance,
+                    "paid_balance": exc.balance.paid_balance,
+                    "next_refresh_at": exc.balance.next_refresh_at.isoformat(),
+                },
+            ) from exc
+        # Kaçış kapısı AÇIK (`credits_enforced=False`): blok kalkıyor ama ölçüm
+        # kaybolmuyor görünmemeli. Bakiyesi olmayan bir hesap için burada zaten bir
+        # satır YAZILAMADI (DB CHECK negatif bakiyeyi reddeder) -- kalan tek şey bunu
+        # teşhis edilebilir bırakmak. `spent_from` None kalıyor: settle/refund
+        # çağrılmayacak, tıpkı ücretsiz düşülemeyen bir üretim gibi.
+        logger.warning(
+            "credits_enforced=false: kullanıcı %s kredisiz üretim yaptı (ölçülmedi)",
+            user.id,
+        )
+    except IdempotencyKeyConflict as exc:
+        # İstemci hatası: aynı Idempotency-Key BAŞKA bir generation_id için zaten
+        # kullanılmış. 409 -- bu anahtar zaten farklı bir kaynağa (üretime) bağlı,
+        # bu bir Conflict, gövde hatası (400) değil.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Bu Idempotency-Key zaten başka bir üretim için kullanılmış; "
+            "yeni bir istek için farklı bir anahtar kullan",
+        ) from exc
 
     try:
-        access_token = await tokens.get_access_token(user.id)
-    except SpotifyNotConnected as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
-        ) from exc
-    except SpotifyReauthRequired as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="Spotify izni sona ermiş: hesabı yeniden bağla",
-        ) from exc
-
-    stored = [
-        snapshot
-        for snapshot in [
-            await snapshots.get(user.id, PROVIDER, snapshot_type, time_range)
-            for snapshot_type, time_range in _PROFILE_SNAPSHOTS
-        ]
-        if snapshot is not None
-    ]
-
-    # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
-    # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
-    # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
-    # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
-    # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
-    if not stored:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
-        )
-
-    generation_id = str(uuid.uuid4())
-    catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
-    if intent is None:
-        try:
-            if llm_v2_ready:
-                # V2: parça çözümleyicisi YOK. Havuz katalogtan okunuyor, uydurma
-                # parça adı diye bir kategori kalmıyor (V2 spec §7 düzeltmesi).
-                assert picker is not None
-                result = await run_llm_pipeline_v2(
-                    picker,
-                    catalog,
-                    curator or _NoCurator(),
-                    prompt=payload.prompt,
-                    profile=build_taste_profile(stored),
-                    cache=artist_cache,
+        llm_v2_ready = settings.playlist_engine == "llm_v2" and picker is not None
+        if llm_v2_ready or (settings.playlist_engine == "llm" and generator is not None):
+            # Intent yorumlayıcısı bu yolda çağrılmıyor: `PromptIntent`'in tek müşterisi
+            # skorlamaydı (spec §2). Üretmek 3-4 sn ve bir çağrı bedeli, karşılığı yok.
+            intent = None
+        else:
+            if settings.playlist_engine == "llm_v2" and picker is None:
+                logger.warning(
+                    "PLAYLIST_ENGINE=llm_v2 ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
                 )
+            if settings.playlist_engine == "llm" and generator is None:
+                # Sessiz düşüş: anahtar yokken `get_playlist_generator` None döner ve
+                # endpoint fark ettirmeden skorlama motoruna (bu dalın var oluş sebebi
+                # onu kurtarmamak) düşer. Canlıdaki semptom teşhis edilemez bir "playlist'ler
+                # yine kötüleşti" olur (final inceleme Bulgu 4).
+                logger.warning(
+                    "PLAYLIST_ENGINE=llm ama OpenAI anahtarı yok: skorlama motoruna düşülüyor"
+                )
+            if interpreter is None:
+                # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
+                intent = fallback_intent(payload.playlist_length)
             else:
-                # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
-                # yalnızca o kontrol geçtiğinde None kalıyor.
-                assert generator is not None
-                result = await run_llm_pipeline(
-                    generator,
-                    TrackResolver(catalog, matches),
-                    catalog,
-                    prompt=payload.prompt,
-                    profile=build_taste_profile(stored),
+                intent = await interpreter.interpret(
+                    payload.prompt, playlist_length=payload.playlist_length
                 )
-        except PlaylistGenerationFailed as exc:
-            # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY,
-                detail="Playlist üretilemedi, tekrar dener misin?",
-            ) from exc
-    else:
-        # Etiket zenginleştirme yalnızca skorlama yoluna özgü: LLM yolu sanatçı
-        # etiketlerine hiç bakmıyor (spec §2), burada koşarsa sonucu atılan bir
-        # Wikidata ağ turu olurdu (gecikme tavanını boşuna kötüleştirir).
-        refs = collect_artist_refs(stored, PROVIDER)
-        artist_ids = [ref.provider_artist_id for ref in refs]
-        tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
-        confidence_by_artist = await artists_repo.confidence_by_provider_id(
-            PROVIDER, artist_ids
-        )
 
-        # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
-        # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
-        missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
-        if missing and wikidata_lookup is not None:
-            resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
-            if resolved:
-                ids = sorted(resolved)
-                tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
-                confidence_by_artist.update(
-                    await artists_repo.confidence_by_provider_id(PROVIDER, ids)
-                )
+        if tokens is None:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
+            )
 
         try:
-            result = await run_pipeline(
-                catalog,
-                stored,
-                tags_by_artist,
-                confidence_by_artist,
-                intent,
-                # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
-                # yoksa canlı JIT'le tamamlanır.
-                artists=artists_repo,
-                lookup=wikidata_lookup,
-                provider=PROVIDER,
-            )
-        except NoListeningData as exc:
+            access_token = await tokens.get_access_token(user.id)
+        except SpotifyNotConnected as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
+            ) from exc
+        except SpotifyReauthRequired as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="Spotify izni sona ermiş: hesabı yeniden bağla",
+            ) from exc
+
+        stored = [
+            snapshot
+            for snapshot in [
+                await snapshots.get(user.id, PROVIDER, snapshot_type, time_range)
+                for snapshot_type, time_range in _PROFILE_SNAPSHOTS
+            ]
+            if snapshot is not None
+        ]
+
+        # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
+        # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
+        # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
+        # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
+        # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
+        if not stored:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
-            ) from exc
+            )
 
-    # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
-    # kırılımı ve kısa liste sebebi loga yazılmazsa "sessizce az aday" canlıda hiçbir
-    # sinyal üretmeden aylarca sürebilir. LLM yolunda da aynı sözlük geliyor
-    # (istenen/dönen/çözülen/kısa_kaldı/tanıdık/tanıdık_oranı), whitelist ortak.
-    logger.info(
-        "Üretim tamamlandı: generation_id=%s metadata=%s",
-        generation_id,
-        _loggable_metadata(result.metadata),
-    )
+        catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
+        if intent is None:
+            try:
+                if llm_v2_ready:
+                    # V2: parça çözümleyicisi YOK. Havuz katalogtan okunuyor, uydurma
+                    # parça adı diye bir kategori kalmıyor (V2 spec §7 düzeltmesi).
+                    assert picker is not None
+                    result = await run_llm_pipeline_v2(
+                        picker,
+                        catalog,
+                        curator or _NoCurator(),
+                        prompt=payload.prompt,
+                        profile=build_taste_profile(stored),
+                        cache=artist_cache,
+                    )
+                else:
+                    # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
+                    # yalnızca o kontrol geçtiğinde None kalıyor.
+                    assert generator is not None
+                    result = await run_llm_pipeline(
+                        generator,
+                        TrackResolver(catalog, matches),
+                        catalog,
+                        prompt=payload.prompt,
+                        profile=build_taste_profile(stored),
+                    )
+            except PlaylistGenerationFailed as exc:
+                # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
+                raise HTTPException(
+                    status.HTTP_502_BAD_GATEWAY,
+                    detail="Playlist üretilemedi, tekrar dener misin?",
+                ) from exc
+        else:
+            # Etiket zenginleştirme yalnızca skorlama yoluna özgü: LLM yolu sanatçı
+            # etiketlerine hiç bakmıyor (spec §2), burada koşarsa sonucu atılan bir
+            # Wikidata ağ turu olurdu (gecikme tavanını boşuna kötüleştirir).
+            refs = collect_artist_refs(stored, PROVIDER)
+            artist_ids = [ref.provider_artist_id for ref in refs]
+            tags_by_artist = await artists_repo.tags_by_provider_id(PROVIDER, artist_ids)
+            confidence_by_artist = await artists_repo.confidence_by_provider_id(
+                PROVIDER, artist_ids
+            )
 
-    now = datetime.now(UTC)
-    generation = Generation(
-        id=generation_id,
-        status=GenerationStatus.completed,
-        prompt=payload.prompt,
-        created_at=now,
-        completed_at=now,
-        playlist=Playlist(
-            # UUID zorunlu: generated_playlists.id bir UUID kolonu. uuid5 deterministik.
-            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
-            title=payload.prompt[:60],
-            description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
-            items=result.playlist_items,
-        ),
-        parsed_intent=intent,
-        is_stub=False,
-    )
-    return await generations.create(user.id, generation)
+            # Etiketsiz sanatçıları best-effort tamamla: taze hesapta worker'a yetişme şansı
+            # tanımadan üretim yapılırsa prompt'un dokunabileceği etiket kalmıyor (spec §4.4).
+            missing = [ref for ref in refs if ref.provider_artist_id not in tags_by_artist]
+            if missing and wikidata_lookup is not None:
+                resolved = await jit_enrich(missing, artists_repo, lookup=wikidata_lookup)
+                if resolved:
+                    ids = sorted(resolved)
+                    tags_by_artist.update(await artists_repo.tags_by_provider_id(PROVIDER, ids))
+                    confidence_by_artist.update(
+                        await artists_repo.confidence_by_provider_id(PROVIDER, ids)
+                    )
+
+            try:
+                result = await run_pipeline(
+                    catalog,
+                    stored,
+                    tags_by_artist,
+                    confidence_by_artist,
+                    intent,
+                    # Profil dışı aday sanatçıların etiketleri küresel cache'ten, orada da
+                    # yoksa canlı JIT'le tamamlanır.
+                    artists=artists_repo,
+                    lookup=wikidata_lookup,
+                    provider=PROVIDER,
+                )
+            except NoListeningData as exc:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+                ) from exc
+
+        # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
+        # kırılımı ve kısa liste sebebi loga yazılmazsa "sessizce az aday" canlıda hiçbir
+        # sinyal üretmeden aylarca sürebilir. LLM yolunda da aynı sözlük geliyor
+        # (istenen/dönen/çözülen/kısa_kaldı/tanıdık/tanıdık_oranı), whitelist ortak.
+        logger.info(
+            "Üretim tamamlandı: generation_id=%s metadata=%s",
+            generation_id,
+            _loggable_metadata(result.metadata),
+        )
+
+        now = datetime.now(UTC)
+        generation = Generation(
+            id=generation_id,
+            status=GenerationStatus.completed,
+            prompt=payload.prompt,
+            created_at=now,
+            completed_at=now,
+            playlist=Playlist(
+                # UUID zorunlu: generated_playlists.id bir UUID kolonu. uuid5 deterministik.
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
+                title=payload.prompt[:60],
+                description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
+                items=result.playlist_items,
+            ),
+            parsed_intent=intent,
+            is_stub=False,
+        )
+        created = await generations.create(user.id, generation)
+    except BaseException:
+        # `Exception` değil `BaseException`: iptal edilen istek (asyncio.CancelledError
+        # dahil -- mobilde kullanıcı ekrandan çıkınca bu oluyor) de krediyi yakmamalı.
+        if spent_from is not None:
+            await credits.refund(user.id, generation_id=generation_id, bucket=spent_from)
+        raise
+
+    if spent_from is not None:
+        await credits.settle(user.id, generation_id=generation_id, bucket=spent_from)
+    return created
 
 
 @router.get("", response_model=list[Generation])
