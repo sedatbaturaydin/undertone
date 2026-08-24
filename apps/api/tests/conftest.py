@@ -5,6 +5,7 @@ import os
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 # `app.main` import edildiği anda lifespan'in okuduğu ayarlar `lru_cache`'e giriyor;
 # bu yüzden bayrak import'lardan ÖNCE veriliyor. Aksi halde .env'inde
@@ -347,6 +348,78 @@ def _fresh_generation_limiter() -> None:
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 
+def _database_name(url: str) -> str:
+    """URL'deki veritabanı adı (`postgresql+asyncpg://u:p@host:5432/undertone` -> `undertone`)."""
+    return urlsplit(url).path.lstrip("/").split("?")[0]
+
+
+def _target(url: str) -> tuple[str, int | None, str]:
+    """Karşılaştırma anahtarı: (host, port, db adı).
+
+    Ham string eşitliği YETMEZ: aynı veritabanına `postgresql://` ve
+    `postgresql+asyncpg://` ile, ya da farklı kullanıcı/parola ile işaret eden iki
+    URL karakter karakter farklıdır ama AYNI dosyaları siler.
+    """
+    parts = urlsplit(url)
+    return (parts.hostname or "", parts.port, _database_name(url))
+
+
+def _refuse_destructive_database(url: str) -> None:
+    """Test veritabanı gerçekten bir TEST veritabanı mı -- değilse `pytest.fail`.
+
+    Bu fixture veritabanını `alembic downgrade base` ile BOŞALTIYOR (ve
+    `tests/sql/test_credits_concurrency.py` `users`'ı TRUNCATE ediyor). Bu projeden
+    erişilebilen tek Postgres, geliştirme veritabanının kendisi: `TEST_DATABASE_URL`
+    yanlışlıkla ona ayarlanırsa (kopyala-yapıştır, `.env`den export, CI'da tek
+    değişkenin unutulması) bütün geliştirme verisi -- kullanıcılar, üretimler,
+    22 bin satırlık sanatçı metadata cache'i, kredi ledger'ı dahil -- geri
+    dönüşsüz gider. Yıkıcı adımdan ÖNCE, tek değişkenlik uzaklıktaki bu kazayı
+    ismiyle reddediyoruz.
+
+    İki kural: (1) `DATABASE_URL` ile aynı hedefi (host+port+db adı) göstermeyecek;
+    (2) veritabanı adı `test` işaretini taşıyacak. İkincisi olmadan birincisi tek
+    başına yetersiz: geliştirme makinesinde `DATABASE_URL` env'de hiç tanımlı
+    olmayabilir (`.env` dosyasından okunuyor) ve karşılaştırılacak bir şey kalmaz.
+    """
+    database = _database_name(url)
+    if not database:
+        pytest.fail(
+            "TEST_DATABASE_URL bir veritabanı adı içermiyor; şema sıfırlanacağı için "
+            "hedefin ne olduğu belirsizken devam edilmiyor.",
+            pytrace=False,
+        )
+
+    dev_url = os.environ.get("DATABASE_URL") or _settings_database_url()
+    if dev_url and _target(dev_url) == _target(url):
+        pytest.fail(
+            "TEST_DATABASE_URL, DATABASE_URL ile AYNI veritabanını gösteriyor "
+            f"({database}). Bu fixture `alembic downgrade base` çalıştırıyor -- "
+            "devam edilseydi geliştirme veritabanı silinirdi. Ayrı bir test "
+            "veritabanı kur (adında 'test' geçmeli) ve TEST_DATABASE_URL'i ona ayarla.",
+            pytrace=False,
+        )
+
+    if "test" not in database.lower():
+        pytest.fail(
+            f"TEST_DATABASE_URL'in veritabanı adı ({database}) 'test' işareti "
+            "taşımıyor. Bu fixture `alembic downgrade base` ile şemayı SİLİYOR; "
+            "adı test olduğu doğrulanamayan bir veritabanında çalıştırmıyoruz.",
+            pytrace=False,
+        )
+
+
+def _settings_database_url() -> str | None:
+    """`.env`den okunan `DATABASE_URL` (env'de export edilmemiş olabilir).
+
+    Ayarların okunması başarısız olursa karşılaştırma sessizce atlanıyor: bu
+    yalnızca ikinci savunma hattı, `test` adı kuralı her hâlükârda uygulanıyor.
+    """
+    try:
+        return Settings().database_url  # type: ignore[call-arg]
+    except Exception:  # noqa: BLE001 -- eksik/bozuk .env burada testi düşürmemeli
+        return None
+
+
 @pytest.fixture(scope="session")
 def _migrated_database() -> Iterator[str]:
     """Alembic migration'larını test veritabanına uygular.
@@ -361,6 +434,9 @@ def _migrated_database() -> Iterator[str]:
     şemayı iki kez sıfırlayan iki oturum fixture'ı birbirini bozardı.
     """
     assert TEST_DATABASE_URL is not None
+    # Yıkıcı adımdan (downgrade base) ÖNCE: hedef gerçekten bir test veritabanı mı.
+    _refuse_destructive_database(TEST_DATABASE_URL)
+
     from alembic import command
     from alembic.config import Config
 
