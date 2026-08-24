@@ -6,11 +6,15 @@ Bu yüzden bu test gerçek veritabanı istiyor (TEST_DATABASE_URL) -- diğer SQL
 entegrasyon testleriyle aynı `requires_db` deseni, bkz. tests/test_repositories.py.
 
 İkinci dosya-amacı: `SqlCreditRepository.stale_spends`'in `NOT IN` alt sorgusu hiçbir
-yerde test edilmiyordu. Alt sorgudaki `generation_id IS NOT NULL` filtresi kaldırılırsa
-(gerçek ledger'da welcome/monthly gibi `generation_id IS NULL` satırlar HER ZAMAN var),
-`NOT IN` bir NULL'a çarpıp UNKNOWN döner ve bayat harcamalar SESSİZCE hiç eşleşmez --
-kullanıcı çökmüş bir üretim için kredisini temelli kaybeder. Bu regresyonu yakalamak
-için test kasıtlı olarak `generation_id IS NULL` bir satır (welcome) da ekliyor.
+yerde test edilmiyordu. Alt sorgu ÖNCE `kind IN ('settle', 'refund')` ile filtreliyor,
+SONRA `generation_id IS NOT NULL` ile. Yani bir `welcome`/`monthly` gibi kapanış-dışı
+bir `kind`in `generation_id`si NULL olsa da `kind` filtresi onu zaten alt sorgudan
+düşürür -- `.is_not(None)` koruması yalnızca `settle`/`refund` KİNDİNDE `generation_id`
+NULL olduğunda devreye girer. `CreditService` normal akışta böyle bir satır hiç
+üretmiyor (her `settle`/`refund` çağrısı bir `generation_id` taşıyor), ama şema bunu
+engellemiyor (`generation_id` nullable, hiçbir CHECK `kind`e bağlamıyor). Bu yüzden
+gerçek riski tetiklemek için ikinci test böyle bir satırı REPOSİTORY üzerinden
+DOĞRUDAN yazıyor -- servisin asla üretmediği ama şemanın izin verdiği durumu.
 """
 
 from __future__ import annotations
@@ -126,16 +130,14 @@ async def test_parallel_spends_with_one_credit_let_exactly_one_through(
 # --- `stale_spends`: NOT IN alt sorgusu ------------------------------------------
 
 
-async def test_stale_spends_excludes_settled_refunded_and_ignores_null_generation_rows(
+async def test_stale_spends_excludes_settled_and_refunded_spends(
     sessionmaker: async_sessionmaker[AsyncSession], seeded_user_id: str
 ) -> None:
-    """`stale_spends`, kapanmamış (`settle`/`refund` görmemiş) `spend` satırlarını
-    döner. Ledger'da HER ZAMAN `generation_id IS NULL` satırlar da var (welcome/
-    monthly/expire/grant); bu test kasıtlı olarak bir tane ekliyor çünkü asıl risk
-    şu: alt sorgudaki `generation_id.is_not(None)` filtresi kaldırılırsa `NOT IN`
-    bu NULL'a çarpıp UNKNOWN döner ve fonksiyon HİÇBİR satır döndürmez -- yani bu
-    test, filtre kaldırılırsa aşağıdaki "kapanmamış satır dönmeli" iddiasıyla
-    yakalar (boş liste döner, assert patlar).
+    """Normal (gerçekçi) kapanış durumu: her `settle`/`refund` kendi `generation_id`sini
+    taşıyor -- `CreditService`nin ürettiği TEK biçim bu. Bu test yalnızca `kind IN
+    ('settle','refund')` eşleşmesinin ve `generation_id` karşılaştırmasının doğru
+    çalıştığını kanıtlıyor; `.is_not(None)` korumasını HİÇ tetiklemiyor (bu dosyadaki
+    ikinci teste bırakıldı) çünkü burada hiçbir satırın `generation_id`si NULL değil.
     """
     stale_id = str(uuid.uuid4())
     settled_id = str(uuid.uuid4())
@@ -143,16 +145,6 @@ async def test_stale_spends_excludes_settled_refunded_and_ignores_null_generatio
 
     async with sessionmaker() as session:
         repo = SqlCreditRepository(session)
-
-        # Gerçek ledger'da her zaman bulunan, generation_id'siz bir satır (welcome
-        # kredisi). Bu satır olmadan da doğru kod geçer -- amacı NULL'ı sahneye
-        # sokmak, yani regresyonu (`.is_not(None)` filtresinin kaldırılması) test
-        # eden şey tam olarak bu satırın VARLIĞI.
-        await repo.insert_entry(
-            LedgerEntry(
-                user_id=seeded_user_id, delta=1, bucket=Bucket.paid, kind=LedgerKind.welcome
-            )
-        )
 
         # Kapanmamış harcama: settle/refund YOK -- bayat sayılmalı.
         await repo.insert_entry(
@@ -212,8 +204,8 @@ async def test_stale_spends_excludes_settled_refunded_and_ignores_null_generatio
         stale = await repo.stale_spends(seeded_user_id, older_than=far_future)
 
     assert stale == [(stale_id, Bucket.free)], (
-        "yalnızca kapanmamış harcama dönmeli; NULL generation_id'li welcome satırı "
-        "veya settle/refund ile kapanmış satırlar NOT IN'i bozmamalı"
+        "yalnızca kapanmamış harcama dönmeli; settle/refund ile kapanmış satırlar "
+        "sonuca girmemeli"
     )
 
     async with sessionmaker() as session:
@@ -224,3 +216,74 @@ async def test_stale_spends_excludes_settled_refunded_and_ignores_null_generatio
         # implementasyonu da geçirirdi.
         far_past = datetime(2000, 1, 1, tzinfo=UTC)
         assert await repo.stale_spends(seeded_user_id, older_than=far_past) == []
+
+
+async def test_stale_spends_is_not_blinded_by_a_null_generation_id_closing_row(
+    sessionmaker: async_sessionmaker[AsyncSession], seeded_user_id: str
+) -> None:
+    """Asıl regresyon senaryosu: ledger'da `generation_id`si NULL olan bir `refund`
+    satırı VARKEN, ayrıca kapanmamış bir `spend` de var. `CreditService` böyle bir
+    `refund` satırı hiç yazmaz (her zaman bir `generation_id` verir) ama şema bunu
+    engellemiyor -- bu yüzden satır burada `SqlCreditRepository.insert_entry` ile
+    DOĞRUDAN yazılıyor, servisi bypass ederek.
+
+    Mekanik (app/repositories/sql.py, SqlCreditRepository.stale_spends):
+
+        closed = SELECT generation_id FROM credit_ledger
+                 WHERE kind IN ('settle', 'refund') AND generation_id IS NOT NULL
+
+    KORUMA VARKEN: ledger'da kind='refund' olan tek satır bu NULL satır; kind IN
+    (...) onu seçer ama generation_id IS NOT NULL onu hemen eler. Sonuç: closed BOŞ
+    küme. Dış sorgudaki "generation_id NOT IN (closed)" boş kümeye karşı HER ZAMAN
+    TRUE'dur (karşılaştırılacak hiçbir değer yok) -- yani kapanmamış spend normal
+    şekilde döner: stale_spends(...) == [(hazard_id, Bucket.free)].
+
+    KORUMA (is_not(None)) KALDIRILSA: closed artık generation_id IS NOT NULL
+    filtresiz, yani NULL'ın kendisini içerir: closed = {NULL}. SQL'in üç değerli
+    mantığında "x NOT IN (NULL)", x'in değeri ne olursa olsun UNKNOWN'dur (x <> NULL
+    hiçbir zaman TRUE/FALSE değil, hep UNKNOWN) -- bir WHERE yalnızca TRUE olan
+    satırları tutar, UNKNOWN'ı da FALSE gibi atar. Sonuç: dış sorgu HİÇBİR satır
+    döndürmez, stale_spends(...) == [] olur -- kapanmamış spend bile artık görünmez.
+    Bu yüzden bu testin assert'i koruma kaldırılırsa [(hazard_id, Bucket.free)] == []
+    karşılaştırmasında FAIL eder; koruma yerindeyken PASS eder.
+    """
+    hazard_id = str(uuid.uuid4())
+
+    async with sessionmaker() as session:
+        repo = SqlCreditRepository(session)
+
+        # Kapanmamış harcama -- closed boşken normal şekilde dönmesi gereken satır.
+        await repo.insert_entry(
+            LedgerEntry(
+                user_id=seeded_user_id,
+                delta=-1,
+                bucket=Bucket.free,
+                kind=LedgerKind.spend,
+                generation_id=hazard_id,
+            )
+        )
+
+        # Şemanın izin verdiği ama servisin asla üretmediği satır: kind='refund',
+        # generation_id=None. Repository'yi doğrudan çağırıyoruz çünkü
+        # `CreditService.refund` her zaman bir generation_id ister -- bu satırı
+        # servis üzerinden üretmenin bir yolu yok, tam da bunun neden şema
+        # seviyesinde (CHECK constraint yok) engellenmediğinin kanıtı.
+        await repo.insert_entry(
+            LedgerEntry(
+                user_id=seeded_user_id,
+                delta=0,
+                bucket=Bucket.free,
+                kind=LedgerKind.refund,
+                generation_id=None,
+            )
+        )
+        await repo.commit()
+
+        far_future = datetime(2100, 1, 1, tzinfo=UTC)
+        stale = await repo.stale_spends(seeded_user_id, older_than=far_future)
+
+    assert stale == [(hazard_id, Bucket.free)], (
+        "NULL generation_id'li bir settle/refund satırı ledger'da dururken bile "
+        "kapanmamış harcama dönmeli -- boş liste dönmesi .is_not(None) korumasının "
+        "kaldırıldığının işareti olurdu"
+    )
