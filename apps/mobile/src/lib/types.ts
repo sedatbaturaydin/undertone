@@ -161,3 +161,18 @@ export interface PlaylistExportResult {
 export interface PlaylistExportInput {
   public?: boolean;
 }
+
+export interface CreditBalance {
+  free_balance: number;
+  paid_balance: number;
+  total: number;
+  next_refresh_at: string;
+}
+
+/** `POST /generations` 402 gövdesi (backend `detail` alanında gönderiyor). */
+export interface InsufficientCreditsDetail {
+  code: 'insufficient_credits';
+  free_balance: number;
+  paid_balance: number;
+  next_refresh_at: string;
+}
