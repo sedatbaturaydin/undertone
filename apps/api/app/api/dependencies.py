@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends
@@ -16,6 +17,7 @@ from app.db.session import get_sessionmaker
 from app.repositories.memory import (
     InMemoryArtistMetadataRepository,
     InMemoryCatalogMatchRepository,
+    InMemoryCreditRepository,
     InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
@@ -36,6 +38,7 @@ from app.repositories.protocols import (
 from app.repositories.sql import (
     SqlArtistMetadataRepository,
     SqlCatalogMatchRepository,
+    SqlCreditRepository,
     SqlEnrichmentJobRepository,
     SqlGenerationRepository,
     SqlListeningSnapshotRepository,
@@ -45,6 +48,7 @@ from app.repositories.sql import (
 )
 from app.schemas.user import User
 from app.services.auth.admin import SupabaseAdminClient
+from app.services.credits import CreditService
 from app.services.generation.catalog_pool import ArtistTrackCache
 from app.services.llm.openai import (
     OpenAIArtistPicker,
@@ -85,6 +89,10 @@ _memory_catalog_matches = InMemoryCatalogMatchRepository()
 # Playlist deposu üretim deposunun üzerinde duruyor ve **aynı** örneği görmek zorunda:
 # ayrı bir örnek olsa bellek içi modda export "playlist bulunamadı" derdi.
 _memory_playlists = InMemoryPlaylistRepository(_memory_generations)
+# Kredi deposu da süreç ömürlü: bakiye istekler arasında korunmalı (diğerleriyle aynı
+# gerekçe). Kullanıcı başına `asyncio.Lock` içerdiğinden test ortamında TEK bir örneği
+# testler arası paylaşmak yerine `conftest.py` her testte taze bir tane enjekte ediyor.
+_memory_credits = InMemoryCreditRepository()
 
 # V2 havuzunun sanatçı arama cache'i. Süreç seviyesinde ve kullanıcıdan bağımsız:
 # sanatçı kataloğu herkes için aynı, ve asıl kazanç ÜRETİMLER ARASI tekrar
@@ -369,3 +377,29 @@ def get_artist_track_cache() -> ArtistTrackCache:
 
 
 ArtistTrackCacheDep = Annotated[ArtistTrackCache, Depends(get_artist_track_cache)]
+
+
+async def get_credit_service(settings: SettingsDep) -> AsyncIterator[CreditService]:
+    def now() -> datetime:
+        return datetime.now(UTC)
+
+    if not settings.has_database:
+        yield CreditService(
+            _memory_credits,
+            welcome_amount=settings.credits_welcome_amount,
+            monthly_amount=settings.credits_monthly_amount,
+            now=now,
+        )
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield CreditService(
+            SqlCreditRepository(session),
+            welcome_amount=settings.credits_welcome_amount,
+            monthly_amount=settings.credits_monthly_amount,
+            now=now,
+        )
+
+
+CreditServiceDep = Annotated[CreditService, Depends(get_credit_service)]

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 # `app.main` import edildiği anda lifespan'in okuduğu ayarlar `lru_cache`'e giriyor;
 # bu yüzden bayrak import'lardan ÖNCE veriliyor. Aksi halde .env'inde
@@ -27,6 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.api.dependencies import (  # noqa: E402
     get_artist_metadata_repository,
     get_catalog_match_repository,
+    get_credit_service,
     get_enrichment_job_repository,
     get_generation_repository,
     get_listening_repository,
@@ -39,6 +41,7 @@ from app.main import app  # noqa: E402
 from app.repositories.memory import (  # noqa: E402
     InMemoryArtistMetadataRepository,
     InMemoryCatalogMatchRepository,
+    InMemoryCreditRepository,
     InMemoryEnrichmentJobRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
@@ -46,6 +49,7 @@ from app.repositories.memory import (  # noqa: E402
     InMemoryStreamingConnectionRepository,
     InMemoryUserRepository,
 )
+from app.services.credits import CreditService  # noqa: E402
 
 # Supabase her zaman UUID formatında `sub` üretir; testler de bunu taklit ediyor çünkü
 # users.id bir UUID kolonu ve get_current_user formatı doğruluyor.
@@ -116,6 +120,20 @@ def client(
     app.dependency_overrides[get_enrichment_job_repository] = lambda: jobs
     app.dependency_overrides[get_playlist_repository] = lambda: playlists
     app.dependency_overrides[get_catalog_match_repository] = lambda: catalog_matches
+    # Taze depo + taze CreditService, her testte: gerçek `get_credit_service`'in bellek içi
+    # yolu modül seviyesi bir singleton kullanıyor ve bu dosyadaki her test aynı
+    # TEST_USER_ID'yi paylaşıyor, o yüzden paylaşılan bir depo bakiyeyi testler arasında
+    # sızdırır ve sonuç test SIRASINA bağlı hâle gelir (`_fresh_generation_limiter` ile
+    # aynı sınıf hata). İkinci gerekçe: `asyncio.Lock` ilk kullanıldığı event loop'a
+    # bağlanıyor; depo testler arasında paylaşılsa her testin kendi event loop'unda
+    # "bound to a different event loop" hatası alınır.
+    credits = CreditService(
+        InMemoryCreditRepository(),
+        welcome_amount=test_settings.credits_welcome_amount,
+        monthly_amount=test_settings.credits_monthly_amount,
+        now=lambda: datetime.now(UTC),
+    )
+    app.dependency_overrides[get_credit_service] = lambda: credits
     yield TestClient(app)
     app.dependency_overrides.clear()
 
