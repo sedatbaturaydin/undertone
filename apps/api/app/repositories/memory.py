@@ -557,6 +557,25 @@ class InMemorySweepStateRepository:
         self._state = state
 
 
+@dataclass
+class _CreditJournal:
+    """Bir task'ın sürmekte olan transaction'ında değiştirdiklerinin kaydı.
+
+    `rollback()`'un tam olarak NEYİ geri alacağını bilmesi için gerekli: `_entries`
+    ve `_accounts` süreç genelinde PAYLAŞILAN durum, farklı kullanıcılar üzerinde
+    çalışan task'lar gerçekten eşzamanlı ilerleyebiliyor. Pozisyona/anlık görüntüye
+    dayalı bir geri alma (uzunluğa kırpma, tüm dict'i değiştirme) başka bir task'ın
+    bu sırada COMMIT ETTİĞİ değişikliği de silerdi — bu yüzden defter, SADECE bu
+    task'ın dokunduğu satır/hesapları kimlikle (identity) tutuyor.
+    """
+
+    # Bu task'ın `insert_entry` ile eklediği (entry, created_at) tuple'ları --
+    # AYNI nesneler, `_entries`'e eklenenlerle. rollback bunları kimlikle siler.
+    entries: list[tuple[LedgerEntry, datetime]] = field(default_factory=list)
+    # user_id -> bu task o kullanıcıya dokunmadan ÖNCEKİ değer (hesap yoksa None).
+    accounts: dict[str, AccountRow | None] = field(default_factory=dict)
+
+
 class InMemoryCreditRepository:
     """Veritabanısız kurulum için kredi deposu.
 
@@ -574,13 +593,34 @@ class InMemoryCreditRepository:
         # ortak durumu — sahiplik burada tutulmazsa bir isteğin `commit()`'i
         # başka bir isteğin kilidini serbest bırakır.
         self._held: dict[str, asyncio.Task[object]] = {}
-        # task -> (transaction başındaki entry sayısı, accounts'un o andaki kopyası).
-        # `rollback()`'un döneceği nokta. `commit()`/`rollback()` temizler ki aynı
-        # task'ta sonraki transaction temiz bir anlık görüntüyle başlasın.
-        self._tx_snapshot: dict[asyncio.Task[object], tuple[int, dict[str, AccountRow]]] = {}
+        # task -> bu task'ın transaction'ında değiştirdiklerinin kimlik bazlı kaydı.
+        # `commit()`/`rollback()` temizler ki aynı task'ta sonraki transaction
+        # taze bir defterle başlasın.
+        self._journal: dict[asyncio.Task[object], _CreditJournal] = {}
 
     def _lock_for(self, user_id: str) -> asyncio.Lock:
         return self._locks.setdefault(user_id, asyncio.Lock())
+
+    def _require_task(self) -> asyncio.Task[object]:
+        # Sahiplik anahtarı task olduğundan bir task içinde çağrılması gerekiyor
+        # -- yoksa hangi "çağıranın" kilidi/defteri tuttuğu tanımsız kalır.
+        current = asyncio.current_task()
+        if current is None:
+            raise RuntimeError(
+                "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
+            )
+        return current
+
+    def _journal_for(self, task: asyncio.Task[object]) -> _CreditJournal:
+        return self._journal.setdefault(task, _CreditJournal())
+
+    def _record_previous(self, journal: _CreditJournal, user_id: str) -> None:
+        # Bu task'ın bu kullanıcıya İLK dokunuşu -- sonraki dokunuşlar (aynı
+        # transaction içinde ikinci bir update_balances gibi) orijinal
+        # transaction-öncesi değeri EZMEMELİ, yoksa rollback yalnızca son adımı
+        # geri alırdı.
+        if user_id not in journal.accounts:
+            journal.accounts[user_id] = self._accounts.get(user_id)
 
     async def _acquire(self, user_id: str) -> None:
         # `SELECT ... FOR UPDATE` aynı transaction (=aynı task) içinde tekrar
@@ -588,21 +628,8 @@ class InMemoryCreditRepository:
         # ikinci kez acquire ederse kendi kendisiyle kilitlenir (Task 5'in servis
         # katmanı hesap-açma yardımcısına birden çok giriş noktasından ulaşıyor).
         # Bu yüzden kilidi task bazında sahiplendiriyoruz: aynı task zaten
-        # tutuyorsa yeniden acquire etmiyoruz. Sahiplik anahtarı task olduğundan
-        # bir task içinde çağrılması gerekiyor -- yoksa hangi "çağıranın" kilidi
-        # tuttuğu tanımsız kalır.
-        current = asyncio.current_task()
-        if current is None:
-            raise RuntimeError(
-                "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
-            )
-        if current not in self._tx_snapshot:
-            # Bu task için transaction'ın BAŞI -- rollback()'un geri saracağı nokta.
-            # Kasıtlı olarak sadece burada, yalnızca bu task'ın ilk `_acquire`
-            # çağrısında alınıyor: aynı task içinde ikinci kullanıcı için ya da
-            # reentrant bir çağrıda GÜNCELLENMİYOR, yoksa rollback yalnızca son
-            # kilide kadar geri sarardı, transaction'ın gerçek başlangıcına değil.
-            self._tx_snapshot[current] = (len(self._entries), dict(self._accounts))
+        # tutuyorsa yeniden acquire etmiyoruz.
+        current = self._require_task()
         if self._held.get(user_id) is current:
             return
         lock = self._lock_for(user_id)
@@ -618,6 +645,8 @@ class InMemoryCreditRepository:
         # çağırıyor, burası da aynısını yapmalı ki iki implementasyon aynı
         # garantiyi versin.
         await self._acquire(user_id)
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
         existing = self._accounts.get(user_id)
         if existing is not None:
             return existing
@@ -628,7 +657,11 @@ class InMemoryCreditRepository:
     async def insert_entry(self, entry: LedgerEntry) -> bool:
         if self._conflicts(entry):
             return False
-        self._entries.append((entry, datetime.now(UTC)))
+        record = (entry, datetime.now(UTC))
+        self._entries.append(record)
+        # AYNI tuple nesnesi deftere de ekleniyor: rollback bunu pozisyonla değil
+        # kimlikle (`id()`) bulup silecek.
+        self._journal_for(self._require_task()).entries.append(record)
         return True
 
     def _conflicts(self, entry: LedgerEntry) -> bool:
@@ -679,13 +712,17 @@ class InMemoryCreditRepository:
     async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
         if free < 0 or paid < 0:
             raise ValueError("negatif bakiye")
-        current = self._accounts[user_id]
+        current = self._accounts[user_id]  # yoksa KeyError (bir LookupError)
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
         self._accounts[user_id] = AccountRow(
             user_id=user_id, free_balance=free, paid_balance=paid, period_key=current.period_key
         )
 
     async def set_period(self, user_id: str, period_key: str) -> None:
         current = self._accounts[user_id]
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
         self._accounts[user_id] = AccountRow(
             user_id=user_id,
             free_balance=current.free_balance,
@@ -721,11 +758,11 @@ class InMemoryCreditRepository:
         return free, paid
 
     async def commit(self) -> None:
-        # Snapshot'ı at: bu transaction başarıyla bitti, aynı task'ta bir
-        # sonraki transaction kendi anlık görüntüsünü taze alacak.
+        # Defteri at: bu transaction başarıyla bitti, aynı task'ta bir sonraki
+        # transaction kendi taze defteriyle başlayacak.
         current = asyncio.current_task()
         if current is not None:
-            self._tx_snapshot.pop(current, None)
+            self._journal.pop(current, None)
         self._release_own_locks()
 
     async def rollback(self) -> None:
@@ -733,16 +770,28 @@ class InMemoryCreditRepository:
         # UPDATE'lerini gerçekten geri alıyor; burası da aynısını yapmalı --
         # yoksa yarım uygulanmış bir `spend` (ledger satırı yazılmış, bakiye
         # düşülmüş ama commit edilmemiş) kalıcı olur ve `free_balance ==
-        # SUM(delta)` değişmezini bozar. `_entries` ekleme-yalnız olduğundan
-        # kaydedilen uzunluğa kırpmak, `_accounts`'u da alınan kopyayla
-        # değiştirmek transaction başlangıcına dönmeye yetiyor (satırlar frozen
-        # dataclass, kopya taze).
+        # SUM(delta)` değişmezini bozar.
+        #
+        # Geri alma KİMLİKLE yapılıyor, pozisyonla/anlık-görüntüyle DEĞİL: `_entries`
+        # ve `_accounts` süreç genelinde paylaşılan durum ve farklı kullanıcılar
+        # üzerinde çalışan başka task'lar bu sırada gerçekten eşzamanlı commit
+        # edebiliyor. Uzunluğa kırpmak ya da tüm dict'i değiştirmek, aradan geçen
+        # sürede başka bir task'ın COMMIT ETTİĞİ satırı/bakiyeyi de silerdi --
+        # tam olarak "bir task'ın commit'i başka task'ın kilidini bırakması"
+        # hatasının başka bir kılığı.
         current = asyncio.current_task()
-        snapshot = self._tx_snapshot.pop(current, None) if current is not None else None
-        if snapshot is not None:
-            entries_len, accounts = snapshot
-            del self._entries[entries_len:]
-            self._accounts = accounts
+        journal = self._journal.pop(current, None) if current is not None else None
+        if journal is not None:
+            own_entry_ids = {id(record) for record in journal.entries}
+            self._entries = [
+                record for record in self._entries if id(record) not in own_entry_ids
+            ]
+            for user_id, previous in journal.accounts.items():
+                if previous is None:
+                    # Bu task tarafından oluşturulmuştu -- geri al, sil.
+                    self._accounts.pop(user_id, None)
+                else:
+                    self._accounts[user_id] = previous
         self._release_own_locks()
 
     def _release_own_locks(self) -> None:

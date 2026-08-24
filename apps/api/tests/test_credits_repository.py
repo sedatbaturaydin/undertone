@@ -149,6 +149,87 @@ async def test_rollback_restores_ledger_and_balances() -> None:
     await repo.commit()
 
 
+async def test_rollback_for_one_user_does_not_erase_another_users_commit() -> None:
+    """Farklı kullanıcılar farklı kilitlerle GERÇEKTEN eşzamanlı ilerleyebiliyor.
+    Task A `user1` için bir transaction sürdürürken, Task B `user2` için kendi
+    ledger satırını yazıp COMMIT ediyor; ardından Task A kendi transaction'ını
+    ROLLBACK ediyor. Task B'nin commit ettiği veri SAĞ KALMALI -- pozisyona/
+    anlık görüntüye dayalı bir geri alma (eski whole-dict/length yaklaşımı) bu
+    testte FAIL eder, çünkü Task A'nın rollback'i Task B'nin araya sıkışan
+    satırını ve bakiye güncellemesini de silerdi."""
+    repo = InMemoryCreditRepository()
+
+    # Kurulum: iki kullanıcı da welcome krediyle açılıp COMMIT ediliyor.
+    for user_id in ("user1", "user2"):
+        await repo.lock_account(user_id)
+        await repo.create_account(user_id, "2026-08")
+        await repo.insert_entry(
+            LedgerEntry(user_id=user_id, delta=5, bucket=Bucket.free, kind=LedgerKind.welcome)
+        )
+        await repo.update_balances(user_id, free=5, paid=0)
+        await repo.commit()
+
+    order: list[str] = []
+
+    async def task_a_user1() -> None:
+        await repo.lock_account("user1")
+        order.append("A:locked")
+        await repo.insert_entry(
+            LedgerEntry(
+                user_id="user1",
+                delta=-1,
+                bucket=Bucket.free,
+                kind=LedgerKind.spend,
+                generation_id="gen-a",
+            )
+        )
+        await repo.update_balances("user1", free=4, paid=0)
+        # Task B'nin araya girip COMMIT etmesine zaman bırak.
+        await asyncio.sleep(0.05)
+        order.append("A:before_rollback")
+        await repo.rollback()
+
+    async def task_b_user2() -> None:
+        await asyncio.sleep(0.01)
+        await repo.lock_account("user2")
+        order.append("B:locked")
+        await repo.insert_entry(
+            LedgerEntry(
+                user_id="user2",
+                delta=-1,
+                bucket=Bucket.free,
+                kind=LedgerKind.spend,
+                generation_id="gen-b",
+            )
+        )
+        await repo.update_balances("user2", free=4, paid=0)
+        order.append("B:before_commit")
+        await repo.commit()
+
+    t_a = asyncio.create_task(task_a_user1())
+    t_b = asyncio.create_task(task_b_user2())
+    await asyncio.wait_for(asyncio.gather(t_a, t_b), timeout=2.0)
+
+    # B'nin commit'i A'nın rollback'inden ÖNCE gerçekleşmiş olmalı -- aksi halde
+    # bu test iki transaction'ın örtüştüğünü kanıtlamaz.
+    assert order.index("B:before_commit") < order.index("A:before_rollback")
+
+    # user2'nin COMMIT ettiği spend'i ve bakiyesi SAĞ KALMALI.
+    assert await repo.ledger_totals("user2") == (4, 0)
+    account2 = await repo.lock_account("user2")
+    assert account2 is not None
+    assert account2.free_balance == 4
+    await repo.commit()
+
+    # user1'in ROLLBACK edilen spend'i ve bakiyesi transaction öncesine dönmüş
+    # olmalı.
+    assert await repo.ledger_totals("user1") == (5, 0)
+    account1 = await repo.lock_account("user1")
+    assert account1 is not None
+    assert account1.free_balance == 5
+    await repo.commit()
+
+
 async def test_spend_and_settle_coexist_but_duplicate_spend_is_rejected() -> None:
     """Aynı `generation_id` için `spend` + `settle` ikisi de yazılabilmeli
     (farklı `kind`); ama ikinci bir `spend` `uq_credit_ledger_generation`'a çarpar."""
