@@ -33,6 +33,13 @@ def test_next_refresh_at_rolls_over_year() -> None:
     assert next_refresh_at(moment) == datetime(2027, 1, 1, 0, 0, tzinfo=ISTANBUL)
 
 
+def test_next_refresh_at_converts_from_utc_to_local() -> None:
+    # UTC 31 Ağustos 22:00 = 1 Eylül 01:00 İstanbul. Sonraki yenileme 1 Ekim gece yarısı.
+    # Eğer astimezone silinirse bu test başarısız olur (regresyon yakayıcı).
+    moment = datetime(2026, 8, 31, 22, 0, tzinfo=UTC)
+    assert next_refresh_at(moment) == datetime(2026, 10, 1, 0, 0, tzinfo=ISTANBUL)
+
+
 def test_offset_is_fixed_utc_plus_three() -> None:
     # tzdata'ya bağımlı olmadığımızın testi: Türkiye 2016'dan beri kalıcı UTC+3.
     assert ISTANBUL.utcoffset(None) == timedelta(hours=3)
