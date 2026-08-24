@@ -770,6 +770,14 @@ class InMemoryCreditRepository:
                 return entry.generation_id
         return None
 
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        return any(
+            entry.kind is LedgerKind.refund
+            and entry.user_id == user_id
+            and entry.generation_id == generation_id
+            for entry, _ in self._entries
+        )
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         free = sum(
             e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.free

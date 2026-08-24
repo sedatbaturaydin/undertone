@@ -1228,6 +1228,18 @@ class SqlCreditRepository:
         generation_id = (await self.session.execute(statement)).scalar_one_or_none()
         return str(generation_id) if generation_id is not None else None
 
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        statement = (
+            select(CreditLedgerEntry.id)
+            .where(
+                CreditLedgerEntry.user_id == _to_uuid(user_id),
+                CreditLedgerEntry.kind == "refund",
+                CreditLedgerEntry.generation_id == _to_uuid(generation_id),
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(statement)).first() is not None
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         statement = (
             select(CreditLedgerEntry.bucket, func.coalesce(func.sum(CreditLedgerEntry.delta), 0))

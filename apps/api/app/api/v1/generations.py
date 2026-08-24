@@ -218,7 +218,15 @@ async def create_generation(
     wikidata_lookup: WikidataLookupDep,
     matches: CatalogMatchRepoDep,
     credits: CreditServiceDep,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    # `min_length=1`: boş `Idempotency-Key:` başlığı normal bir değer gibi
+    # bağlanırdı -- her zaman boş gönderen bir istemci sonsuza kadar aynı
+    # üretimi "replay" ederdi (kontrolör bulgusu B). `max_length=128`: sütunun
+    # genişliği (`credit_ledger.idempotency_key`, `String(128)`); daha uzunu
+    # sessizce kırpılıp başka bir isteğin anahtarıyla çakışabilirdi. İkisi de
+    # FastAPI/pydantic tarafından otomatik 422'ye çevriliyor.
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)
+    ] = None,
 ) -> Generation:
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -233,19 +241,49 @@ async def create_generation(
     if idempotency_key is not None:
         original_id = await credits.generation_for_idempotency_key(user.id, idempotency_key)
         if original_id is not None:
-            original = await generations.get(user.id, original_id)
-            if original is None:
-                # Orijinal üretim silinmiş (kullanıcı DELETE etmiş). Sessizce
-                # yeniden ücretlendirip hattı yeniden koşturmak "aynı anahtar asla
-                # iki kez ücretlendirmez" sözünü bozar; 500 de yanlış -- bu
-                # beklenen, teşhis edilebilir bir durum. İstemciye açıkça
-                # söylüyoruz: bu anahtarla devam edemez, yeni bir anahtar gerekir.
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT,
-                    detail="Bu Idempotency-Key'in bağlı olduğu üretim artık mevcut değil "
-                    "(silinmiş); yeni bir istek için farklı bir Idempotency-Key kullan",
-                )
-            return original
+            # Kontrolör bulgusu A: `refund` bir satır EKLER, `spend` satırını
+            # SİLMEZ -- yani anahtar hâlâ bu `generation_id`ye çözülür. 502 sonrası
+            # (ya da bayat onarımdan geçmiş) bir harcamayı "silinmiş" sanıp 409
+            # dönmek, kullanıcının HİÇ yapmadığı bir silme işlemini ona fatura
+            # eder ve tam olarak bu bulgunun düzeltmeye çalıştığı kilitlenmeyi
+            # (retry-after-502 asla başarılı olamaz) YENİDEN üretir. Doğrudan
+            # `refund` ile bayat-onarım `refund`u aynı `LedgerKind.refund`ı
+            # yazıyor, `spend_was_refunded` ikisini de kapsıyor.
+            refunded = await credits.spend_was_refunded(user.id, original_id)
+            if not refunded:
+                original = await generations.get(user.id, original_id)
+                if original is None:
+                    # Harcama hâlâ AYAKTA (settle edilmiş ya da henüz kapanmamış)
+                    # ama üretim yok -- gerçekten kullanıcı DELETE etmiş. Sessizce
+                    # yeniden ücretlendirip hattı yeniden koşturmak "aynı anahtar
+                    # asla iki kez ücretlendirmez" sözünü bozar; 500 de yanlış --
+                    # bu beklenen, teşhis edilebilir bir durum. İstemciye açıkça
+                    # söylüyoruz: bu anahtarla devam edemez, yeni bir anahtar
+                    # gerekir.
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        detail="Bu Idempotency-Key'in bağlı olduğu üretim artık mevcut değil "
+                        "(silinmiş); yeni bir istek için farklı bir Idempotency-Key kullan",
+                    )
+                return original
+            # Anahtarın koruyacağı ödenmiş bir sonuç KALMADI -- kredi geri
+            # verildiği an anahtarın görevi bitti. İstek YENİ bir üretim olarak
+            # devam ediyor. `idempotency_key`i `None`a çekiyoruz: `(user_id,
+            # idempotency_key)` UNIQUE olduğu için aynı anahtarla ikinci bir
+            # `spend` satırı YAZILAMAZ, ve bu anahtar zaten bir kez "harcanmış"
+            # -- ikinci kullanımı reddetmek değil, yok saymak doğru olan (aksi
+            # hâlde bu istek IdempotencyKeyConflict'e düşerdi). Destek talebinde
+            # "neden iki kez ücretlendim" sorusuna cevap verilebilsin diye
+            # logluyoruz.
+            logger.info(
+                "Idempotency-Key %r daha önce iade edilmiş bir üretime (generation_id=%s) "
+                "bağlıydı; istek yeni bir üretim olarak ikinci kez ücretlendiriliyor "
+                "(user_id=%s)",
+                idempotency_key,
+                original_id,
+                user.id,
+            )
+            idempotency_key = None
 
     # --- Ucuz korumalar: kredi bloğundan ÖNCE ----------------------------------
     #
@@ -481,6 +519,19 @@ async def create_generation(
             # kaldı" durumunu bu kez iade sırasında yeniden üretirdi. `shield`
             # dıştaki iptali refund'a YANSITMAZ, refund arka planda tamamlanana
             # kadar sürer.
+            #
+            # NOT (kontrolör bulgusu C, bilerek düzeltilmedi -- bu tur bunu kabul
+            # etti): bu ikinci iptal `await asyncio.shield(...)`e bir
+            # `CancelledError` olarak geri döner ve aşağıdaki `except BaseException`
+            # onu YUTAR -- ama `shield`lenen `refund` task'ı burada `await`
+            # EDİLMEDEN arka planda bırakılmış olur. `SqlCreditRepository` altında
+            # bu task'ın kullandığı istek-kapsamlı `AsyncSession` tam o sırada
+            # (endpoint fonksiyonu dönüp `Depends` context manager'ı kapanınca)
+            # elinin altından kapatılabilir. Yani bu ikinci-iptal yolunda "kredi
+            # her zaman yanar" durumu "genelde iade edilir"e düşer -- "garanti
+            # edilir"e DEĞİL. Gerçek bir garanti, iade işini isteğin ömründen
+            # bağımsız bir arka plan kuyruğuna taşımayı gerektirir; bu round'da
+            # kapsam dışı bırakıldı.
             #
             # `except BaseException` (refund'ın kendisi için): iadenin BAŞARISIZ
             # olması (veya ikinci iptalin `shield`in dışına sızması) orijinal

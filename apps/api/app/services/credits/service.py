@@ -110,6 +110,15 @@ class CreditService:
         """
         return await self._repo.generation_id_for_idempotency_key(user_id, idempotency_key)
 
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        """Bu `generation_id`nin `spend`i sonradan `refund` edildi mi (kontrolör
+        bulgusu A). Doğrudan `refund` (başarısız üretim) ile `_repair_stale`
+        (bayat onarım) ikisi de aynı `LedgerKind.refund` satırını yazıyor, bu
+        yüzden tek kontrol ikisini de kapsıyor. Salt okuma, `generation_for_
+        idempotency_key` ile aynı gerekçeyle kilitlemiyor/commit etmiyor.
+        """
+        return await self._repo.spend_was_refunded(user_id, generation_id)
+
     async def spend(
         self, user_id: str, *, generation_id: str, idempotency_key: str | None = None
     ) -> Bucket:

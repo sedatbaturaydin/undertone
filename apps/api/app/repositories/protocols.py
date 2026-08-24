@@ -398,6 +398,22 @@ class CreditRepository(Protocol):
         """
         ...
 
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        """Verilen `generation_id`nin `spend` satırı sonradan `refund` edildi mi.
+
+        Task 7 kontrolör bulgusu A: bir `spend`, ya doğrudan `CreditService.refund`
+        ile (üretim 502/409/vb ile başarısız oldu) ya da `_repair_stale` ile
+        (üretim hiç kapanmadan bayatladı) `refund` satırı alabilir -- ikisi de
+        aynı `LedgerKind.refund` kind'ini yazıyor, o yüzden burası ikisini de
+        tek sorguyla kapsıyor. Bir `Idempotency-Key` REFUNDED bir `spend`e
+        çözülüyorsa bu anahtarın koruyacağı ödenmiş bir sonuç KALMAMIŞTIR --
+        endpoint bunu bir replay olarak değil YENİ bir üretim/ücretlendirme
+        olarak ele almalı (aksi hâlde `generations.get` `None` döner, ki bu
+        `refund` sonrası hep böyledir çünkü üretim hiç `generations.create`'e
+        ulaşmadı, ve istemci "silinmiş" denilerek sonsuza dek kilitlenirdi).
+        """
+        ...
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         """`(free_toplam, paid_toplam)` — invariant testi için."""
         ...

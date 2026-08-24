@@ -271,3 +271,100 @@ def test_idempotency_key_reused_for_a_different_user_is_not_a_replay(
 
     assert second.status_code == 201
     assert second.json()["id"] != first.json()["id"]
+
+
+# --- Kontrolör bulgusu A: retry-after-502 kilitlenmemeli, YENİDEN ücretlendirilmeli -
+
+
+def test_idempotency_key_retry_after_502_is_recharged(
+    client, auth_headers, spotify_ready, credit_repo, monkeypatch
+) -> None:
+    """Eski koda karşı bu test FAIL eder: `refund` bir satır EKLER, `spend`
+    satırını SİLMEZ, yani anahtar hâlâ (artık iade edilmiş) `generation_id`ye
+    çözülürdü ve `generations.get` `None` döndüğü için istemci "silinmiş" 409'una
+    SONSUZA DEK kilitlenirdi -- tam da Task 7 kontrolör bulgusu 2'nin düzeltmeye
+    çalıştığı kilitlenmeyi bu kez replay mantığının kendisi yeniden üretirdi.
+
+    Doğru davranış: ilk deneme 502 ile başarısız olup krediyi iade eder; AYNI
+    Idempotency-Key ile ikinci deneme YENİ bir üretim olarak başarılı olur ve
+    İKİNCİ KEZ ücretlendirilir (anahtarın koruyacağı ödenmiş bir sonuç kalmadı).
+    """
+    from app.api.dependencies import get_artist_picker
+    from app.api.v1 import generations as generations_module
+    from app.main import app
+    from app.schemas.generation import PlaylistItem
+    from app.services.generation.llm_artists import ArtistPick, PickedArtist
+    from app.services.generation.llm_pipeline import LlmPipelineResult
+    from app.services.llm.errors import PlaylistGenerationFailed
+
+    class _Picker:
+        async def pick(self, prompt: str, profile: object, *, count: int) -> ArtistPick:
+            return ArtistPick(artists=[PickedArtist(name="Sanatçı")], plan="yol")
+
+    app.dependency_overrides[get_artist_picker] = lambda: _Picker()
+
+    # İkinci (başarılı) denemede GERÇEK `run_llm_pipeline_v2`'ye delege ETMİYORUZ:
+    # `spotify_ready`'nin sahte kataloğu (`search_tracks` her zaman boş) V2'nin
+    # havuz gereksinimini karşılamaz ve gerçek çağrı yine 502 verirdi -- bu test
+    # kredi/replay mantığını doğruluyor, katalog kalitesini değil.
+    attempt = {"count": 0}
+
+    async def _fail_only_the_first_time(*args, **kwargs):
+        attempt["count"] += 1
+        if attempt["count"] == 1:
+            raise PlaylistGenerationFailed("test: gecici havuz hatasi")
+        return LlmPipelineResult(
+            playlist_items=[
+                PlaylistItem(position=1, track_name="Parça", artist_name="Sanatçı")
+            ],
+            metadata={},
+        )
+
+    monkeypatch.setattr(generations_module, "run_llm_pipeline_v2", _fail_only_the_first_time)
+
+    headers = {**auth_headers, "Idempotency-Key": "retry-sonrasi-anahtar"}
+    try:
+        first = client.post(
+            "/api/v1/generations", json={"prompt": "gece yürüyüşü"}, headers=headers
+        )
+        assert first.status_code == 502
+
+        second = client.post(
+            "/api/v1/generations", json={"prompt": "gece yürüyüşü"}, headers=headers
+        )
+    finally:
+        app.dependency_overrides.pop(get_artist_picker, None)
+
+    assert second.status_code == 201
+
+    spends = [e for e in _entries_for(credit_repo, TEST_USER_ID) if e.kind is LedgerKind.spend]
+    refunds = [e for e in _entries_for(credit_repo, TEST_USER_ID) if e.kind is LedgerKind.refund]
+    assert len(spends) == 2
+    assert len(refunds) == 1
+
+
+# --- Kontrolör bulgusu B: bozuk Idempotency-Key başlığı 4xx'te reddedilmeli --------
+
+
+def test_generation_rejects_empty_idempotency_key(client, auth_headers, spotify_ready) -> None:
+    """Boş `Idempotency-Key:` normal bir değer gibi bağlanıp her zaman aynı
+    üretimi replay ederdi -- istemci sonsuza kadar kilitlenirdi."""
+    res = client.post(
+        "/api/v1/generations",
+        json={"prompt": "gece yürüyüşü"},
+        headers={**auth_headers, "Idempotency-Key": ""},
+    )
+    assert res.status_code == 422
+
+
+def test_generation_rejects_idempotency_key_over_column_width(
+    client, auth_headers, spotify_ready
+) -> None:
+    """`credit_ledger.idempotency_key` `String(128)`; daha uzunu sessizce
+    kırpılırsa başka bir isteğin anahtarıyla çakışabilir."""
+    res = client.post(
+        "/api/v1/generations",
+        json={"prompt": "gece yürüyüşü"},
+        headers={**auth_headers, "Idempotency-Key": "x" * 129},
+    )
+    assert res.status_code == 422

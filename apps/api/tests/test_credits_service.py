@@ -220,6 +220,40 @@ async def test_unsettled_spend_is_refunded_after_ten_minutes(
     assert balance.free_balance == 10
 
 
+async def test_stale_repaired_spend_is_reported_as_refunded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task 7 kontrolör bulgusu A'nın ilişkili deliği: bir harcama `refund()` ile
+    DEĞİL `_repair_stale` ile (süreç harcama ile settle arasında öldü, 10 dk
+    geçti) kapanmış olsa bile `spend_was_refunded` bunu True görmeli.
+
+    `POST /generations`in Idempotency-Key replay kontrolü doğrudan buna dayanıyor:
+    `spend_was_refunded` yanlışlıkla False dönseydi, bayat-onarımdan geçmiş
+    (yani artık var olmayan bir üretime karşılık gelen) bir harcamayı hâlâ
+    "ödenmiş" sanıp üretimi (hiç yaratılmamış bir kaydı) sessizce "replay"
+    etmeye çalışırdı.
+    """
+    repo = InMemoryCreditRepository()
+    service, clock = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)
+    gen = "11111111-2222-3333-4444-555555555555"
+    await service.spend(USER, generation_id=gen, idempotency_key="ayni-anahtar")
+
+    assert await service.spend_was_refunded(USER, gen) is False
+
+    # Bakım (`balance` -> `_open` -> `_repair_stale`) bunu bayat sayıp iade eder
+    # (`_credit` -> `LedgerKind.refund`) -- `refund()` public metodu HİÇ çağrılmadı.
+    clock["now"] = datetime(2026, 8, 24, 12, 11, tzinfo=UTC)
+    await service.balance(USER)
+
+    assert await service.spend_was_refunded(USER, gen) is True
+    # Anahtar hâlâ AYNI generation_id'ye çözülüyor: `refund` bir satır EKLEDİ,
+    # `spend` satırını SİLMEDİ. Endpoint'in replay mantığı tam olarak bunun
+    # üzerine kurulu -- anahtar çözülür AMA `spend_was_refunded` True olduğu
+    # için bu bir replay değil, yeni bir ücretlendirmedir.
+    assert await service.generation_for_idempotency_key(USER, "ayni-anahtar") == gen
+
+
 async def test_grant_adds_to_paid_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
     repo = InMemoryCreditRepository()
     service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
