@@ -1,7 +1,9 @@
 import { API_V1 } from './config';
 import { supabase } from './supabase';
 import type {
+  CreditBalance,
   Generation,
+  InsufficientCreditsDetail,
   ListeningOverview,
   Playlist,
   PlaylistExportInput,
@@ -14,9 +16,15 @@ import type {
 
 class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /**
+   * `detail` alanının ham hâli. 402 gövdesi bir nesne (bakiye + yenileme tarihi);
+   * `message`'a stringify edilseydi arayüz tarihi geri ayrıştırmak zorunda kalırdı.
+   */
+  body: unknown;
+  constructor(status: number, message: string, body?: unknown) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -49,14 +57,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    let detail = res.statusText;
+    let detail: unknown = res.statusText;
     try {
       const body = await res.json();
-      detail = body?.detail ?? detail;
+      detail = body?.detail ?? res.statusText;
     } catch {
       // gövde JSON değil
     }
-    throw new ApiError(res.status, detail);
+    const message = typeof detail === 'string' ? detail : 'İstek başarısız oldu.';
+    throw new ApiError(res.status, message, detail);
   }
 
   if (res.status === 204) return undefined as T;
@@ -99,6 +108,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+
+  getCredits: () => request<CreditBalance>('/credits'),
 };
+
+/**
+ * 402 mı ve gövdesi beklediğimiz şekilde mi?
+ *
+ * Durum koduna değil `code` alanına bakıyoruz: backend başka koşullarda da 402
+ * dönebiliyor, bu yüzden yalnızca durum kodu yeterli bir ayırt edici değil.
+ */
+export function insufficientCredits(error: unknown): InsufficientCreditsDetail | null {
+  if (!(error instanceof ApiError) || error.status !== 402) return null;
+  const body = error.body;
+  if (typeof body !== 'object' || body === null) return null;
+  const detail = body as Partial<InsufficientCreditsDetail>;
+  return detail.code === 'insufficient_credits' ? (detail as InsufficientCreditsDetail) : null;
+}
 
 export { ApiError };

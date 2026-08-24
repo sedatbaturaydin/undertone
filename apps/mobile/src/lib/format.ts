@@ -117,3 +117,26 @@ export function relativeTime(isoDate: string, now: Date = new Date()): string {
 
   return `${Math.floor(months / 12)} yıl önce`;
 }
+
+const MONTHS_TR = [
+  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
+];
+
+/**
+ * `"2026-09-01T00:00:00+03:00"` → `"1 Eylül"`.
+ *
+ * `Intl.DateTimeFormat` yerine elle, `relativeTime` ile aynı gerekçe: Hermes'in
+ * Intl kapsamı platforma göre değişiyor ve eksik olduğunda sessizce İngilizce'ye
+ * düşüyor — "1 September" yazan bir Türkçe arayüz.
+ *
+ * Tarih backend'de UTC+03'e göre üretiliyor; burada yerel saate çevirmiyoruz,
+ * çünkü cihaz başka bir dilimdeyse "1 Eylül" yine doğru gün olmalı.
+ */
+export function nextRefreshLabel(iso: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return null;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  return `${Number(match[3])} ${MONTHS_TR[month - 1]}`;
+}

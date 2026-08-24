@@ -9,11 +9,14 @@ Süreç ömrüyle sınırlıdır: yeniden başlatmada veri kaybolur.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
+from app.repositories.protocols import AccountRow, LedgerEntry
+from app.schemas.credits import Bucket, LedgerKind
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -552,3 +555,294 @@ class InMemorySweepStateRepository:
 
     async def save(self, state: SweepState) -> None:
         self._state = state
+
+
+@dataclass
+class _CreditJournal:
+    """Bir task'ın sürmekte olan transaction'ında değiştirdiklerinin kaydı.
+
+    `rollback()`'un tam olarak NEYİ geri alacağını bilmesi için gerekli: `_entries`
+    ve `_accounts` süreç genelinde PAYLAŞILAN durum, farklı kullanıcılar üzerinde
+    çalışan task'lar gerçekten eşzamanlı ilerleyebiliyor. Pozisyona/anlık görüntüye
+    dayalı bir geri alma (uzunluğa kırpma, tüm dict'i değiştirme) başka bir task'ın
+    bu sırada COMMIT ETTİĞİ değişikliği de silerdi — bu yüzden defter, SADECE bu
+    task'ın dokunduğu satır/hesapları kimlikle (identity) tutuyor.
+    """
+
+    # Bu task'ın `insert_entry` ile eklediği (entry, created_at) tuple'ları --
+    # AYNI nesneler, `_entries`'e eklenenlerle. rollback bunları kimlikle siler.
+    entries: list[tuple[LedgerEntry, datetime]] = field(default_factory=list)
+    # user_id -> bu task o kullanıcıya dokunmadan ÖNCEKİ değer (hesap yoksa None).
+    accounts: dict[str, AccountRow | None] = field(default_factory=dict)
+
+
+class InMemoryCreditRepository:
+    """Veritabanısız kurulum için kredi deposu.
+
+    `asyncio.Lock` gerçek `SELECT ... FOR UPDATE`'in yerine geçmiyor — yalnızca
+    aynı süreçteki eşzamanlılığı serileştiriyor. `FOR UPDATE`'in gerçekten
+    yazıldığını SQL entegrasyon testi kanıtlıyor (tests/sql/test_credits_concurrency.py).
+    """
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, AccountRow] = {}
+        self._entries: list[tuple[LedgerEntry, datetime]] = []
+        self._locks: dict[str, asyncio.Lock] = {}
+        # user_id -> kilidi tutan task. Bu repository süreç genelinde tek bir örnek
+        # olarak yaşıyor (bkz. app/api/dependencies.py), yani `self` isteklerin
+        # ortak durumu — sahiplik burada tutulmazsa bir isteğin `commit()`'i
+        # başka bir isteğin kilidini serbest bırakır.
+        self._held: dict[str, asyncio.Task[object]] = {}
+        # task -> bu task'ın transaction'ında değiştirdiklerinin kimlik bazlı kaydı.
+        # `commit()`/`rollback()` temizler ki aynı task'ta sonraki transaction
+        # taze bir defterle başlasın.
+        self._journal: dict[asyncio.Task[object], _CreditJournal] = {}
+
+    def _lock_for(self, user_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(user_id, asyncio.Lock())
+
+    def _require_task(self) -> asyncio.Task[object]:
+        # Sahiplik anahtarı task olduğundan bir task içinde çağrılması gerekiyor
+        # -- yoksa hangi "çağıranın" kilidi/defteri tuttuğu tanımsız kalır.
+        current = asyncio.current_task()
+        if current is None:
+            raise RuntimeError(
+                "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
+            )
+        return current
+
+    def _journal_for(self, task: asyncio.Task[object]) -> _CreditJournal:
+        return self._journal.setdefault(task, _CreditJournal())
+
+    def _record_previous(self, journal: _CreditJournal, user_id: str) -> None:
+        # Bu task'ın bu kullanıcıya İLK dokunuşu -- sonraki dokunuşlar (aynı
+        # transaction içinde ikinci bir update_balances gibi) orijinal
+        # transaction-öncesi değeri EZMEMELİ, yoksa rollback yalnızca son adımı
+        # geri alırdı.
+        if user_id not in journal.accounts:
+            journal.accounts[user_id] = self._accounts.get(user_id)
+
+    async def _acquire(self, user_id: str) -> None:
+        # `SELECT ... FOR UPDATE` aynı transaction (=aynı task) içinde tekrar
+        # çalıştırılırsa no-op'tur; `asyncio.Lock` reentrant DEĞİL, aynı task
+        # ikinci kez acquire ederse kendi kendisiyle kilitlenir (Task 5'in servis
+        # katmanı hesap-açma yardımcısına birden çok giriş noktasından ulaşıyor).
+        # Bu yüzden kilidi task bazında sahiplendiriyoruz: aynı task zaten
+        # tutuyorsa yeniden acquire etmiyoruz.
+        current = self._require_task()
+        if self._held.get(user_id) is current:
+            return
+        lock = self._lock_for(user_id)
+        await lock.acquire()
+        self._held[user_id] = current
+
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        await self._acquire(user_id)
+        return self._accounts.get(user_id)
+
+    async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        # Protokol "kilitli döner" diyor -- SQL tarafı `lock_account`'ı kendi içinde
+        # çağırıyor, burası da aynısını yapmalı ki iki implementasyon aynı
+        # garantiyi versin.
+        await self._acquire(user_id)
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
+        existing = self._accounts.get(user_id)
+        if existing is not None:
+            return existing
+        row = AccountRow(user_id=user_id, free_balance=0, paid_balance=0, period_key=period_key)
+        self._accounts[user_id] = row
+        return row
+
+    async def insert_entry(self, entry: LedgerEntry) -> bool:
+        if self._conflicts(entry):
+            return False
+        record = (entry, datetime.now(UTC))
+        self._entries.append(record)
+        # AYNI tuple nesnesi deftere de ekleniyor: rollback bunu pozisyonla değil
+        # kimlikle (`id()`) bulup silecek.
+        self._journal_for(self._require_task()).entries.append(record)
+        return True
+
+    def _conflicts(self, entry: LedgerEntry) -> bool:
+        """`app/models/credits.py`'deki dört kısmi UNIQUE index'in bire bir karşılığı.
+
+        Kasıtlı olarak tek bir kontrol yerine dört ayrı, adı index'e karşılık gelen
+        kontrol var: bellek ve SQL yolu birbirinden sapmazsa, bunun tek garantisi bu
+        listenin şemadaki dört index'le satır satır karşılaştırılabilir olması. Sıra
+        da modeldeki `__table_args__` sırasıyla aynı.
+        """
+        for existing, _ in self._entries:
+            # uq_credit_ledger_welcome: (user_id) UNIQUE WHERE kind = 'welcome'
+            if (
+                entry.kind is LedgerKind.welcome
+                and existing.kind is LedgerKind.welcome
+                and existing.user_id == entry.user_id
+            ):
+                return True
+            # uq_credit_ledger_period: (user_id, kind, period_key) UNIQUE
+            # WHERE kind IN ('monthly', 'expire')
+            if (
+                entry.kind in (LedgerKind.monthly, LedgerKind.expire)
+                and existing.kind == entry.kind
+                and existing.user_id == entry.user_id
+                and existing.period_key == entry.period_key
+            ):
+                return True
+            # uq_credit_ledger_generation: (generation_id, kind) UNIQUE
+            # WHERE generation_id IS NOT NULL
+            # Not: user_id'ye bakmaz -- aynı generation_id için `spend` ve `settle`
+            # farklı `kind` olduğundan burada çakışmaz, ikisi de yazılabilmeli.
+            if (
+                entry.generation_id is not None
+                and existing.generation_id == entry.generation_id
+                and existing.kind == entry.kind
+            ):
+                return True
+            # uq_credit_ledger_idempotency: (user_id, idempotency_key) UNIQUE
+            # WHERE idempotency_key IS NOT NULL
+            if (
+                entry.idempotency_key is not None
+                and existing.idempotency_key == entry.idempotency_key
+                and existing.user_id == entry.user_id
+            ):
+                return True
+        return False
+
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
+        if free < 0 or paid < 0:
+            raise ValueError("negatif bakiye")
+        current = self._accounts[user_id]  # yoksa KeyError (bir LookupError)
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
+        self._accounts[user_id] = AccountRow(
+            user_id=user_id, free_balance=free, paid_balance=paid, period_key=current.period_key
+        )
+
+    async def set_period(self, user_id: str, period_key: str) -> None:
+        current = self._accounts[user_id]
+        journal = self._journal_for(self._require_task())
+        self._record_previous(journal, user_id)
+        self._accounts[user_id] = AccountRow(
+            user_id=user_id,
+            free_balance=current.free_balance,
+            paid_balance=current.paid_balance,
+            period_key=period_key,
+        )
+
+    async def stale_spends(
+        self, user_id: str, *, older_than: datetime
+    ) -> list[tuple[str, Bucket]]:
+        # `e.user_id == user_id` SQL tarafındaki `closed` alt sorgusunun aynısı
+        # (bkz. `sql.py`): kapanış satırları yalnızca BU kullanıcının satırlarından
+        # toplanıyor. İki implementasyonun ayrışmaması bu dalda tekrar tekrar
+        # maliyet çıkardı; birinde filtre varken diğerinde olmaması, testleri geçen
+        # ama canlıda başka davranan bir çift üretirdi.
+        settled = {
+            e.generation_id
+            for e, _ in self._entries
+            if e.user_id == user_id and e.kind in (LedgerKind.settle, LedgerKind.refund)
+        }
+        return [
+            (e.generation_id, e.bucket)
+            for e, at in self._entries
+            if e.kind is LedgerKind.spend
+            and e.user_id == user_id
+            and e.generation_id is not None
+            and e.generation_id not in settled
+            and at < older_than
+        ]
+
+    async def spend_bucket(self, user_id: str, generation_id: str) -> Bucket | None:
+        for entry, _ in self._entries:
+            if (
+                entry.kind is LedgerKind.spend
+                and entry.user_id == user_id
+                and entry.generation_id == generation_id
+            ):
+                return entry.bucket
+        return None
+
+    async def generation_id_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        for entry, _ in self._entries:
+            if (
+                entry.kind is LedgerKind.spend
+                and entry.user_id == user_id
+                and entry.idempotency_key == idempotency_key
+            ):
+                return entry.generation_id
+        return None
+
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        return any(
+            entry.kind is LedgerKind.refund
+            and entry.user_id == user_id
+            and entry.generation_id == generation_id
+            for entry, _ in self._entries
+        )
+
+    async def ledger_totals(self, user_id: str) -> tuple[int, int]:
+        free = sum(
+            e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.free
+        )
+        paid = sum(
+            e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.paid
+        )
+        return free, paid
+
+    async def commit(self) -> None:
+        # Defteri at: bu transaction başarıyla bitti, aynı task'ta bir sonraki
+        # transaction kendi taze defteriyle başlayacak.
+        current = asyncio.current_task()
+        if current is not None:
+            self._journal.pop(current, None)
+        self._release_own_locks()
+
+    async def rollback(self) -> None:
+        # SQL tarafı `session.rollback()` ile ledger INSERT'lerini ve bakiye
+        # UPDATE'lerini gerçekten geri alıyor; burası da aynısını yapmalı --
+        # yoksa yarım uygulanmış bir `spend` (ledger satırı yazılmış, bakiye
+        # düşülmüş ama commit edilmemiş) kalıcı olur ve `free_balance ==
+        # SUM(delta)` değişmezini bozar.
+        #
+        # Geri alma KİMLİKLE yapılıyor, pozisyonla/anlık-görüntüyle DEĞİL: `_entries`
+        # ve `_accounts` süreç genelinde paylaşılan durum ve farklı kullanıcılar
+        # üzerinde çalışan başka task'lar bu sırada gerçekten eşzamanlı commit
+        # edebiliyor. Uzunluğa kırpmak ya da tüm dict'i değiştirmek, aradan geçen
+        # sürede başka bir task'ın COMMIT ETTİĞİ satırı/bakiyeyi de silerdi --
+        # tam olarak "bir task'ın commit'i başka task'ın kilidini bırakması"
+        # hatasının başka bir kılığı.
+        current = asyncio.current_task()
+        journal = self._journal.pop(current, None) if current is not None else None
+        if journal is not None:
+            own_entry_ids = {id(record) for record in journal.entries}
+            self._entries = [
+                record for record in self._entries if id(record) not in own_entry_ids
+            ]
+            for user_id, previous in journal.accounts.items():
+                if previous is None:
+                    # Bu task tarafından oluşturulmuştu -- geri al, sil.
+                    self._accounts.pop(user_id, None)
+                else:
+                    self._accounts[user_id] = previous
+        self._release_own_locks()
+
+    def _release_own_locks(self) -> None:
+        # SADECE çağıran task'ın tuttuğu kilitler bırakılır. `self._held` süreç
+        # genelinde paylaşılan durum (bkz. __init__); başka bir task'ın kaydını
+        # silip kilidini bırakmak, o task'ın hâlâ sürmekte olan transaction'ının
+        # karşılıklı dışlamasını (bu sınıfın TEK amacı) geçersiz kılardı.
+        current = asyncio.current_task()
+        owned = [user_id for user_id, holder in self._held.items() if holder is current]
+        for user_id in owned:
+            lock = self._locks.get(user_id)
+            # Reentrant giriş, alttaki `asyncio.Lock.acquire()`i yalnızca İLK
+            # `_acquire` çağrısında çalıştırıyor (bkz. `_acquire`); dolayısıyla task
+            # kaydı kaç kez "kilitlendi" görünse de burada tam olarak bir `release()`
+            # çağrısı doğru: `COMMIT`in, transaction içinde `FOR UPDATE` kaç kez
+            # çalışmış olursa olsun kilidi bir kez ve tamamen bırakması gibi.
+            if lock is not None and lock.locked():
+                lock.release()
+            del self._held[user_id]

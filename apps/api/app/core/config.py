@@ -96,6 +96,15 @@ class Settings(BaseSettings):
     # 4-19 parçalık listeler üretiyor; tek başına seçilmemeli.
     playlist_engine: Literal["llm", "llm_v2", "scoring"] = "llm_v2"
 
+    # --- Kredi sistemi (spec 2026-08-24) ---
+    # Kaçış kapısı: bu özellik hatalı davranırsa BÜTÜN kullanıcıları üründen
+    # kilitler. `false` iken ledger yine yazılır, yalnızca 402 atılmaz — yani
+    # kapatmak veriyi bozmuyor. Global; kullanıcı bazlı muafiyet bilinçli olarak
+    # YOK (production'a sızan bedava kredi kod yolu olmasın, spec §6.2).
+    credits_enforced: bool = True
+    credits_welcome_amount: int = 15
+    credits_monthly_amount: int = 10
+
     # --- Altyapı (opsiyonel) ---
     # Bazı Windows/DNS yapılandırmalarında AF_UNSPEC çözümlemesi AAAA sorgusu zaman
     # aşımına uğrayana kadar (~12 sn) bekliyor ve her dış servis çağrısı bu kadar

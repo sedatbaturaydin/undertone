@@ -6,7 +6,7 @@
  * tek bir eylem bırakmayı gerektiriyor.
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -17,8 +17,10 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { Overline } from '@/components/ui/Overline';
-import { api } from '@/lib/api';
+import { api, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { nextRefreshLabel } from '@/lib/format';
+import { userKey } from '@/lib/query';
 import type { Generation, SpotifyStatus } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -54,7 +56,9 @@ function statusLabel(status: SpotifyStatus | undefined): string {
 
 export default function HomeScreen() {
   const session = useAuth((s) => s.session);
+  const userId = session?.user?.id ?? null;
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { palette } = useTheme();
   const [prompt, setPrompt] = useState('');
   // Gönderilen prompt ayrı tutuluyor: `onSuccess` girdiyi temizliyor ve "Üretiliyor"
@@ -62,7 +66,7 @@ export default function HomeScreen() {
   const [submitted, setSubmitted] = useState('');
 
   const spotify = useQuery({
-    queryKey: ['spotify-status'],
+    queryKey: userKey(userId, 'spotify-status'),
     queryFn: api.spotifyStatus,
     enabled: !!session,
   });
@@ -70,16 +74,31 @@ export default function HomeScreen() {
   // "Üretiliyor" ekranındaki N şarkı cümlesi buradan geliyor ve ekran açılmadan
   // ÖNCE cache'te olması gerekiyor; o yüzden prompt ekranıyla birlikte çekiliyor.
   const overview = useQuery({
-    queryKey: ['listening-overview'],
+    queryKey: userKey(userId, 'listening-overview'),
     queryFn: api.listeningOverview,
     enabled: !!session && spotify.data?.connected === true,
+  });
+
+  const credits = useQuery({
+    queryKey: userKey(userId, 'credits'),
+    queryFn: api.getCredits,
+    enabled: !!session,
   });
 
   const create = useMutation({
     mutationFn: (text: string) => api.createGeneration({ prompt: text }),
     onSuccess: (gen: Generation) => {
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'credits') });
       setPrompt('');
       router.push(`/result/${gen.id}`);
+    },
+    onError: (error) => {
+      // Bakiye önbellekten geliyor: kullanıcı 1 kredi görüp 402 alabilir (başka
+      // cihazdan harcamış olabilir). Sessizce yutulmamalı — neden üretemediğini
+      // bilmeli — ve bakiye gerçekle eşitlenmeli.
+      if (insufficientCredits(error)) {
+        void queryClient.invalidateQueries({ queryKey: userKey(userId, 'credits') });
+      }
     },
   });
 
@@ -95,6 +114,9 @@ export default function HomeScreen() {
   }
 
   const status = spotify.data;
+  const outOfCredits = credits.data !== undefined && credits.data.total < 1;
+  const refreshLabel = credits.data ? nextRefreshLabel(credits.data.next_refresh_at) : null;
+  const creditsErrorDetail = create.isError ? insufficientCredits(create.error) : null;
   const dotColor = !status
     ? palette.textFaint
     : !status.configured
@@ -132,6 +154,10 @@ export default function HomeScreen() {
           Ne hissediyorsun?
         </Text>
 
+        {credits.data ? (
+          <Overline tone="muted">{`${credits.data.total} kredi`}</Overline>
+        ) : null}
+
         <Card elevated>
           <TextInput
             style={[type.bodyL, styles.input, { color: palette.text }]}
@@ -156,23 +182,31 @@ export default function HomeScreen() {
 
         {create.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
-            {`Üretim başarısız: ${String(create.error)}`}
+            {creditsErrorDetail
+              ? `Kredin bitti — ${nextRefreshLabel(creditsErrorDetail.next_refresh_at) ?? 'yenileme tarihinde'} yenilenecek`
+              : `Üretim başarısız: ${String(create.error)}`}
           </Text>
         )}
 
         <View style={styles.cta}>
           <Button
             label="Playlist oluştur"
-            disabled={!prompt.trim()}
+            disabled={!prompt.trim() || outOfCredits || create.isPending}
             onPress={() => {
               const text = prompt.trim();
               setSubmitted(text);
               create.mutate(text);
             }}
           />
-          <Text style={[type.micro, styles.note, { color: palette.textFaint }]}>
-            Son 4 haftalık dinleme geçmişiyle harmanlanır
-          </Text>
+          {outOfCredits && refreshLabel ? (
+            <Text style={[type.small, { color: palette.textMuted }]}>
+              {`Kredin bitti — ${refreshLabel} tarihinde 10 kredi yenilenecek`}
+            </Text>
+          ) : (
+            <Text style={[type.micro, styles.note, { color: palette.textFaint }]}>
+              Son 4 haftalık dinleme geçmişiyle harmanlanır
+            </Text>
+          )}
         </View>
       </ScrollView>
     </View>

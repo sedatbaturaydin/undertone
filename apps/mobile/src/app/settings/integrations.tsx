@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/Button';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { userKey } from '@/lib/query';
 import { connectSpotify, SpotifyCancelledError } from '@/lib/spotify';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space, type ThemeMode } from '@/theme/tokens';
@@ -142,8 +143,12 @@ export default function IntegrationsScreen() {
   const router = useRouter();
   const { palette } = useTheme();
   const signOut = useAuth((s) => s.signOut);
+  const userId = useAuth((s) => s.session?.user?.id ?? null);
 
-  const status = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
+  const status = useQuery({
+    queryKey: userKey(userId, 'spotify-status'),
+    queryFn: api.spotifyStatus,
+  });
 
   /**
    * Çıkış YÖNLENDİRME YAPMAK ZORUNDA: `!session` durumunda `/login`'e atan tek
@@ -166,18 +171,19 @@ export default function IntegrationsScreen() {
   const connect = useMutation({
     mutationFn: connectSpotify,
     onSuccess: (next) => {
-      queryClient.setQueryData(['spotify-status'], next);
-      void queryClient.invalidateQueries({ queryKey: ['listening-overview'] });
+      queryClient.setQueryData(userKey(userId, 'spotify-status'), next);
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'listening-overview') });
     },
   });
 
   const disconnect = useMutation({
     mutationFn: api.spotifyDisconnect,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['spotify-status'] }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: userKey(userId, 'spotify-status') }),
   });
 
   const overview = useQuery({
-    queryKey: ['listening-overview'],
+    queryKey: userKey(userId, 'listening-overview'),
     queryFn: api.listeningOverview,
     enabled: status.data?.connected ?? false,
     // Zenginleştirme arka planda ve MusicBrainz 1 istek/sn ile sınırlı, yani sayaç
@@ -190,7 +196,8 @@ export default function IntegrationsScreen() {
   // force: kullanıcı bilerek bastıysa tazelik korumasına takılmamalı.
   const sync = useMutation({
     mutationFn: () => api.syncSpotify(true),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['listening-overview'] }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: userKey(userId, 'listening-overview') }),
   });
 
   const header = (

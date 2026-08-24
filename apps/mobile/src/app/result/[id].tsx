@@ -28,8 +28,10 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { TrackRow } from '@/components/ui/TrackRow';
-import { api, ApiError } from '@/lib/api';
-import { totalDuration } from '@/lib/format';
+import { api, ApiError, insufficientCredits } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { nextRefreshLabel, totalDuration } from '@/lib/format';
+import { userKey } from '@/lib/query';
 import type { Generation, PlaylistExportResult } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -68,17 +70,21 @@ export default function ResultScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { palette } = useTheme();
+  const userId = useAuth((s) => s.session?.user?.id ?? null);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['generation', id],
+    queryKey: userKey(userId, 'generation', id),
     queryFn: () => api.getGeneration(id),
     enabled: !!id,
   });
 
-  const spotify = useQuery({ queryKey: ['spotify-status'], queryFn: api.spotifyStatus });
+  const spotify = useQuery({
+    queryKey: userKey(userId, 'spotify-status'),
+    queryFn: api.spotifyStatus,
+  });
   const overview = useQuery({
-    queryKey: ['listening-overview'],
+    queryKey: userKey(userId, 'listening-overview'),
     queryFn: api.listeningOverview,
     enabled: spotify.data?.connected === true,
   });
@@ -86,7 +92,7 @@ export default function ResultScreen() {
   const removeMutation = useMutation({
     mutationFn: () => api.deleteGeneration(id as string),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['generations'] });
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'generations') });
       router.replace('/');
     },
   });
@@ -96,19 +102,33 @@ export default function ResultScreen() {
     mutationFn: () => api.exportPlaylistToSpotify(playlistId as string),
     onSuccess: () => {
       // Playlist artık provider_playlist_id taşıyor: düğme "güncelle"ye dönsün.
-      void queryClient.invalidateQueries({ queryKey: ['generation', id] });
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'generation', id) });
     },
   });
 
   // "Yenile" aynı prompt'la YENİ bir üretim başlatır; eski liste arşivde kalır.
+  // Bu ÜCRETLİ bir eylem (1 kredi) -- ana ekrandaki üretimle birebir aynı akış,
+  // bu yüzden hata ve bakiye yönetimi de aynı olmalı (bkz. src/app/index.tsx).
   const regenerate = useMutation({
     mutationFn: (prompt: string) => api.createGeneration({ prompt }),
     onSuccess: (gen: Generation) => {
-      void queryClient.invalidateQueries({ queryKey: ['generations'] });
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'generations') });
+      // Kredi düştü: ana ekranın bakiyesi bayat kalmasın -- kullanıcı geri
+      // döndüğünde harcanmış bir krediyi hâlâ elinde sanmamalı.
+      void queryClient.invalidateQueries({ queryKey: userKey(userId, 'credits') });
       // replace: geri tuşu az önce bakılan eski listeye dönmesin.
       router.replace(`/result/${gen.id}`);
     },
+    onError: (error) => {
+      // 402 SESSİZCE yutulursa kullanıcı "Üretiliyor" ekranını görüp hiçbir
+      // açıklama olmadan aynı playlist'e geri düşüyordu. Bakiye önbellekten
+      // geliyor (başka cihazdan harcanmış olabilir), gerçekle eşitlensin.
+      if (insufficientCredits(error)) {
+        void queryClient.invalidateQueries({ queryKey: userKey(userId, 'credits') });
+      }
+    },
   });
+  const regenerateCreditsError = regenerate.isError ? insufficientCredits(regenerate.error) : null;
 
   if (regenerate.isPending) {
     const counted = overview.data
@@ -233,6 +253,13 @@ export default function ResultScreen() {
         {exportMutation.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
             {exportErrorMessage(exportMutation.error)}
+          </Text>
+        )}
+        {regenerate.isError && (
+          <Text style={[type.small, { color: palette.danger }]}>
+            {regenerateCreditsError
+              ? `Kredin bitti — ${nextRefreshLabel(regenerateCreditsError.next_refresh_at) ?? 'yenileme tarihinde'} yenilenecek`
+              : `Yeniden üretilemedi: ${String(regenerate.error)}`}
           </Text>
         )}
 

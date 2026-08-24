@@ -26,6 +26,7 @@ import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { relativeTime, swatchIndexFor } from '@/lib/format';
+import { userKey } from '@/lib/query';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -49,12 +50,13 @@ function confirmDelete(onConfirm: () => void) {
 
 export default function ArchiveScreen() {
   const session = useAuth((s) => s.session);
+  const userId = session?.user?.id ?? null;
   const router = useRouter();
   const { palette } = useTheme();
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const history = useQuery({
-    queryKey: ['generations'],
+    queryKey: userKey(userId, 'generations'),
     queryFn: api.listGenerations,
     enabled: !!session,
   });

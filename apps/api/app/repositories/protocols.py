@@ -12,9 +12,11 @@ repository imzaları o modele geçecek.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from app.schemas.credits import Bucket, LedgerKind
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -310,4 +312,121 @@ class SweepStateRepository(Protocol):
     async def save(self, state: SweepState) -> None:
         """Durumu günceller. Satırın `get()` ile önceden var edilmiş olmasını varsayar;
         satır yoksa sessizce hiçbir şey yazmaz."""
+        ...
+
+
+@dataclass(frozen=True)
+class AccountRow:
+    user_id: str
+    free_balance: int
+    paid_balance: int
+    period_key: str
+
+
+@dataclass(frozen=True)
+class LedgerEntry:
+    user_id: str
+    delta: int
+    bucket: Bucket
+    kind: LedgerKind
+    generation_id: str | None = None
+    period_key: str | None = None
+    idempotency_key: str | None = None
+    reason: str | None = None
+
+
+class CreditRepository(Protocol):
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        """Hesabı satır kilidiyle okur (SQL'de `SELECT ... FOR UPDATE`).
+
+        Kilit, çağıranın transaction'ı bitene kadar sürer. Kilitsiz okuma 1 kredili
+        kullanıcının paralel isteklerle birden çok üretim almasına izin verir.
+        """
+        ...
+
+    async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        """Hesabı sıfır bakiyeyle açar ve kilitli döner. Varsa mevcut olanı döner."""
+        ...
+
+    async def insert_entry(self, entry: LedgerEntry) -> bool:
+        """Ledger satırı yazar. Unique index çakışırsa False döner (satır zaten var)."""
+        ...
+
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
+        """Bakiyeleri yazar. Negatifse `ValueError`, hesap yoksa `LookupError`."""
+        ...
+
+    async def set_period(self, user_id: str, period_key: str) -> None:
+        """Hesabın dönem damgasını günceller. Bakiyeye dokunmaz. Hesap yoksa `LookupError`."""
+        ...
+
+    async def stale_spends(
+        self, user_id: str, *, older_than: datetime
+    ) -> list[tuple[str, Bucket]]:
+        """`settle` ve `refund` satırı olmayan, verilen andan eski `spend`'ler.
+
+        `(generation_id, bucket)` çiftleri döner; iade harcamanın çıktığı kovaya
+        geri gitmeli.
+        """
+        ...
+
+    async def spend_bucket(self, user_id: str, generation_id: str) -> Bucket | None:
+        """Verilen `generation_id`nin `spend` satırındaki kova. Satır yoksa `None`.
+
+        Retry idempotency'si için: `insert_entry` bir `spend`i unique index'e
+        çarptığı için reddederse (aynı üretim zaten harcanmış), çağıran hangi
+        kovanın yakıldığını BURADAN öğrenmeli. Güncel bakiyeden yeniden tahmin
+        etmek yanlış: iki çağrı arasında `free_balance` tükenmiş olabilir ve
+        aslında `free`den yakılmış bir harcama `paid` olarak raporlanır --
+        sonraki bir `refund` o zaman yanlış kovaya kredi yazar.
+        """
+        ...
+
+    async def generation_id_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        """`idempotency_key`nin ilk bağlandığı `generation_id` (`spend` satırından).
+
+        Task 7 kontrolör bulgusu 2: `POST /generations` `generation_id`yi HER
+        istekte taze üretiyor, yani `spend_bucket(user_id, generation_id)` ile
+        aynı üretimin retry'ını yakalayan yol bu endpoint'ten hiç tetiklenmiyor.
+        İstemci aynı `Idempotency-Key`'i tekrar gönderdiğinde endpoint bunu
+        ANAHTARDAN çözüp orijinal üretimi yeniden ücretlendirmeden/hattı yeniden
+        koşturmadan döndürmeli (spec: "aynı anahtarla gelen tekrar isteği yeni
+        kredi harcamadan orijinal üretimi döndürür"). Anahtar hiç kullanılmamışsa
+        `None`.
+        """
+        ...
+
+    async def spend_was_refunded(self, user_id: str, generation_id: str) -> bool:
+        """Verilen `generation_id`nin `spend` satırı sonradan `refund` edildi mi.
+
+        Task 7 kontrolör bulgusu A: bir `spend`, ya doğrudan `CreditService.refund`
+        ile (üretim 502/409/vb ile başarısız oldu) ya da `_repair_stale` ile
+        (üretim hiç kapanmadan bayatladı) `refund` satırı alabilir -- ikisi de
+        aynı `LedgerKind.refund` kind'ini yazıyor, o yüzden burası ikisini de
+        tek sorguyla kapsıyor. Bir `Idempotency-Key` REFUNDED bir `spend`e
+        çözülüyorsa bu anahtarın koruyacağı ödenmiş bir sonuç KALMAMIŞTIR --
+        endpoint bunu bir replay olarak değil YENİ bir üretim/ücretlendirme
+        olarak ele almalı (aksi hâlde `generations.get` `None` döner, ki bu
+        `refund` sonrası hep böyledir çünkü üretim hiç `generations.create`'e
+        ulaşmadı, ve istemci "silinmiş" denilerek sonsuza dek kilitlenirdi).
+        """
+        ...
+
+    async def ledger_totals(self, user_id: str) -> tuple[int, int]:
+        """`(free_toplam, paid_toplam)` — invariant testi için."""
+        ...
+
+    async def commit(self) -> None:
+        """Transaction'ı kapatır ve kilidi bırakır."""
+        ...
+
+    async def rollback(self) -> None:
+        """Transaction'ı geri alır ve kilidi bırakır.
+
+        Hata yolunun `commit` karşılığı: `lock_account`/`create_account` ile
+        `commit` arasında bir istisna fırlarsa çağıran bunu çağırmalı, yoksa
+        bellek implementasyonunda kilit sonsuza kadar tutulur.
+        """
         ...

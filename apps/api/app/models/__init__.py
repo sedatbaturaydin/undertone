@@ -5,6 +5,7 @@ içinde görebilir; bu modül o import'u garanti eder.
 """
 
 from app.models.catalog import CatalogTrackMatch
+from app.models.credits import CreditAccount, CreditLedgerEntry
 from app.models.generation import (
     GeneratedPlaylist,
     GeneratedPlaylistItem,
@@ -24,6 +25,8 @@ __all__ = [
     "ArtistIdentity",
     "ArtistMetadata",
     "CatalogTrackMatch",
+    "CreditAccount",
+    "CreditLedgerEntry",
     "EnrichmentJob",
     "GeneratedPlaylist",
     "GeneratedPlaylistItem",
