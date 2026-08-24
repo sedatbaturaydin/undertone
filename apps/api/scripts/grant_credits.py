@@ -5,8 +5,12 @@ production'a sızdığında sessizce bedava kredi dağıtan bir KOD YOLU olur; b
 yalnızca VERİ yazar. Ölçüm hesabı bu şekilde besleniyor ve ölçüm turları
 tüketimini gerçekten harcadığı için tüketim dürüst ölçülüyor.
 
-Kullanım:
-    python scripts/grant_credits.py <user_id> <miktar> --reason "olcum hesabi"
+Çalıştırma:
+    PYTHONPATH=. uv run python scripts/grant_credits.py <user_id> <miktar> --reason "gerekçe"
+
+Örnek (ölçüm hesabı):
+    PYTHONPATH=. uv run python scripts/grant_credits.py \
+        2179e599-4dad-4905-80bf-37012aa161b2 500 --reason "olcum hesabi"
 """
 
 from __future__ import annotations
