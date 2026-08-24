@@ -92,16 +92,36 @@ id              uuid  PK
 user_id         uuid  NOT NULL  → users(id) ON DELETE CASCADE
 delta           int   NOT NULL           -- +giriş / -çıkış
 bucket          text  NOT NULL           -- 'free' | 'paid'
-kind            text  NOT NULL           -- welcome|monthly|expire|grant|purchase|spend|refund
-generation_id   uuid  NULL   → generation_requests(id) ON DELETE SET NULL
+kind            text  NOT NULL           -- welcome|monthly|expire|grant|purchase|spend|settle|refund
+generation_id   uuid  NULL              -- FK YOK, bkz. aşağıdaki not
 period_key      text  NULL              -- yalnızca monthly/expire
 idempotency_key text  NULL
 reason          text  NULL              -- grant için serbest metin
 created_at      timestamptz NOT NULL DEFAULT now()
 ```
 
-`generation_id` üzerinde `ON DELETE SET NULL`, CASCADE değil: kullanıcı playlist'ini
-silince para geçmişi silinmemeli. Üretim gerçekleşti, kayıt kalıcı.
+**`generation_id`'de foreign key YOK — bunu koda bakarken düzelttim.** İlk tasarım
+`→ generation_requests(id) ON DELETE SET NULL` diyordu; uygulanamaz.
+`generations.py` üretim satırını **yalnızca başarıdan sonra**, akışın en sonunda
+yazıyor (`generations.create`, dosyanın son satırı). Kredi ise en başta düşülüyor.
+FK olsaydı `spend` satırı var olmayan bir satıra referans verirdi ve insert
+patlardı.
+
+FK'siz olmasının iki yan faydası var:
+
+1. Ledger append-only para geçmişi; başka bir tablonun yaşam döngüsüne bağlanmamalı.
+   Kullanıcı playlist'ini silince para kaydı silinmemeli, `NULL`'a da düşmemeli.
+2. Ledger kendi içinde kapalı kalıyor: bir harcamanın kesinleşip kesinleşmediği
+   sorusu yalnızca ledger'a bakarak cevaplanıyor (§4.1'deki `settle` satırı), başka
+   bir tablonun satırının hâlâ orada durmasına bakarak değil.
+
+Karşılığında referans bütünlüğü uygulamada kalıyor; bu repoda zaten kabul edilmiş
+bir denge (bkz. `app/models/user.py`: `users.id` de Supabase `auth.users`'a FK
+tutmuyor, aynı gerekçeyle).
+
+Uygulama notu: `generations.py`'de `generation_id = str(uuid.uuid4())` satırı
+şu an akışın ortasında (~271); kredi düşümünden **önceye** taşınmalı ki `spend`
+satırı onu taşıyabilsin.
 
 **Invariant:** `free_balance == SUM(delta WHERE bucket='free')` ve aynısı `paid`
 için. Bu bir test (§7), yorum değil.
@@ -133,7 +153,8 @@ ilerleme bilinçli ertelendi). Akış:
    (§5) → toplam bakiye < 1 ise **402** → `spend` satırı yaz (`generation_id` ile,
    `free` doluysa `free`'den yoksa `paid`'den), bakiyeyi düş, commit.
 2. Üretim koşar.
-3. Başarılıysa hiçbir şey yapılmaz — harcama zaten kesin.
+3. Başarılıysa `settle` satırı yazılır (`delta=0`, bakiye değişmez) — harcamanın
+   kesinleştiğinin denetim kaydı (§4.1).
 4. Hata olursa (`502 havuz boş`, Spotify 429, LLM hatası, beklenmeyen istisna)
    `refund` satırı yazılır ve bakiye geri verilir. İade **harcamanın çıktığı
    kovaya** döner.
@@ -152,9 +173,30 @@ Adım 2 ile 4 arasında süreç ölürse kredi yanmış kalır. Bu varsayımsal 
 `havuz boş` canlıda görüldü ve internet kesintisiyle ölen bir işçi turu geçmişte
 yaşandı (`recengine` doldurması, 2026-08-20).
 
-Karşılık: `generation_id`'si `completed` olmayan ve **10 dakikadan eski** `spend`
-satırları bayat sayılır ve iade edilir. `generation_id` `NULL` olanlar (üretimi
-silinmiş) atlanır.
+**Başarı açıkça kaydediliyor: `settle` satırı.** Üretim başarıyla bitince ledger'a
+`kind='settle', delta=0` satırı yazılır (aynı transaction'da, üretim kaydıyla
+birlikte). Bayat rezervasyon tanımı:
+
+> 10 dakikadan eski, karşılığında ne `settle` ne `refund` satırı olan `spend`.
+
+Bunu "üretim satırı `generation_requests`'te var mı" diye çıkarsamak **cazip ama
+yanlış**: üretim satırı yalnızca başarıda yazılıyor, ama kullanıcı playlist'ini
+silebiliyor (`DELETE /generations/{id}`). O zaman 11 dakika bekleyip silmek kredi
+iadesi kazandırırdı — bedava üretim üreten bir istismar. Ledger'ın kendi içinde
+kapalı olması bu sınıf hatayı baştan siliyor: **para sorularının cevabı başka
+tabloların yaşam döngüsüne bağlı olmamalı.**
+
+`delta=0` bir satır tuhaf görünebilir; değil — ledger bir denetim kaydı ve "bu
+harcama kesinleşti" bir denetim olayı. `UNIQUE (generation_id, kind)` indexi
+`settle`'ı da kapsadığı için iki kez yazılamıyor.
+
+**Daha iyi ama kapsam dışı olan alternatif:** üretim satırının en başta `pending`
+yazılıp sonunda `completed`'a çekilmesi. `GenerationStatus` enum'unda `pending`,
+`processing` ve `failed` zaten var ama endpoint **hiçbir zaman `completed` dışında
+bir şey yazmıyor** — yani başarısız üretimler bugün hiç iz bırakmıyor ve
+`docs/MVP.md §11`'in "playlist üretim başarı oranı" metriği ölçülemiyor. Bu gerçek
+bir boşluk, ama üretim yaşam döngüsünü değiştirmek kredi sisteminin işi değil; ayrı
+madde olarak §10'da.
 
 **Bu bir arka plan işi değil, tembel bir onarım.** Hesap her kilitlendiğinde (bakiye
 okuma da harcama da), dönem kontrolüyle aynı transaction'da o kullanıcının bayat
@@ -271,7 +313,8 @@ Backend TDD. Kritik iddialar:
 | Harcama sırası | `free=1, paid=5` iken harcama → `free=0, paid=5` |
 | İade kovası | `paid`'den harcanan iade edilince `paid`'e döner |
 | Üretim hatası | 502 havuz boş → `refund` satırı, bakiye eski hâlinde |
-| Bayat rezervasyon | 10 dk'dan eski, `completed` olmayan `spend` → sonraki hesap dokunuşunda iade |
+| Silme istismarı | Üretim başarılı → `settle` yazılı → 11 dk sonra playlist silinse bile iade YOK |
+| Bayat rezervasyon | 10 dk.dan eski, `settle` ve `refund` satırı olmayan `spend` → sonraki hesap dokunuşunda iade |
 | Kaçış kapısı | `CREDITS_ENFORCED=false` → bakiye 0'da bile 201, ledger satırı yine yazılır |
 
 Eşzamanlılık testi gerçek `FOR UPDATE` davranışı gerektirdiği için SQL entegrasyon
@@ -374,6 +417,11 @@ plan'ın ilk task'ı `onAuthStateChange`'de `queryClient.clear()`.
 - Kredi transferi, hediye, promosyon kodu
 - Değişken kredi bedeli (uzun playlist daha pahalı vb.) — kullanıcıya açıklanamaz
 - Kredi geçmişi ekranı — ledger var, arayüzü yok; kullanıcı istemedi
+- **Üretim yaşam döngüsü:** `generation_requests` satırının en başta `pending`
+  yazılıp sonunda `completed`/`failed`'a çekilmesi (§4.1). Bugün yalnızca
+  `completed` yazılıyor, başarısız üretimler iz bırakmıyor ve `docs/MVP.md §11`'in
+  "playlist üretim başarı oranı" metriği ölçülemiyor. Gerçek bir boşluk, ama kredi
+  sisteminin işi değil — kendi maddesi olmalı
 - Skorlama motorunun açık işleri: `PLAYLIST_ENGINE=llm_v2` varsayılan olduğundan
   o yol canlıda koşmuyor (`artist_picker.py` ve `llm_pipeline_v2.py` içinde
   `artists_repo`/`tags` referansı yok). Etiket bolluğu artefaktı, taze hesap A/B ve
