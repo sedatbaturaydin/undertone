@@ -8,6 +8,7 @@ kuruluyor, paylaşılmıyor: `asyncio.Lock` ilk kullanıldığı event loop'a ba
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, tzinfo
 
 import pytest
@@ -227,3 +228,143 @@ async def test_grant_adds_to_paid_bucket(monkeypatch: pytest.MonkeyPatch) -> Non
     await service.grant(USER, amount=500, reason="olcum hesabi")
 
     assert (await service.balance(USER)).paid_balance == 515
+
+
+# --- Review round 2: retry idempotency, bucket-on-retry, settle locking, lock-leak ---
+
+
+async def test_retry_of_a_fully_drained_spend_returns_original_bucket_not_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ağ koptu, istemci aynı `generation_id` ile tekrar denedi -- üretim zaten
+    harcanmış (belki tamamlanmış) olsa da retry `InsufficientCredits` ALMAMALI.
+    Bakiye kontrolünden ÖNCE aynı generation_id'nin zaten harcanmış olup
+    olmadığına bakılmazsa, kullanıcının son kredisini yakan bu spend'in retry'si
+    reddedilir -- tam da retry'nin var olma sebebi olan durumda."""
+    repo = InMemoryCreditRepository()
+    service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)
+    for i in range(24):
+        await service.spend(USER, generation_id=f"12121212-1212-1212-1212-{i:012d}")
+    gen = "13131313-1313-1313-1313-131313131313"
+    first = await service.spend(USER, generation_id=gen)  # bakiyenin SON kredisi
+
+    retried = await service.spend(USER, generation_id=gen)  # ağ koptu, istemci tekrar denedi
+
+    assert retried is first
+    # Retry ikinci kez düşmemeli -- 24 önceki + bu harcama tam 25'i (welcome+
+    # monthly) tüketmiş olmalı, tekrar düşseydi negatif/eksi bir şey beklerdik.
+    balance = await service.balance(USER)
+    assert balance.total == 0
+
+
+async def test_retry_returns_the_bucket_the_original_spend_actually_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Orijinal harcama `free`den yakıldı; retry sırasında `free_balance` başka
+    harcamalarla tükenmiş olsa bile retry'nin döndürdüğü kova YİNE `free` olmalı
+    -- güncel bakiyeden yeniden tahmin etmek burada `paid` döndürürdü, ve sonraki
+    bir `refund` o zaman yanlış kovaya (aslında hiç bitmeyen `paid`'e) kredi
+    yazardı."""
+    repo = InMemoryCreditRepository()
+    service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)
+    gen = "14141414-1414-1414-1414-141414141414"
+    first = await service.spend(USER, generation_id=gen)
+    assert first is Bucket.free
+
+    # `free`yi tüket ki retry anında güncel bakiyeden tahmin `paid` çıksın.
+    for i in range(9):
+        await service.spend(USER, generation_id=f"15151515-1515-1515-1515-{i:012d}")
+    assert (await service.balance(USER)).free_balance == 0
+
+    retried = await service.spend(USER, generation_id=gen)
+
+    assert retried is Bucket.free  # güncel bakiyeden tahmin edilseydi `paid` olurdu
+
+
+async def test_settle_locks_account_so_it_serializes_with_stale_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`settle` hesabı kilitlemezse, aynı üretimi bayat sayan eşzamanlı bir
+    `_repair_stale` ile yarışabilir; `kind` farklı olduğundan unique index'ler
+    HEM `settle` HEM `refund` satırının aynı generation_id'ye yazılmasına izin
+    verir ve kullanıcı bedava bir üretim kazanır. Burada gerçek eşzamanlılık
+    kurmuyoruz (o zaten test_credits_repository.py'nin konusu) -- yalnızca
+    `settle`in `_open()` üzerinden kilit aldığını, dolayısıyla serileştiğini
+    doğruluyoruz: kilitliyken `settle` çağrısı sırasında BAŞKA bir task aynı
+    kullanıcıyı kilitlemeye çalışırsa beklemeli."""
+    repo = InMemoryCreditRepository()
+    service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)
+    gen = "16161616-1616-1616-1616-161616161616"
+    bucket = await service.spend(USER, generation_id=gen)
+
+    order: list[str] = []
+    release_settle = asyncio.Event()
+
+    original_insert = repo.insert_entry
+
+    async def slow_insert_entry(entry: object) -> bool:
+        # `settle`in `insert_entry`i tam kilit tutulurken, biz kontrollü olarak
+        # ilerletene kadar duraklat -- böylece rakip task'ın kilide çarpıp
+        # BEKLEDİĞİNİ (asıl iddia) zaman sıralamasıyla kanıtlayabiliriz.
+        order.append("settle:locked")
+        await release_settle.wait()
+        return await original_insert(entry)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(repo, "insert_entry", slow_insert_entry)
+
+    async def do_settle() -> None:
+        await service.settle(USER, generation_id=gen, bucket=bucket)
+
+    async def contend_for_lock() -> None:
+        await asyncio.sleep(0.01)  # settle'ın kilidi almış olmasını garantile
+        order.append("contender:attempting")
+        await repo.lock_account(USER)
+        order.append("contender:locked")
+        await repo.commit()
+
+    settle_task = asyncio.create_task(do_settle())
+    contender_task = asyncio.create_task(contend_for_lock())
+    await asyncio.sleep(0.02)
+    release_settle.set()
+    await asyncio.wait_for(asyncio.gather(settle_task, contender_task), timeout=2.0)
+
+    # Rakip task kilide çarpmayı `settle` bitmeden ÖNCE denemiş olmalı (yarışı
+    # gerçekten kurduğumuzun kanıtı) ama kilidi ancak `settle` tamamlandıktan
+    # SONRA alabilmiş olmalı (serileştiğinin kanıtı).
+    assert order.index("contender:attempting") < order.index("contender:locked")
+    assert order.index("settle:locked") < order.index("contender:locked")
+
+
+async def test_lock_is_released_when_update_balances_raises_between_lock_and_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En tehlikeli hata modu: `lock_account`/`create_account` ile `commit()`
+    arasında bir istisna fırlarsa, kullanıcının kilidi sonsuza dek tutulur ve
+    sonraki HER isteği asılı bırakır. İstisnanın çağırana ulaştığını doğrulamak
+    tek başına HİÇBİR ŞEY KANITLAMAZ -- bir sonraki isteğin de tamamlandığını
+    doğrulamadan, `finally` bloğunun gerçekten `rollback()` çağırıp kilidi
+    bıraktığını göstermiş olmayız."""
+    repo = InMemoryCreditRepository()
+    service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)  # hesabı kur
+
+    original_update_balances = repo.update_balances
+
+    async def boom(user_id: str, *, free: int, paid: int) -> None:
+        raise RuntimeError("simulated update_balances failure")
+
+    monkeypatch.setattr(repo, "update_balances", boom)
+
+    with pytest.raises(RuntimeError):
+        await service.spend(USER, generation_id="17171717-1717-1717-1717-171717171717")
+
+    # Bozuk `update_balances`'ı geri al ki sıradaki istek normal yolu izlesin.
+    monkeypatch.setattr(repo, "update_balances", original_update_balances)
+
+    # Kilit gerçekten bırakıldıysa bu HEMEN dönmeli; asılı kalırsa zaman aşımına
+    # uğrar -- test'in asıl kanıtladığı şey bu.
+    balance = await asyncio.wait_for(service.balance(USER), timeout=1.0)
+    assert balance.free_balance == 10

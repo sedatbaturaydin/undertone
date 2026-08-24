@@ -370,6 +370,18 @@ class CreditRepository(Protocol):
         """
         ...
 
+    async def spend_bucket(self, user_id: str, generation_id: str) -> Bucket | None:
+        """Verilen `generation_id`nin `spend` satırındaki kova. Satır yoksa `None`.
+
+        Retry idempotency'si için: `insert_entry` bir `spend`i unique index'e
+        çarptığı için reddederse (aynı üretim zaten harcanmış), çağıran hangi
+        kovanın yakıldığını BURADAN öğrenmeli. Güncel bakiyeden yeniden tahmin
+        etmek yanlış: iki çağrı arasında `free_balance` tükenmiş olabilir ve
+        aslında `free`den yakılmış bir harcama `paid` olarak raporlanır --
+        sonraki bir `refund` o zaman yanlış kovaya kredi yazar.
+        """
+        ...
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         """`(free_toplam, paid_toplam)` — invariant testi için."""
         ...

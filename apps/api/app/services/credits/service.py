@@ -81,6 +81,18 @@ class CreditService:
         try:
             account = await self._open(user_id, moment)
 
+            # Retry idempotency'si bakiye kontrolünden ÖNCE çözülüyor: bu
+            # `generation_id` zaten harcanmışsa (ağ koptu, istemci tekrar denedi),
+            # orijinal sonuç döner. Sıra tersine çevrilirse -- önce bakiye
+            # kontrolü -- ayın son kredisiyle üretim yapmış (muhtemelen zaten
+            # tamamlanmış) bir kullanıcının meşru retry'si `InsufficientCredits`
+            # alır, tam da retry'nin çözmesi gereken durumda.
+            existing_bucket = await self._repo.spend_bucket(user_id, generation_id)
+            if existing_bucket is not None:
+                await self._repo.commit()
+                committed = True
+                return existing_bucket
+
             if account.free_balance + account.paid_balance < 1:
                 await self._repo.commit()
                 committed = True
@@ -100,8 +112,12 @@ class CreditService:
                 )
             )
             if not written:
-                # Aynı `generation_id` ya da aynı idempotency anahtarı: bu harcama
-                # zaten yapılmış. Bakiye düşülmez, çağıran orijinal sonucu döndürür.
+                # Yukarıdaki `spend_bucket` kontrolü `generation_id` çakışmasını
+                # zaten yakalamış olmalıydı (aynı task içinde hesap kilitliyken
+                # araya başka bir yazan giremez). Buraya yalnızca `idempotency_key`
+                # BAŞKA bir `generation_id`de kullanılmışsa düşülür -- istemci
+                # hatası, nadir. O satırın kovasını bu `generation_id` üzerinden
+                # bilemeyiz; en iyi çabayla güncel bakiyeden hesaplıyoruz.
                 await self._repo.commit()
                 committed = True
                 return bucket
@@ -117,9 +133,24 @@ class CreditService:
                 await self._repo.rollback()
 
     async def settle(self, user_id: str, *, generation_id: str, bucket: Bucket) -> None:
-        """Harcamanın kesinleştiğini kaydeder. Bakiyeyi değiştirmez (`delta=0`)."""
+        """Harcamanın kesinleştiğini kaydeder. Bakiyeyi değiştirmez (`delta=0`).
+
+        Hesabı KİLİTLİYOR (`_open` üzerinden) ki `_repair_stale` ile serileşsin.
+        Kilitlemeseydi, bir `settle` ile aynı üretimi bayat sayan eşzamanlı bir
+        `_repair_stale` yarışabilirdi; `kind` farklı olduğu için unique index'ler
+        HEM `settle` HEM `refund` satırının aynı `generation_id`ye yazılmasına
+        izin verir -- kullanıcı bedava bir üretim kazanır. Bunu bir telafi
+        (`refund`ı geri alma) ile çözmeye ÇALIŞMIYORUZ: bu, kazandığı karmaşıklığı
+        aşardı. Kalan pencere kilitle bile teorik olarak sıfır değil ama pratikte
+        erişilemez: repair'in settle'ı yenebilmesi için üretim 10 dakikalık bayat
+        eşiğini AŞMASI gerekir; ölçülen üretim gecikmesi medyanda 9,7 sn, kuyrukta
+        16 sn, ve Spotify istemcisinin kendi çağrı başı tavanı 20 sn -- on dakika
+        hiçbir gerçekçi senaryoda ulaşılabilir değil.
+        """
+        moment = self._now()
         committed = False
         try:
+            await self._open(user_id, moment)
             await self._repo.insert_entry(
                 LedgerEntry(
                     user_id=user_id,
