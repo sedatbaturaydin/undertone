@@ -9,11 +9,14 @@ Süreç ömrüyle sınırlıdır: yeniden başlatmada veri kaybolur.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
+from app.repositories.protocols import AccountRow, LedgerEntry
+from app.schemas.credits import Bucket, LedgerKind
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -552,3 +555,136 @@ class InMemorySweepStateRepository:
 
     async def save(self, state: SweepState) -> None:
         self._state = state
+
+
+class InMemoryCreditRepository:
+    """Veritabanısız kurulum için kredi deposu.
+
+    `asyncio.Lock` gerçek `SELECT ... FOR UPDATE`'in yerine geçmiyor — yalnızca
+    aynı süreçteki eşzamanlılığı serileştiriyor. `FOR UPDATE`'in gerçekten
+    yazıldığını SQL entegrasyon testi kanıtlıyor (tests/sql/test_credits_concurrency.py).
+    """
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, AccountRow] = {}
+        self._entries: list[tuple[LedgerEntry, datetime]] = []
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._held: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, user_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(user_id, asyncio.Lock())
+
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        lock = self._lock_for(user_id)
+        await lock.acquire()
+        self._held[user_id] = lock
+        return self._accounts.get(user_id)
+
+    async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        existing = self._accounts.get(user_id)
+        if existing is not None:
+            return existing
+        row = AccountRow(user_id=user_id, free_balance=0, paid_balance=0, period_key=period_key)
+        self._accounts[user_id] = row
+        return row
+
+    async def insert_entry(self, entry: LedgerEntry) -> bool:
+        if self._conflicts(entry):
+            return False
+        self._entries.append((entry, datetime.now(UTC)))
+        return True
+
+    def _conflicts(self, entry: LedgerEntry) -> bool:
+        """`app/models/credits.py`'deki dört kısmi UNIQUE index'in bire bir karşılığı.
+
+        Kasıtlı olarak tek bir kontrol yerine dört ayrı, adı index'e karşılık gelen
+        kontrol var: bellek ve SQL yolu birbirinden sapmazsa, bunun tek garantisi bu
+        listenin şemadaki dört index'le satır satır karşılaştırılabilir olması. Sıra
+        da modeldeki `__table_args__` sırasıyla aynı.
+        """
+        for existing, _ in self._entries:
+            # uq_credit_ledger_welcome: (user_id) UNIQUE WHERE kind = 'welcome'
+            if (
+                entry.kind is LedgerKind.welcome
+                and existing.kind is LedgerKind.welcome
+                and existing.user_id == entry.user_id
+            ):
+                return True
+            # uq_credit_ledger_period: (user_id, kind, period_key) UNIQUE
+            # WHERE kind IN ('monthly', 'expire')
+            if (
+                entry.kind in (LedgerKind.monthly, LedgerKind.expire)
+                and existing.kind == entry.kind
+                and existing.user_id == entry.user_id
+                and existing.period_key == entry.period_key
+            ):
+                return True
+            # uq_credit_ledger_generation: (generation_id, kind) UNIQUE
+            # WHERE generation_id IS NOT NULL
+            # Not: user_id'ye bakmaz -- aynı generation_id için `spend` ve `settle`
+            # farklı `kind` olduğundan burada çakışmaz, ikisi de yazılabilmeli.
+            if (
+                entry.generation_id is not None
+                and existing.generation_id == entry.generation_id
+                and existing.kind == entry.kind
+            ):
+                return True
+            # uq_credit_ledger_idempotency: (user_id, idempotency_key) UNIQUE
+            # WHERE idempotency_key IS NOT NULL
+            if (
+                entry.idempotency_key is not None
+                and existing.idempotency_key == entry.idempotency_key
+                and existing.user_id == entry.user_id
+            ):
+                return True
+        return False
+
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
+        if free < 0 or paid < 0:
+            raise ValueError("negatif bakiye")
+        current = self._accounts[user_id]
+        self._accounts[user_id] = AccountRow(
+            user_id=user_id, free_balance=free, paid_balance=paid, period_key=current.period_key
+        )
+
+    async def set_period(self, user_id: str, period_key: str) -> None:
+        current = self._accounts[user_id]
+        self._accounts[user_id] = AccountRow(
+            user_id=user_id,
+            free_balance=current.free_balance,
+            paid_balance=current.paid_balance,
+            period_key=period_key,
+        )
+
+    async def stale_spends(
+        self, user_id: str, *, older_than: datetime
+    ) -> list[tuple[str, Bucket]]:
+        settled = {
+            e.generation_id
+            for e, _ in self._entries
+            if e.kind in (LedgerKind.settle, LedgerKind.refund)
+        }
+        return [
+            (e.generation_id, e.bucket)
+            for e, at in self._entries
+            if e.kind is LedgerKind.spend
+            and e.user_id == user_id
+            and e.generation_id is not None
+            and e.generation_id not in settled
+            and at < older_than
+        ]
+
+    async def ledger_totals(self, user_id: str) -> tuple[int, int]:
+        free = sum(
+            e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.free
+        )
+        paid = sum(
+            e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.paid
+        )
+        return free, paid
+
+    async def commit(self) -> None:
+        for user_id, lock in list(self._held.items()):
+            if lock.locked():
+                lock.release()
+            del self._held[user_id]

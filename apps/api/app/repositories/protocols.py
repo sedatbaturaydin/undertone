@@ -12,9 +12,11 @@ repository imzaları o modele geçecek.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from app.schemas.credits import Bucket, LedgerKind
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -310,4 +312,66 @@ class SweepStateRepository(Protocol):
     async def save(self, state: SweepState) -> None:
         """Durumu günceller. Satırın `get()` ile önceden var edilmiş olmasını varsayar;
         satır yoksa sessizce hiçbir şey yazmaz."""
+        ...
+
+
+@dataclass(frozen=True)
+class AccountRow:
+    user_id: str
+    free_balance: int
+    paid_balance: int
+    period_key: str
+
+
+@dataclass(frozen=True)
+class LedgerEntry:
+    user_id: str
+    delta: int
+    bucket: Bucket
+    kind: LedgerKind
+    generation_id: str | None = None
+    period_key: str | None = None
+    idempotency_key: str | None = None
+    reason: str | None = None
+
+
+class CreditRepository(Protocol):
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        """Hesabı satır kilidiyle okur (SQL'de `SELECT ... FOR UPDATE`).
+
+        Kilit, çağıranın transaction'ı bitene kadar sürer. Kilitsiz okuma 1 kredili
+        kullanıcının paralel isteklerle birden çok üretim almasına izin verir.
+        """
+        ...
+
+    async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        """Hesabı sıfır bakiyeyle açar ve kilitli döner. Varsa mevcut olanı döner."""
+        ...
+
+    async def insert_entry(self, entry: LedgerEntry) -> bool:
+        """Ledger satırı yazar. Unique index çakışırsa False döner (satır zaten var)."""
+        ...
+
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None: ...
+
+    async def set_period(self, user_id: str, period_key: str) -> None:
+        """Hesabın dönem damgasını günceller. Bakiyeye dokunmaz."""
+        ...
+
+    async def stale_spends(
+        self, user_id: str, *, older_than: datetime
+    ) -> list[tuple[str, Bucket]]:
+        """`settle` ve `refund` satırı olmayan, verilen andan eski `spend`'ler.
+
+        `(generation_id, bucket)` çiftleri döner; iade harcamanın çıktığı kovaya
+        geri gitmeli.
+        """
+        ...
+
+    async def ledger_totals(self, user_id: str) -> tuple[int, int]:
+        """`(free_toplam, paid_toplam)` — invariant testi için."""
+        ...
+
+    async def commit(self) -> None:
+        """Transaction'ı kapatır ve kilidi bırakır."""
         ...

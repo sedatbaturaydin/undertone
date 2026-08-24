@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     ArtistIdentity,
     CatalogTrackMatch,
+    CreditAccount,
+    CreditLedgerEntry,
     EnrichmentJob,
     GeneratedPlaylist,
     GeneratedPlaylistItem,
@@ -31,6 +33,8 @@ from app.models import (
 from app.models import (
     ArtistMetadata as ArtistMetadataRow,
 )
+from app.repositories.protocols import AccountRow, LedgerEntry
+from app.schemas.credits import Bucket
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
 from app.schemas.intent import PromptIntent
@@ -1094,6 +1098,107 @@ class SqlSweepStateRepository:
                 rows_upserted=state.rows_upserted,
             )
         )
+        await self.session.commit()
+
+
+class SqlCreditRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        # `with_for_update()` bu tasarımın kilit taşı: bakiye kontrolü ile düşüm
+        # arasında kilit olmadan 1 kredili kullanıcı N paralel istekle N üretim alır.
+        statement = (
+            select(CreditAccount)
+            .where(CreditAccount.user_id == _to_uuid(user_id))
+            .with_for_update()
+        )
+        row = (await self.session.execute(statement)).scalar_one_or_none()
+        if row is None:
+            return None
+        return AccountRow(
+            user_id=str(row.user_id),
+            free_balance=row.free_balance,
+            paid_balance=row.paid_balance,
+            period_key=row.period_key,
+        )
+
+    async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        statement = (
+            insert(CreditAccount)
+            .values(
+                user_id=_to_uuid(user_id), free_balance=0, paid_balance=0, period_key=period_key
+            )
+            .on_conflict_do_nothing(index_elements=[CreditAccount.user_id])
+        )
+        await self.session.execute(statement)
+        locked = await self.lock_account(user_id)
+        assert locked is not None  # az önce yazıldı ya da zaten vardı
+        return locked
+
+    async def insert_entry(self, entry: LedgerEntry) -> bool:
+        # `index_elements` verilmiyor: dört kısmi UNIQUE index'ten hangisine
+        # çarpacağı `entry.kind`e göre değişiyor, tek bir hedef gösterilemez.
+        # Hedefsiz `ON CONFLICT DO NOTHING` PostgreSQL'de bunların hepsini yakalar.
+        statement = (
+            insert(CreditLedgerEntry)
+            .values(
+                id=uuid.uuid4(),
+                user_id=_to_uuid(entry.user_id),
+                delta=entry.delta,
+                bucket=entry.bucket.value,
+                kind=entry.kind.value,
+                generation_id=_to_uuid(entry.generation_id) if entry.generation_id else None,
+                period_key=entry.period_key,
+                idempotency_key=entry.idempotency_key,
+                reason=entry.reason,
+            )
+            .on_conflict_do_nothing()
+        )
+        result = cast("CursorResult[Any]", await self.session.execute(statement))
+        return result.rowcount > 0
+
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
+        await self.session.execute(
+            update(CreditAccount)
+            .where(CreditAccount.user_id == _to_uuid(user_id))
+            .values(free_balance=free, paid_balance=paid)
+        )
+
+    async def set_period(self, user_id: str, period_key: str) -> None:
+        await self.session.execute(
+            update(CreditAccount)
+            .where(CreditAccount.user_id == _to_uuid(user_id))
+            .values(period_key=period_key)
+        )
+
+    async def stale_spends(
+        self, user_id: str, *, older_than: datetime
+    ) -> list[tuple[str, Bucket]]:
+        closed = select(CreditLedgerEntry.generation_id).where(
+            CreditLedgerEntry.kind.in_(("settle", "refund")),
+            CreditLedgerEntry.generation_id.is_not(None),
+        )
+        statement = select(CreditLedgerEntry.generation_id, CreditLedgerEntry.bucket).where(
+            CreditLedgerEntry.user_id == _to_uuid(user_id),
+            CreditLedgerEntry.kind == "spend",
+            CreditLedgerEntry.generation_id.is_not(None),
+            CreditLedgerEntry.created_at < older_than,
+            CreditLedgerEntry.generation_id.not_in(closed),
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(str(gid), Bucket(bucket)) for gid, bucket in rows]
+
+    async def ledger_totals(self, user_id: str) -> tuple[int, int]:
+        statement = (
+            select(CreditLedgerEntry.bucket, func.coalesce(func.sum(CreditLedgerEntry.delta), 0))
+            .where(CreditLedgerEntry.user_id == _to_uuid(user_id))
+            .group_by(CreditLedgerEntry.bucket)
+        )
+        totals = {bucket: total for bucket, total in (await self.session.execute(statement)).all()}
+        return int(totals.get("free", 0)), int(totals.get("paid", 0))
+
+    async def commit(self) -> None:
         await self.session.commit()
 
 
