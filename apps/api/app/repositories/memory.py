@@ -574,6 +574,10 @@ class InMemoryCreditRepository:
         # ortak durumu — sahiplik burada tutulmazsa bir isteğin `commit()`'i
         # başka bir isteğin kilidini serbest bırakır.
         self._held: dict[str, asyncio.Task[object]] = {}
+        # task -> (transaction başındaki entry sayısı, accounts'un o andaki kopyası).
+        # `rollback()`'un döneceği nokta. `commit()`/`rollback()` temizler ki aynı
+        # task'ta sonraki transaction temiz bir anlık görüntüyle başlasın.
+        self._tx_snapshot: dict[asyncio.Task[object], tuple[int, dict[str, AccountRow]]] = {}
 
     def _lock_for(self, user_id: str) -> asyncio.Lock:
         return self._locks.setdefault(user_id, asyncio.Lock())
@@ -592,6 +596,13 @@ class InMemoryCreditRepository:
             raise RuntimeError(
                 "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
             )
+        if current not in self._tx_snapshot:
+            # Bu task için transaction'ın BAŞI -- rollback()'un geri saracağı nokta.
+            # Kasıtlı olarak sadece burada, yalnızca bu task'ın ilk `_acquire`
+            # çağrısında alınıyor: aynı task içinde ikinci kullanıcı için ya da
+            # reentrant bir çağrıda GÜNCELLENMİYOR, yoksa rollback yalnızca son
+            # kilide kadar geri sarardı, transaction'ın gerçek başlangıcına değil.
+            self._tx_snapshot[current] = (len(self._entries), dict(self._accounts))
         if self._held.get(user_id) is current:
             return
         lock = self._lock_for(user_id)
@@ -710,11 +721,28 @@ class InMemoryCreditRepository:
         return free, paid
 
     async def commit(self) -> None:
+        # Snapshot'ı at: bu transaction başarıyla bitti, aynı task'ta bir
+        # sonraki transaction kendi anlık görüntüsünü taze alacak.
+        current = asyncio.current_task()
+        if current is not None:
+            self._tx_snapshot.pop(current, None)
         self._release_own_locks()
 
     async def rollback(self) -> None:
-        # Hata yolunda `commit()` yerine çağrılıyor; bellek tarafında geri alınacak
-        # bir transaction yok, tek iş kilidi bırakmak -- `commit()` ile aynı işlem.
+        # SQL tarafı `session.rollback()` ile ledger INSERT'lerini ve bakiye
+        # UPDATE'lerini gerçekten geri alıyor; burası da aynısını yapmalı --
+        # yoksa yarım uygulanmış bir `spend` (ledger satırı yazılmış, bakiye
+        # düşülmüş ama commit edilmemiş) kalıcı olur ve `free_balance ==
+        # SUM(delta)` değişmezini bozar. `_entries` ekleme-yalnız olduğundan
+        # kaydedilen uzunluğa kırpmak, `_accounts`'u da alınan kopyayla
+        # değiştirmek transaction başlangıcına dönmeye yetiyor (satırlar frozen
+        # dataclass, kopya taze).
+        current = asyncio.current_task()
+        snapshot = self._tx_snapshot.pop(current, None) if current is not None else None
+        if snapshot is not None:
+            entries_len, accounts = snapshot
+            del self._entries[entries_len:]
+            self._accounts = accounts
         self._release_own_locks()
 
     def _release_own_locks(self) -> None:
