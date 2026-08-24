@@ -9,15 +9,25 @@ Rate limit LLM çağrısından ÖNCE: korunan şey maliyet (TECH_STACK §6.5). L
 süreç içi ve modül seviyesinde — istekler arasında yaşamalı; dev-mode tek süreç
 için yeterli, gerçek dağıtık limit Faz 6'nın işi.
 
-Kredi zorlaması (Task 7, spec 2026-08-24): 429'dan hemen sonra, motor seçiminden
-ÖNCE 1 kredi düşülüyor -- yoksa kredisi olmayan bir kullanıcı için LLM çağrısı
-yapılır ve kredi bir tavan olmaktan çıkardı. `credits_enforced=False` bloğu
-kaldırıyor ama ölçümü kaldırmıyor: `spend` her zaman çağrılıyor, yalnızca 402
-atılmıyor (bkz. aşağıdaki blok).
+Kredi zorlaması (Task 7, spec 2026-08-24): motor seçiminden ÖNCE 1 kredi
+düşülüyor -- yoksa kredisi olmayan bir kullanıcı için LLM çağrısı yapılır ve
+kredi bir tavan olmaktan çıkardı. `credits_enforced=False` bloğu kaldırıyor ama
+ölçümü kaldırmıyor: `spend` her zaman çağrılıyor, yalnızca 402 atılmıyor.
+Ucuz korumalar (Spotify yapılandırması, dinleme verisi) kredi bloğundan ÖNCE
+çalışıyor (kontrolör bulgusu 3): bunlar LLM'e hiç gitmeyen yerel/DB okumaları,
+Spotify'a hiç bağlanmamış bir kullanıcının her denemesi spend+refund çifti
+yazmamalı.
+
+`Idempotency-Key`: aynı anahtarla gelen bir tekrar isteği anahtarın bağlı
+olduğu `generation_id`ye çözülüp orijinal üretim yeniden ücretlendirmeden/hat
+yeniden koşturulmadan döndürülüyor (kontrolör bulgusu 2 -- `generation_id` her
+istekte taze üretildiği için `CreditService.spend`in kendi retry kontrolü bu
+endpoint'ten hiç tetiklenmiyordu).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -216,10 +226,77 @@ async def create_generation(
             detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
         )
 
-    # Kredi bloğu 429'dan hemen sonra, motor seçiminden ÖNCE: yoksa kredisi olmayan
-    # kullanıcı için LLM/interpreter çağrısı yapılır ve kredi bir tavan olmaktan
-    # çıkardı. `generation_id` de buraya taşındı (eskiden ~270. satırdaydı): `spend`
-    # ledger satırının bu üretimi taşıması gerekiyor.
+    # --- Idempotency-Key replay -----------------------------------------------
+    #
+    # 429'dan hemen sonra, HER ŞEYDEN önce: bu bir replay ise ne Spotify'a ne
+    # krediye ne de LLM'e dokunulmalı, doğrudan orijinal üretim dönmeli.
+    if idempotency_key is not None:
+        original_id = await credits.generation_for_idempotency_key(user.id, idempotency_key)
+        if original_id is not None:
+            original = await generations.get(user.id, original_id)
+            if original is None:
+                # Orijinal üretim silinmiş (kullanıcı DELETE etmiş). Sessizce
+                # yeniden ücretlendirip hattı yeniden koşturmak "aynı anahtar asla
+                # iki kez ücretlendirmez" sözünü bozar; 500 de yanlış -- bu
+                # beklenen, teşhis edilebilir bir durum. İstemciye açıkça
+                # söylüyoruz: bu anahtarla devam edemez, yeni bir anahtar gerekir.
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail="Bu Idempotency-Key'in bağlı olduğu üretim artık mevcut değil "
+                    "(silinmiş); yeni bir istek için farklı bir Idempotency-Key kullan",
+                )
+            return original
+
+    # --- Ucuz korumalar: kredi bloğundan ÖNCE ----------------------------------
+    #
+    # Token kontrolü, erişim tokenı, dinleme verisi -- hiçbiri LLM'e gitmiyor,
+    # hepsi yerel/DB okuması. Kredi bloğu bunlardan SONRA gelirse Spotify'a hiç
+    # bağlanmamış bir kullanıcının her denemesi boşuna bir spend+refund çifti
+    # yazmaz, ve "kredin yok" yerine "Spotify'ı bağla" gibi zaten hiç
+    # çalışamayacak bir istek için doğru hata öne çıkar.
+    if tokens is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
+        )
+
+    try:
+        access_token = await tokens.get_access_token(user.id)
+    except SpotifyNotConnected as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
+        ) from exc
+    except SpotifyReauthRequired as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Spotify izni sona ermiş: hesabı yeniden bağla",
+        ) from exc
+
+    stored = [
+        snapshot
+        for snapshot in [
+            await snapshots.get(user.id, PROVIDER, snapshot_type, time_range)
+            for snapshot_type, time_range in _PROFILE_SNAPSHOTS
+        ]
+        if snapshot is not None
+    ]
+
+    # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
+    # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
+    # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
+    # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
+    # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
+    if not stored:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+        )
+
+    # --- Kredi bloğu: motor seçiminden ÖNCE -------------------------------------
+    #
+    # Yoksa kredisi olmayan kullanıcı için LLM/interpreter çağrısı yapılır ve
+    # kredi bir tavan olmaktan çıkardı.
     generation_id = str(uuid.uuid4())
     spent_from: Bucket | None = None
     try:
@@ -248,8 +325,11 @@ async def create_generation(
         )
     except IdempotencyKeyConflict as exc:
         # İstemci hatası: aynı Idempotency-Key BAŞKA bir generation_id için zaten
-        # kullanılmış. 409 -- bu anahtar zaten farklı bir kaynağa (üretime) bağlı,
-        # bu bir Conflict, gövde hatası (400) değil.
+        # kullanılmış (yukarıdaki replay kontrolü orijinali BULAMADIĞI için buraya
+        # düşülüyor -- normalde aynı anahtar ikinci kez `spend`e hiç gelmemeli,
+        # bu ancak `generation_for_idempotency_key` ile `spend` arasında bir yarış
+        # ya da tutarsız bir istemci ile mümkün). 409 -- bu anahtar zaten farklı bir
+        # kaynağa (üretime) bağlı, bu bir Conflict, gövde hatası (400) değil.
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail="Bu Idempotency-Key zaten başka bir üretim için kullanılmış; "
@@ -282,45 +362,6 @@ async def create_generation(
                 intent = await interpreter.interpret(
                     payload.prompt, playlist_length=payload.playlist_length
                 )
-
-        if tokens is None:
-            raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
-            )
-
-        try:
-            access_token = await tokens.get_access_token(user.id)
-        except SpotifyNotConnected as exc:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
-            ) from exc
-        except SpotifyReauthRequired as exc:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail="Spotify izni sona ermiş: hesabı yeniden bağla",
-            ) from exc
-
-        stored = [
-            snapshot
-            for snapshot in [
-                await snapshots.get(user.id, PROVIDER, snapshot_type, time_range)
-                for snapshot_type, time_range in _PROFILE_SNAPSHOTS
-            ]
-            if snapshot is not None
-        ]
-
-        # İki motor da bu korumayı paylaşıyor (final inceleme Bulgu 1, spec §3.1: "Snapshot
-        # yoksa ... mevcut akışın verdiği hata korunur"). Skorlama yolu bunu `pipeline.py`
-        # içinde `NoListeningData` ile yapıyordu; LLM yolunun eşdeğeri yoktu ve boş profil
-        # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
-        # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
-        if not stored:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
-            )
 
         catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
         if intent is None:
@@ -425,10 +466,38 @@ async def create_generation(
         )
         created = await generations.create(user.id, generation)
     except BaseException:
-        # `Exception` değil `BaseException`: iptal edilen istek (asyncio.CancelledError
-        # dahil -- mobilde kullanıcı ekrandan çıkınca bu oluyor) de krediyi yakmamalı.
+        # `Exception` değil `BaseException`: `asyncio.CancelledError` dahil hiçbir
+        # hata krediyi yakmamalı. Kontrolör düzeltmesi -- asıl tetikleyici bir HTTP
+        # istemcisinin bağlantıyı kesmesi DEĞİL (uvicorn'da bir handler `Request.
+        # receive()`'i awaitlemediği sürece disconnect'i hiç görmez, bu handler
+        # görmüyor, ve `app/main.py`'de bir timeout middleware'i yok): gerçek
+        # tetikleyici graceful shutdown (SIGTERM, worker restart/deploy) -- süreç
+        # kapanırken bekleyen task'lar iptal edilir ve o an tam ortasında olan bir
+        # üretim krediyi yakmış kalmamalı.
         if spent_from is not None:
-            await credits.refund(user.id, generation_id=generation_id, bucket=spent_from)
+            # `asyncio.shield`: bu handler'ın kendisi İKİNCİ bir iptalle karşılaşırsa
+            # (aynı graceful shutdown'ın bir sonraki turu) `refund` çağrısı yarım
+            # kesilmemeli -- tam da bu handler'ın önlemeye çalıştığı "kredi yanık
+            # kaldı" durumunu bu kez iade sırasında yeniden üretirdi. `shield`
+            # dıştaki iptali refund'a YANSITMAZ, refund arka planda tamamlanana
+            # kadar sürer.
+            #
+            # `except BaseException` (refund'ın kendisi için): iadenin BAŞARISIZ
+            # olması (veya ikinci iptalin `shield`in dışına sızması) orijinal
+            # hatanın yerine geçmemeli -- kullanıcı asıl 502/409/vb'yi görmeli,
+            # iade başarısızlığı sessizce yutulup loglanmalı. Aksi hâlde çağıran
+            # hem playlist'i alamaz hem de neden alamadığını hiç öğrenemez.
+            try:
+                await asyncio.shield(
+                    credits.refund(user.id, generation_id=generation_id, bucket=spent_from)
+                )
+            except BaseException:
+                logger.exception(
+                    "Kredi iadesi başarısız: generation_id=%s user_id=%s -- kredi yanık "
+                    "kalmış olabilir, elle incelenmeli",
+                    generation_id,
+                    user.id,
+                )
         raise
 
     if spent_from is not None:

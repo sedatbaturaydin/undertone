@@ -107,7 +107,23 @@ def catalog_repos(repos: Repos) -> CatalogRepos:
 
 
 @pytest.fixture
-def credit_service() -> CreditService:
+def credit_repo() -> InMemoryCreditRepository:
+    """`credit_service`'in sardığı HAM depo, ayrı tutuluyor (`test_credits_service.py`
+    ile aynı desen: `make_service` de depoyu ayrı kurup servise veriyor).
+
+    Kontrolör bulgusu: bir testin "para hareketi gerçekten oldu mu" iddiası
+    (`refund` ledger satırı VAR MI, `credits_enforced=False` iken HİÇ satır
+    YAZILMADI MI) bakiye eşitliğinden ayırt edilemez -- "hiç dokunulmadı" ile
+    "harcanıp iade edildi" ikisi de net bakiyeyi değiştirmez. `CreditService`
+    bunu `ledger_totals` gibi toplamlarla değil tek tek satırlarla ancak somut
+    depo üzerinden doğrulanabilir kılıyor; bu yüzden testler ihtiyaç duyduğunda
+    depoya doğrudan erişebiliyor.
+    """
+    return InMemoryCreditRepository()
+
+
+@pytest.fixture
+def credit_service(credit_repo: InMemoryCreditRepository) -> CreditService:
     """Uygulamanın `get_credit_service` override'ına verdiğiyle AYNI örnek (Task 7).
 
     Ayrı bir fixture olmasının sebebi: `test_credits_api.py`'deki bazı testler bir
@@ -125,7 +141,7 @@ def credit_service() -> CreditService:
     """
     defaults = Settings(_env_file=None, app_env="development")  # type: ignore[call-arg]
     return CreditService(
-        InMemoryCreditRepository(),
+        credit_repo,
         welcome_amount=defaults.credits_welcome_amount,
         monthly_amount=defaults.credits_monthly_amount,
         now=lambda: datetime.now(UTC),

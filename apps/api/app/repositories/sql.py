@@ -1217,6 +1217,17 @@ class SqlCreditRepository:
         bucket = (await self.session.execute(statement)).scalar_one_or_none()
         return Bucket(bucket) if bucket is not None else None
 
+    async def generation_id_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        statement = select(CreditLedgerEntry.generation_id).where(
+            CreditLedgerEntry.user_id == _to_uuid(user_id),
+            CreditLedgerEntry.kind == "spend",
+            CreditLedgerEntry.idempotency_key == idempotency_key,
+        )
+        generation_id = (await self.session.execute(statement)).scalar_one_or_none()
+        return str(generation_id) if generation_id is not None else None
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         statement = (
             select(CreditLedgerEntry.bucket, func.coalesce(func.sum(CreditLedgerEntry.delta), 0))

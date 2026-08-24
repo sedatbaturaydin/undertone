@@ -758,6 +758,18 @@ class InMemoryCreditRepository:
                 return entry.bucket
         return None
 
+    async def generation_id_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        for entry, _ in self._entries:
+            if (
+                entry.kind is LedgerKind.spend
+                and entry.user_id == user_id
+                and entry.idempotency_key == idempotency_key
+            ):
+                return entry.generation_id
+        return None
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         free = sum(
             e.delta for e, _ in self._entries if e.user_id == user_id and e.bucket is Bucket.free

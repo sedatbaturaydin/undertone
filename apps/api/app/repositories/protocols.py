@@ -382,6 +382,22 @@ class CreditRepository(Protocol):
         """
         ...
 
+    async def generation_id_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        """`idempotency_key`nin ilk bağlandığı `generation_id` (`spend` satırından).
+
+        Task 7 kontrolör bulgusu 2: `POST /generations` `generation_id`yi HER
+        istekte taze üretiyor, yani `spend_bucket(user_id, generation_id)` ile
+        aynı üretimin retry'ını yakalayan yol bu endpoint'ten hiç tetiklenmiyor.
+        İstemci aynı `Idempotency-Key`'i tekrar gönderdiğinde endpoint bunu
+        ANAHTARDAN çözüp orijinal üretimi yeniden ücretlendirmeden/hattı yeniden
+        koşturmadan döndürmeli (spec: "aynı anahtarla gelen tekrar isteği yeni
+        kredi harcamadan orijinal üretimi döndürür"). Anahtar hiç kullanılmamışsa
+        `None`.
+        """
+        ...
+
     async def ledger_totals(self, user_id: str) -> tuple[int, int]:
         """`(free_toplam, paid_toplam)` — invariant testi için."""
         ...

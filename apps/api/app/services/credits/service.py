@@ -50,13 +50,17 @@ class InsufficientCredits(Exception):
 class IdempotencyKeyConflict(Exception):
     """`idempotency_key` başka bir `generation_id` için zaten kullanılmış.
 
-    İyi davranan bir istemci buraya asla düşmez -- her üretim denemesi için TEK
-    idempotency anahtarı kullanır. Buraya düşülmesi, aynı anahtarın farklı bir
-    üretime yeniden kullanıldığı anlamına gelir (istemci hatası). Bir kova
-    döndürüp "başarılı" gibi davranmak YANLIŞ olurdu: bu `generation_id` için ne
-    bir ledger satırı var ne de düşülmüş bir bakiye, ve çağıran bunu gerçek bir
-    harcama sanıp sonradan `refund` çağırırsa hiç yapılmamış bir harcama için
-    kredi basılmış olur.
+    Task 7 kontrolör bulgusu 2'den sonra: `POST /generations` `spend`i çağırmadan
+    ÖNCE `CreditService.generation_for_idempotency_key` ile bu anahtarın daha önce
+    kullanılıp kullanılmadığını çözüyor ve öyleyse orijinal üretimi döndürüp
+    `spend`e HİÇ gelmiyor. Yani bu istisna artık normal (sıralı) tekrar isteğinde
+    tetiklenmiyor -- yalnızca o kontrol ile bu `insert_entry` arasındaki dar
+    pencerede gerçekten EŞ ZAMANLI iki istek aynı YENİ anahtarla yarışırsa
+    (TOCTOU) düşülür; iyi davranan, sıralı çalışan bir istemci buraya pratikte
+    hiç düşmez. Bir kova döndürüp "başarılı" gibi davranmak YANLIŞ olurdu: bu
+    `generation_id` için ne bir ledger satırı var ne de düşülmüş bir bakiye, ve
+    çağıran bunu gerçek bir harcama sanıp sonradan `refund` çağırırsa hiç
+    yapılmamış bir harcama için kredi basılmış olur.
     """
 
     def __init__(self, idempotency_key: str) -> None:
@@ -91,6 +95,20 @@ class CreditService:
         finally:
             if not committed:
                 await self._repo.rollback()
+
+    async def generation_for_idempotency_key(
+        self, user_id: str, idempotency_key: str
+    ) -> str | None:
+        """`idempotency_key`nin bağlı olduğu `generation_id`; endpoint bunu
+        `spend`den ÖNCE çağırıp isteğin bir replay olup olmadığını anlıyor (Task 7
+        kontrolör bulgusu 2 -- `generation_id` her istekte taze üretildiği için
+        `spend`in kendi içindeki `spend_bucket` retry kontrolü bu endpoint'ten hiç
+        tetiklenmiyordu).
+
+        Salt okuma: hesabı kilitlemiyor, `commit`/`rollback` çağırmıyor -- yazma
+        yapmıyor, kilit gerektirmiyor.
+        """
+        return await self._repo.generation_id_for_idempotency_key(user_id, idempotency_key)
 
     async def spend(
         self, user_id: str, *, generation_id: str, idempotency_key: str | None = None
