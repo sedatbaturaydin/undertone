@@ -352,10 +352,12 @@ class CreditRepository(Protocol):
         """Ledger satırı yazar. Unique index çakışırsa False döner (satır zaten var)."""
         ...
 
-    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None: ...
+    async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
+        """Bakiyeleri yazar. Negatifse `ValueError`, hesap yoksa `LookupError`."""
+        ...
 
     async def set_period(self, user_id: str, period_key: str) -> None:
-        """Hesabın dönem damgasını günceller. Bakiyeye dokunmaz."""
+        """Hesabın dönem damgasını günceller. Bakiyeye dokunmaz. Hesap yoksa `LookupError`."""
         ...
 
     async def stale_spends(
@@ -374,4 +376,13 @@ class CreditRepository(Protocol):
 
     async def commit(self) -> None:
         """Transaction'ı kapatır ve kilidi bırakır."""
+        ...
+
+    async def rollback(self) -> None:
+        """Transaction'ı geri alır ve kilidi bırakır.
+
+        Hata yolunun `commit` karşılığı: `lock_account`/`create_account` ile
+        `commit` arasında bir istisna fırlarsa çağıran bunu çağırmalı, yoksa
+        bellek implementasyonunda kilit sonsuza kadar tutulur.
+        """
         ...

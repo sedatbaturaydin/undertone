@@ -1159,18 +1159,37 @@ class SqlCreditRepository:
         return result.rowcount > 0
 
     async def update_balances(self, user_id: str, *, free: int, paid: int) -> None:
-        await self.session.execute(
-            update(CreditAccount)
-            .where(CreditAccount.user_id == _to_uuid(user_id))
-            .values(free_balance=free, paid_balance=paid)
+        # Negatifi CHECK constraint de yakalar (son savunma hattı) ama burada ÖNCE
+        # kontrol ediyoruz: `IntegrityError` para yolunda `ValueError`den daha zor
+        # ayıklanan, SQLAlchemy'e özgü bir hata -- bellek implementasyonuyla aynı
+        # istisna tipini üretmek çağıranı DB'ye bağlamaz.
+        if free < 0 or paid < 0:
+            raise ValueError("negatif bakiye")
+        result = cast(
+            "CursorResult[Any]",
+            await self.session.execute(
+                update(CreditAccount)
+                .where(CreditAccount.user_id == _to_uuid(user_id))
+                .values(free_balance=free, paid_balance=paid)
+            ),
         )
+        if result.rowcount == 0:
+            # Sessizce sıfır satır güncellemek para yolunda kayıp anlamına gelir;
+            # bellek tarafı zaten `dict` erişiminde `KeyError` (bir `LookupError`)
+            # fırlatıyor, burada da aynı aile.
+            raise LookupError(f"credit account not found: {user_id}")
 
     async def set_period(self, user_id: str, period_key: str) -> None:
-        await self.session.execute(
-            update(CreditAccount)
-            .where(CreditAccount.user_id == _to_uuid(user_id))
-            .values(period_key=period_key)
+        result = cast(
+            "CursorResult[Any]",
+            await self.session.execute(
+                update(CreditAccount)
+                .where(CreditAccount.user_id == _to_uuid(user_id))
+                .values(period_key=period_key)
+            ),
         )
+        if result.rowcount == 0:
+            raise LookupError(f"credit account not found: {user_id}")
 
     async def stale_spends(
         self, user_id: str, *, older_than: datetime
@@ -1200,6 +1219,9 @@ class SqlCreditRepository:
 
     async def commit(self) -> None:
         await self.session.commit()
+
+    async def rollback(self) -> None:
+        await self.session.rollback()
 
 
 def _to_catalog_match(row: CatalogTrackMatch) -> CatalogMatch:

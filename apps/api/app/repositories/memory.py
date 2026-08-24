@@ -569,18 +569,44 @@ class InMemoryCreditRepository:
         self._accounts: dict[str, AccountRow] = {}
         self._entries: list[tuple[LedgerEntry, datetime]] = []
         self._locks: dict[str, asyncio.Lock] = {}
-        self._held: dict[str, asyncio.Lock] = {}
+        # user_id -> kilidi tutan task. Bu repository süreç genelinde tek bir örnek
+        # olarak yaşıyor (bkz. app/api/dependencies.py), yani `self` isteklerin
+        # ortak durumu — sahiplik burada tutulmazsa bir isteğin `commit()`'i
+        # başka bir isteğin kilidini serbest bırakır.
+        self._held: dict[str, asyncio.Task[object]] = {}
 
     def _lock_for(self, user_id: str) -> asyncio.Lock:
         return self._locks.setdefault(user_id, asyncio.Lock())
 
-    async def lock_account(self, user_id: str) -> AccountRow | None:
+    async def _acquire(self, user_id: str) -> None:
+        # `SELECT ... FOR UPDATE` aynı transaction (=aynı task) içinde tekrar
+        # çalıştırılırsa no-op'tur; `asyncio.Lock` reentrant DEĞİL, aynı task
+        # ikinci kez acquire ederse kendi kendisiyle kilitlenir (Task 5'in servis
+        # katmanı hesap-açma yardımcısına birden çok giriş noktasından ulaşıyor).
+        # Bu yüzden kilidi task bazında sahiplendiriyoruz: aynı task zaten
+        # tutuyorsa yeniden acquire etmiyoruz. Sahiplik anahtarı task olduğundan
+        # bir task içinde çağrılması gerekiyor -- yoksa hangi "çağıranın" kilidi
+        # tuttuğu tanımsız kalır.
+        current = asyncio.current_task()
+        if current is None:
+            raise RuntimeError(
+                "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
+            )
+        if self._held.get(user_id) is current:
+            return
         lock = self._lock_for(user_id)
         await lock.acquire()
-        self._held[user_id] = lock
+        self._held[user_id] = current
+
+    async def lock_account(self, user_id: str) -> AccountRow | None:
+        await self._acquire(user_id)
         return self._accounts.get(user_id)
 
     async def create_account(self, user_id: str, period_key: str) -> AccountRow:
+        # Protokol "kilitli döner" diyor -- SQL tarafı `lock_account`'ı kendi içinde
+        # çağırıyor, burası da aynısını yapmalı ki iki implementasyon aynı
+        # garantiyi versin.
+        await self._acquire(user_id)
         existing = self._accounts.get(user_id)
         if existing is not None:
             return existing
@@ -684,7 +710,27 @@ class InMemoryCreditRepository:
         return free, paid
 
     async def commit(self) -> None:
-        for user_id, lock in list(self._held.items()):
-            if lock.locked():
+        self._release_own_locks()
+
+    async def rollback(self) -> None:
+        # Hata yolunda `commit()` yerine çağrılıyor; bellek tarafında geri alınacak
+        # bir transaction yok, tek iş kilidi bırakmak -- `commit()` ile aynı işlem.
+        self._release_own_locks()
+
+    def _release_own_locks(self) -> None:
+        # SADECE çağıran task'ın tuttuğu kilitler bırakılır. `self._held` süreç
+        # genelinde paylaşılan durum (bkz. __init__); başka bir task'ın kaydını
+        # silip kilidini bırakmak, o task'ın hâlâ sürmekte olan transaction'ının
+        # karşılıklı dışlamasını (bu sınıfın TEK amacı) geçersiz kılardı.
+        current = asyncio.current_task()
+        owned = [user_id for user_id, holder in self._held.items() if holder is current]
+        for user_id in owned:
+            lock = self._locks.get(user_id)
+            # Reentrant giriş, alttaki `asyncio.Lock.acquire()`i yalnızca İLK
+            # `_acquire` çağrısında çalıştırıyor (bkz. `_acquire`); dolayısıyla task
+            # kaydı kaç kez "kilitlendi" görünse de burada tam olarak bir `release()`
+            # çağrısı doğru: `COMMIT`in, transaction içinde `FOR UPDATE` kaç kez
+            # çalışmış olursa olsun kilidi bir kez ve tamamen bırakması gibi.
+            if lock is not None and lock.locked():
                 lock.release()
             del self._held[user_id]
