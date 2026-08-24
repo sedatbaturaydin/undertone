@@ -47,6 +47,25 @@ class InsufficientCredits(Exception):
         self.balance = balance
 
 
+class IdempotencyKeyConflict(Exception):
+    """`idempotency_key` başka bir `generation_id` için zaten kullanılmış.
+
+    İyi davranan bir istemci buraya asla düşmez -- her üretim denemesi için TEK
+    idempotency anahtarı kullanır. Buraya düşülmesi, aynı anahtarın farklı bir
+    üretime yeniden kullanıldığı anlamına gelir (istemci hatası). Bir kova
+    döndürüp "başarılı" gibi davranmak YANLIŞ olurdu: bu `generation_id` için ne
+    bir ledger satırı var ne de düşülmüş bir bakiye, ve çağıran bunu gerçek bir
+    harcama sanıp sonradan `refund` çağırırsa hiç yapılmamış bir harcama için
+    kredi basılmış olur.
+    """
+
+    def __init__(self, idempotency_key: str) -> None:
+        super().__init__(
+            f"idempotency_key zaten farklı bir üretim için kullanılmış: {idempotency_key}"
+        )
+        self.idempotency_key = idempotency_key
+
+
 class CreditService:
     def __init__(
         self,
@@ -87,6 +106,16 @@ class CreditService:
             # kontrolü -- ayın son kredisiyle üretim yapmış (muhtemelen zaten
             # tamamlanmış) bir kullanıcının meşru retry'si `InsufficientCredits`
             # alır, tam da retry'nin çözmesi gereken durumda.
+            #
+            # BİLİNEN AÇIK UÇ (düzeltilmedi, kasıtlı): `_open()` yukarıda zaten
+            # `_repair_stale`'i çalıştırdı. Eğer BU generation_id'nin `spend`
+            # satırı 10 dakikalık eşiği aşıp bayat sayıldıysa, repair onu zaten
+            # +1 olarak iade etmiş olabilir -- ama ledger'daki `spend` satırı hâlâ
+            # duruyor, o yüzden buradaki kontrol "zaten harcanmış" sanıp yeniden
+            # ücretlendirmeden kovayı döner. Net sonuç: kullanıcı hem kredisini
+            # geri almış hem de üretimi ücretsiz almış olur. Bu turda eklenen
+            # retry-önce-kontrol sırasının bir yan etkisi; restructuring maliyeti
+            # bu round için onaylanmadı, coordinator'a devrediliyor.
             existing_bucket = await self._repo.spend_bucket(user_id, generation_id)
             if existing_bucket is not None:
                 await self._repo.commit()
@@ -116,11 +145,14 @@ class CreditService:
                 # zaten yakalamış olmalıydı (aynı task içinde hesap kilitliyken
                 # araya başka bir yazan giremez). Buraya yalnızca `idempotency_key`
                 # BAŞKA bir `generation_id`de kullanılmışsa düşülür -- istemci
-                # hatası, nadir. O satırın kovasını bu `generation_id` üzerinden
-                # bilemeyiz; en iyi çabayla güncel bakiyeden hesaplıyoruz.
+                # hatası. Burada BİR KOVA DÖNÜP başarılıymış gibi davranmak
+                # YANLIŞ: bu generation_id için ne ledger satırı var ne düşülmüş
+                # bir bakiye; çağıran bunu gerçek harcama sanıp sonradan `refund`
+                # çağırırsa hiç yapılmamış bir harcama için kredi basılmış olur.
+                # İyi davranan bir istemci zaten buraya düşmez.
                 await self._repo.commit()
                 committed = True
-                return bucket
+                raise IdempotencyKeyConflict(idempotency_key or "")
 
             free = account.free_balance - (1 if bucket is Bucket.free else 0)
             paid = account.paid_balance - (1 if bucket is Bucket.paid else 0)
@@ -135,13 +167,26 @@ class CreditService:
     async def settle(self, user_id: str, *, generation_id: str, bucket: Bucket) -> None:
         """Harcamanın kesinleştiğini kaydeder. Bakiyeyi değiştirmez (`delta=0`).
 
-        Hesabı KİLİTLİYOR (`_open` üzerinden) ki `_repair_stale` ile serileşsin.
-        Kilitlemeseydi, bir `settle` ile aynı üretimi bayat sayan eşzamanlı bir
-        `_repair_stale` yarışabilirdi; `kind` farklı olduğu için unique index'ler
-        HEM `settle` HEM `refund` satırının aynı `generation_id`ye yazılmasına
-        izin verir -- kullanıcı bedava bir üretim kazanır. Bunu bir telafi
-        (`refund`ı geri alma) ile çözmeye ÇALIŞMIYORUZ: bu, kazandığı karmaşıklığı
-        aşardı. Kalan pencere kilitle bile teorik olarak sıfır değil ama pratikte
+        Hesabı KİLİTLİYOR ki `_repair_stale` ile serileşsin. Kilitlemeseydi, bir
+        `settle` ile aynı üretimi bayat sayan eşzamanlı bir `_repair_stale`
+        yarışabilirdi; `kind` farklı olduğu için unique index'ler HEM `settle`
+        HEM `refund` satırının aynı `generation_id`ye yazılmasına izin verir --
+        kullanıcı bedava bir üretim kazanır. Bunu bir telafi (`refund`ı geri
+        alma) ile çözmeye ÇALIŞMIYORUZ: bu, kazandığı karmaşıklığı aşardı.
+
+        SIRA ÖNEMLİ: `_open()`'ı KULLANMIYORUZ çünkü o bakımı (bayat onarım dahil)
+        kilitten HEMEN sonra, `settle` satırı yazılmadan ÖNCE çalıştırır. Bu
+        generation'ın `spend`i henüz hiçbir settle/refund satırı taşımadığından
+        `_repair_stale` onu bayat sanıp +1 iade eder -- sonra biz `settle` satırını
+        yazınca AYNI generation_id hem `refund` hem `settle` satırı taşır: tam
+        olarak yukarıdaki yarış koşulunun önlemeye çalıştığı çift ödeme, ama artık
+        yarış değil, TEK çağrıyla deterministik (bu, round 2'nin kendi kilitleme
+        düzeltmesinin getirdiği bir regresyondu). Bunun yerine kilitleniyor, ÖNCE
+        `settle` satırı yazılıyor, SONRA bakım çalıştırılıyor -- bakım o an ledger'da
+        zaten duran `settle` satırını görüp bu generation'ı bayat listesinden
+        muaf tutuyor (`stale_spends` kind IN (settle, refund) hariç tutuyor).
+
+        Kilitle bile kalan pencere teorik olarak sıfır değil ama pratikte
         erişilemez: repair'in settle'ı yenebilmesi için üretim 10 dakikalık bayat
         eşiğini AŞMASI gerekir; ölçülen üretim gecikmesi medyanda 9,7 sn, kuyrukta
         16 sn, ve Spotify istemcisinin kendi çağrı başı tavanı 20 sn -- on dakika
@@ -150,7 +195,7 @@ class CreditService:
         moment = self._now()
         committed = False
         try:
-            await self._open(user_id, moment)
+            account = await self._acquire_account(user_id)
             await self._repo.insert_entry(
                 LedgerEntry(
                     user_id=user_id,
@@ -160,6 +205,7 @@ class CreditService:
                     generation_id=generation_id,
                 )
             )
+            await self._maintain(account, moment)
             await self._repo.commit()
             committed = True
         finally:
@@ -214,11 +260,19 @@ class CreditService:
     # farklı task görüp kendi kendiyle kilitlenirdi.
 
     async def _open(self, user_id: str, moment: datetime) -> AccountRow:
-        """Hesabı kilitler; yoksa açar, hoş geldini verir, dönemi yeniler, bayatı onarır.
+        """Hesabı kilitler/açar VE bakımı (bayat onarım + dönem yenileme) çalıştırır.
 
-        Bu dört iş tek yerde: hesaba dokunan her yol (okuma da harcama da) aynı
-        bakımı görmeli, yoksa yenileme yalnızca üretim yapan kullanıcıya çalışırdı.
+        `balance`/`spend`/`refund`/`grant` için doğru sıra budur: hesaba dokunan
+        her okuma/yazma yolu aynı bakımı görmeli, yoksa yenileme yalnızca üretim
+        yapan kullanıcıya çalışırdı. `settle` bunu KULLANMIYOR -- kendi
+        `_acquire_account`/`_maintain` çağrılarını arasına kendi `settle` satırını
+        sokarak ayrı ayrı yapıyor (bkz. `settle`'ın docstring'i).
         """
+        account = await self._acquire_account(user_id)
+        return await self._maintain(account, moment)
+
+    async def _acquire_account(self, user_id: str) -> AccountRow:
+        """Hesabı kilitler; yoksa açar ve hoş geldini verir. Bakım YAPMAZ."""
         account = await self._repo.lock_account(user_id)
         if account is None:
             # Boş string kasıtlı: gerçek dönem anahtarları hiç boş olmuyor
@@ -229,15 +283,20 @@ class CreditService:
             # ücretsiz kota hiç yazılmazdı -- ilk dokunuşta free_balance=0 kalırdı.
             account = await self._repo.create_account(user_id, "")
             account = await self._grant_welcome(account)
+        return account
 
-        # Bayat onarım dönem yenilemesinden ÖNCE gelmeli: bir harcama eski
-        # dönemde açılıp hiç settle/refund edilmeden bayatladıysa, iadesi eski
-        # dönemin bakiyesine düşmeli. Sıra tersine çevrilirse (önce yenile,
-        # sonra onar) yenileme zaten `free_balance`'ı 0'dan yeniden kuruyor
-        # (expire + monthly), ardından bayat onarım o TAZE bakiyeye +1 ekliyor
-        # -- süresi dolmuş bir krediyi yeni döneme sızdırıp fazladan kredi
-        # üretiyor (bu proje test_period_rollover_resets_free_and_leaves_paid
-        # ve test_period_is_refreshed_only_once_per_period ile yakalandı).
+    async def _maintain(self, account: AccountRow, moment: datetime) -> AccountRow:
+        """Bayat onarım + dönem yenileme, bu sırayla.
+
+        Bayat onarım dönem yenilemesinden ÖNCE gelmeli: bir harcama eski dönemde
+        açılıp hiç settle/refund edilmeden bayatladıysa, iadesi eski dönemin
+        bakiyesine düşmeli. Sıra tersine çevrilirse (önce yenile, sonra onar)
+        yenileme zaten `free_balance`'ı 0'dan yeniden kuruyor (expire + monthly),
+        ardından bayat onarım o TAZE bakiyeye +1 ekliyor -- süresi dolmuş bir
+        krediyi yeni döneme sızdırıp fazladan kredi üretiyor (bu proje
+        test_period_rollover_resets_free_and_leaves_paid ve
+        test_period_is_refreshed_only_once_per_period ile yakalandı).
+        """
         account = await self._repair_stale(account, moment)
         return await self._refresh_period(account, moment)
 

@@ -291,9 +291,17 @@ async def test_settle_locks_account_so_it_serializes_with_stale_repair(
     HEM `settle` HEM `refund` satırının aynı generation_id'ye yazılmasına izin
     verir ve kullanıcı bedava bir üretim kazanır. Burada gerçek eşzamanlılık
     kurmuyoruz (o zaten test_credits_repository.py'nin konusu) -- yalnızca
-    `settle`in `_open()` üzerinden kilit aldığını, dolayısıyla serileştiğini
-    doğruluyoruz: kilitliyken `settle` çağrısı sırasında BAŞKA bir task aynı
-    kullanıcıyı kilitlemeye çalışırsa beklemeli."""
+    `settle`in kilit aldığını, dolayısıyla serileştiğini doğruluyoruz.
+
+    Kritik nokta: iddia edilen sıralama `settle`in `commit()`'i BİTTİKTEN SONRA
+    ekli bir işaretle ("settle:committed") kanıtlanıyor, `insert_entry`
+    sırasında eklenen bir işaretle DEĞİL. `insert_entry` sırasındaki bir işaret
+    kilitlemeyen bir `settle`de de aynı sırada görünürdü (rakip zaten
+    `release_settle.set()`'ten SONRA çalışabilir), o yüzden hiçbir şey
+    kanıtlamaz. `settle:committed` farklı: kilitlemeyen bir `settle`de rakip,
+    `settle` daha `commit()`'e ulaşmadan (blokta beklerken) kilidi hemen alıp
+    biter -- bu yüzden bu işaretin sırası kilitleme davranışına gerçekten
+    duyarlı."""
     repo = InMemoryCreditRepository()
     service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
     await service.balance(USER)
@@ -308,8 +316,8 @@ async def test_settle_locks_account_so_it_serializes_with_stale_repair(
     async def slow_insert_entry(entry: object) -> bool:
         # `settle`in `insert_entry`i tam kilit tutulurken, biz kontrollü olarak
         # ilerletene kadar duraklat -- böylece rakip task'ın kilide çarpıp
-        # BEKLEDİĞİNİ (asıl iddia) zaman sıralamasıyla kanıtlayabiliriz.
-        order.append("settle:locked")
+        # BEKLEDİĞİNİ zaman sıralamasıyla kanıtlayabiliriz.
+        order.append("settle:insert_entry:blocked")
         await release_settle.wait()
         return await original_insert(entry)  # type: ignore[arg-type]
 
@@ -317,6 +325,9 @@ async def test_settle_locks_account_so_it_serializes_with_stale_repair(
 
     async def do_settle() -> None:
         await service.settle(USER, generation_id=gen, bucket=bucket)
+        # Yalnızca `commit()` GERÇEKTEN döndükten SONRA eklenir -- iddianın
+        # dayandığı işaret bu.
+        order.append("settle:committed")
 
     async def contend_for_lock() -> None:
         await asyncio.sleep(0.01)  # settle'ın kilidi almış olmasını garantile
@@ -332,10 +343,12 @@ async def test_settle_locks_account_so_it_serializes_with_stale_repair(
     await asyncio.wait_for(asyncio.gather(settle_task, contender_task), timeout=2.0)
 
     # Rakip task kilide çarpmayı `settle` bitmeden ÖNCE denemiş olmalı (yarışı
-    # gerçekten kurduğumuzun kanıtı) ama kilidi ancak `settle` tamamlandıktan
-    # SONRA alabilmiş olmalı (serileştiğinin kanıtı).
+    # gerçekten kurduğumuzun kanıtı) ama kilidi ancak `settle` COMMIT ETTİKTEN
+    # SONRA alabilmiş olmalı (serileştiğinin kanıtı). `settle` kilitlemeseydi,
+    # rakip 0.01sn'de hemen kilitlenip biterdi -- çok daha önce, "settle:committed"
+    # ancak 0.02sn'deki `release_settle.set()`'ten sonra eklenebilir.
     assert order.index("contender:attempting") < order.index("contender:locked")
-    assert order.index("settle:locked") < order.index("contender:locked")
+    assert order.index("settle:committed") < order.index("contender:locked")
 
 
 async def test_lock_is_released_when_update_balances_raises_between_lock_and_commit(
@@ -346,7 +359,16 @@ async def test_lock_is_released_when_update_balances_raises_between_lock_and_com
     sonraki HER isteği asılı bırakır. İstisnanın çağırana ulaştığını doğrulamak
     tek başına HİÇBİR ŞEY KANITLAMAZ -- bir sonraki isteğin de tamamlandığını
     doğrulamadan, `finally` bloğunun gerçekten `rollback()` çağırıp kilidi
-    bıraktığını göstermiş olmayız."""
+    bıraktığını göstermiş olmayız.
+
+    Takip çağrısı MUTLAKA ayrı bir `asyncio.create_task` içinde çalıştırılıyor,
+    doğrudan `await`/`asyncio.wait_for(coro, ...)` ile DEĞİL: Python 3.12'de
+    `wait_for` bir coroutine'i (Task değil) AYNI task içinde bekler, ve kilit
+    sahipliği `asyncio.current_task()` ile takip edildiğinden (`_acquire`), aynı
+    task'ın ikinci `lock_account` çağrısı reentrant no-op sayılır. Yani kilit
+    hiç bırakılmasa bile aynı task'tan gelen bir takip çağrısı sessizce
+    "başarılı" görünür -- test hiçbir şey kanıtlamaz. Ayrı bir task, gerçekten
+    BAŞKA bir kilit sahibi arıyor: kilit sızdıysa bu task gerçekten bloke olur."""
     repo = InMemoryCreditRepository()
     service, _ = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
     await service.balance(USER)  # hesabı kur
@@ -364,7 +386,9 @@ async def test_lock_is_released_when_update_balances_raises_between_lock_and_com
     # Bozuk `update_balances`'ı geri al ki sıradaki istek normal yolu izlesin.
     monkeypatch.setattr(repo, "update_balances", original_update_balances)
 
-    # Kilit gerçekten bırakıldıysa bu HEMEN dönmeli; asılı kalırsa zaman aşımına
-    # uğrar -- test'in asıl kanıtladığı şey bu.
-    balance = await asyncio.wait_for(service.balance(USER), timeout=1.0)
+    # Kilit gerçekten bırakıldıysa bu HEMEN dönmeli; kilit sızdıysa bu AYRI task
+    # (yukarıdaki docstring'e bak) gerçekten bloke olur ve zaman aşımına uğrar --
+    # test'in asıl kanıtladığı şey bu.
+    followup = asyncio.create_task(service.balance(USER))
+    balance = await asyncio.wait_for(followup, timeout=1.0)
     assert balance.free_balance == 10
