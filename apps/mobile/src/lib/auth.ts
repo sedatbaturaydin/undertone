@@ -1,6 +1,7 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
+import { queryClient } from './query';
 import { supabase } from './supabase';
 
 /**
@@ -48,12 +49,28 @@ export const useAuth = create<AuthState>((set) => ({
 
 /** Oturum aboneliğini başlatır. Döndürdüğü fonksiyon aboneliği kapatır. */
 export function initAuth(): () => void {
+  // Hangi kullanıcının verisinin cache'te olduğunu izliyoruz. `queryClient` modül
+  // seviyesinde singleton, yani oturum değişince ÖNCEKİ kullanıcının verisi
+  // `staleTime: 30_000` boyunca taze sayılıp render ediliyor. Canlı gözlem
+  // (2026-08-20): yeni açılan hesapta eski hesabın 4 playlist'i göründü. Kredi
+  // bakiyesi de bir sorgu anahtarı olacağı için bu, para gösteren bir hataya döner.
+  let cachedUserId: string | null = null;
+
+  const apply = (session: Session | null): void => {
+    const nextUserId = session?.user?.id ?? null;
+    if (nextUserId !== cachedUserId) {
+      queryClient.clear();
+      cachedUserId = nextUserId;
+    }
+    useAuth.getState().setSession(session);
+  };
+
   void supabase.auth.getSession().then(({ data }) => {
-    useAuth.getState().setSession(data.session);
+    apply(data.session);
   });
 
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-    useAuth.getState().setSession(session);
+    apply(session);
   });
 
   return () => data.subscription.unsubscribe();

@@ -19,6 +19,7 @@ import { Chip } from '@/components/ui/Chip';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { userKey } from '@/lib/query';
 import type { Generation, SpotifyStatus } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -54,6 +55,7 @@ function statusLabel(status: SpotifyStatus | undefined): string {
 
 export default function HomeScreen() {
   const session = useAuth((s) => s.session);
+  const userId = session?.user?.id ?? null;
   const router = useRouter();
   const { palette } = useTheme();
   const [prompt, setPrompt] = useState('');
@@ -62,7 +64,7 @@ export default function HomeScreen() {
   const [submitted, setSubmitted] = useState('');
 
   const spotify = useQuery({
-    queryKey: ['spotify-status'],
+    queryKey: userKey(userId, 'spotify-status'),
     queryFn: api.spotifyStatus,
     enabled: !!session,
   });
@@ -70,7 +72,7 @@ export default function HomeScreen() {
   // "Üretiliyor" ekranındaki N şarkı cümlesi buradan geliyor ve ekran açılmadan
   // ÖNCE cache'te olması gerekiyor; o yüzden prompt ekranıyla birlikte çekiliyor.
   const overview = useQuery({
-    queryKey: ['listening-overview'],
+    queryKey: userKey(userId, 'listening-overview'),
     queryFn: api.listeningOverview,
     enabled: !!session && spotify.data?.connected === true,
   });
