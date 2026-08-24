@@ -174,8 +174,18 @@ Adım 2 ile 4 arasında süreç ölürse kredi yanmış kalır. Bu varsayımsal 
 yaşandı (`recengine` doldurması, 2026-08-20).
 
 **Başarı açıkça kaydediliyor: `settle` satırı.** Üretim başarıyla bitince ledger'a
-`kind='settle', delta=0` satırı yazılır (aynı transaction'da, üretim kaydıyla
-birlikte). Bayat rezervasyon tanımı:
+`kind='settle', delta=0` satırı yazılır. Bu satır üretim kaydıyla **aynı
+transaction'da değil**: üretim kaydı `generations.create` ile kendi session'ında
+commit ediliyor, `settle` ise kredi servisinin ayrı session'ında hemen ardından
+yazılıyor. İkisinin arasındaki pencere (üretim commit edildi, `settle` daha
+yazılmadı) **kabul edilmiş bir açık uç** — kapatmak iki repository'yi tek
+transaction'a bağlamayı gerektirir ve o bağ, kredi yolunu üretim yolunun
+yaşam döngüsüne geri sokar (§4.1'in kaçınmak istediği şeyin ta kendisi). Kabul
+EDİLMEYEN şey, `settle` hatasının isteği düşürmesiydi: endpoint bu çağrıyı
+sarmalıyor, hata GÜRÜLTÜLÜ loglanıyor ve 201 yine dönüyor — aksi hâlde teslim
+edilmiş bir playlist için istemci 500 alır, üstelik çıplak kalan `spend` satırı
+10 dakika sonra bayat onarımdan geçip üretimi bedavaya çevirirdi. Bayat
+rezervasyon tanımı:
 
 > 10 dakikadan eski, karşılığında ne `settle` ne `refund` satırı olan `spend`.
 

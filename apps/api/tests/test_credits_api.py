@@ -114,6 +114,63 @@ def test_successful_generation_spends_one_credit(client, auth_headers, spotify_r
     assert after == before - 1
 
 
+def test_successful_generation_writes_a_settle_row(
+    client, auth_headers, spotify_ready, credit_repo
+) -> None:
+    """Başarı yolunda `settle` satırının GERÇEKTEN yazıldığını doğrular.
+
+    Bakiye tek başına bunu gösteremez: `settle` `delta=0`, yani yazılmasa da
+    bakiye birebir aynı görünür. Ama satır yoksa harcama ledger'da AÇIK kalır ve
+    10 dakika sonra bayat onarım (`_repair_stale`) onu iade eder -- kullanıcı hem
+    playlist'ini alır hem kredisini geri alır. Yani "201 döndü ve 1 kredi düştü"
+    iddiası, sessizce bedava üretim üreten bir regresyonu göremez.
+    """
+    res = client.post(
+        "/api/v1/generations", json={"prompt": "gece yürüyüşü"}, headers=auth_headers
+    )
+    assert res.status_code == 201
+
+    entries = _entries_for(credit_repo, TEST_USER_ID)
+    spends = [e for e in entries if e.kind is LedgerKind.spend]
+    settles = [e for e in entries if e.kind is LedgerKind.settle]
+    assert len(spends) == 1
+    assert len(settles) == 1
+    assert settles[0].generation_id == spends[0].generation_id == res.json()["id"]
+    # Kova harcamayla AYNI olmalı: `settle` denetim kaydı, harcamanın hangi
+    # kovadan çıktığını da kaydediyor.
+    assert settles[0].bucket == spends[0].bucket
+    assert settles[0].delta == 0
+    # Ve iade YOK: başarı yolunda `refund` satırı yazılırsa üretim bedavaya gelir.
+    assert [e for e in entries if e.kind is LedgerKind.refund] == []
+
+
+def test_settle_failure_does_not_fail_the_delivered_generation(
+    client, auth_headers, spotify_ready, credit_service, monkeypatch, caplog
+) -> None:
+    """`settle` patlarsa istek YİNE 201 dönmeli ve hata GÜRÜLTÜLÜ loglanmalı.
+
+    Eski koda karşı FAIL eder: `settle` çağrısı endpoint'in `except BaseException`
+    bloğunun DIŞINDAydı, yani istisna kaçıyordu. Sonuç en kötü kombinasyon:
+    playlist zaten commit edilmiş (kullanıcının arşivinde duruyor) ama istemci
+    500 alıyor, iade de log da çalışmıyor, ve çıplak kalan `spend` satırı 10
+    dakika sonra bayat onarımdan geçip üretimi bedavaya çeviriyordu.
+    """
+
+    async def _explode(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("test: settle yazılamadı")
+
+    monkeypatch.setattr(credit_service, "settle", _explode)
+
+    with caplog.at_level("ERROR", logger="app.api.v1.generations"):
+        res = client.post(
+            "/api/v1/generations", json={"prompt": "gece yürüyüşü"}, headers=auth_headers
+        )
+
+    assert res.status_code == 201
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert any("settle" in message for message in errors), errors
+
+
 def test_failed_generation_refunds_the_credit(
     client, auth_headers, failing_pipeline, credit_repo
 ) -> None:

@@ -1133,7 +1133,13 @@ class SqlCreditRepository:
         )
         await self.session.execute(statement)
         locked = await self.lock_account(user_id)
-        assert locked is not None  # az önce yazıldı ya da zaten vardı
+        if locked is None:
+            # `assert` DEĞİL: `python -O` altında assert'ler tamamen atılır ve bu
+            # para yolunda kalan tek şey birkaç satır sonra patlayacak bir
+            # `AttributeError` olurdu. Satır az önce yazıldı ya da zaten vardı;
+            # buraya düşmek şema/replica seviyesinde bir sorun demektir.
+            # `LookupError`: `update_balances`/`set_period` ile aynı aile.
+            raise LookupError(f"credit account not found right after insert: {user_id}")
         return locked
 
     async def insert_entry(self, entry: LedgerEntry) -> bool:
@@ -1194,7 +1200,16 @@ class SqlCreditRepository:
     async def stale_spends(
         self, user_id: str, *, older_than: datetime
     ) -> list[tuple[str, Bucket]]:
+        # `user_id` filtresi alt sorguda da ŞART. İki gerekçe: (1) filtresiz hâli
+        # her hesap dokunuşunda -- `GET /credits` dahil -- BÜTÜN ledger'ı tarar,
+        # yani tablo büyüdükçe her istek yavaşlar; (2) doğruluğu, hiçbir yerde
+        # yazılmamış bir varsayıma ("generation_id küresel olarak tekil") bağlar.
+        # Şema bunu garanti etmiyor: unique index'ler `(generation_id, kind)`
+        # üzerinde, `user_id` dahil değil. Bellek implementasyonu (`memory.py`)
+        # aynı filtreyi taşıyor; ikisinin ayrışması bu dalda birkaç tur maliyet
+        # çıkardı.
         closed = select(CreditLedgerEntry.generation_id).where(
+            CreditLedgerEntry.user_id == _to_uuid(user_id),
             CreditLedgerEntry.kind.in_(("settle", "refund")),
             CreditLedgerEntry.generation_id.is_not(None),
         )

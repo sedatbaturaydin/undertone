@@ -552,7 +552,38 @@ async def create_generation(
         raise
 
     if spent_from is not None:
-        await credits.settle(user.id, generation_id=generation_id, bucket=spent_from)
+        # `settle` bilerek `try/except` İÇİNDE: bu satıra gelindiğinde üretim
+        # kaydı (`generations.create`) ZATEN COMMIT EDİLMİŞ ve playlist
+        # kullanıcının arşivinde duruyor. `settle` ayrı bir session/transaction
+        # kullanıyor -- yani üretim kaydıyla aynı transaction'da DEĞİL, ve o
+        # pencere kabul edilmiş bir açık uç (tasarım notu §4.1 buna göre
+        # düzeltildi). Kabul EDİLMEYEN şey, hatanın isteği düşürmesiydi: sarmasız
+        # hâlde bu istisna yukarıdaki `except BaseException`in DIŞINDA kalıyordu,
+        # yani ne iade ne log çalışıyor, istemci teslim edilmiş bir playlist için
+        # 500 alıyor ve on dakika sonra bayat onarım bu çıplak `spend` satırını
+        # (ölmüş bir süreçten ayırt edilemez) iade edip üretimi BEDAVAYA
+        # çeviriyordu.
+        #
+        # TELAFİ DENENMİYOR (ne yeniden deneme ne iade): `settle` yalnızca bir
+        # denetim kaydı, bakiyeyi değiştirmiyor (`delta=0`). Buradaki tek doğru
+        # davranış hatayı GÜRÜLTÜLÜ loglayıp 201'i teslim etmek; elle inceleme
+        # için gereken her şey logda.
+        #
+        # `Exception`, `BaseException` DEĞİL: `CancelledError` bir "settle
+        # hatası" değil, isteğin kendisinin iptali (graceful shutdown). Onu yutup
+        # 201 döndürmek kapanışı geciktirir ve zaten teslim edilemeyecek bir
+        # yanıtı teslim edilmiş gibi gösterir.
+        try:
+            await credits.settle(user.id, generation_id=generation_id, bucket=spent_from)
+        except Exception:
+            logger.exception(
+                "Kredi settle satırı yazılamadı: generation_id=%s user_id=%s bucket=%s -- "
+                "playlist teslim edildi, harcama ledger'da AÇIK kaldı; 10 dakika sonra "
+                "bayat onarım bunu iade eder ve üretim bedavaya gelir, elle incelenmeli",
+                generation_id,
+                user.id,
+                spent_from.value,
+            )
     return created
 
 

@@ -240,11 +240,35 @@ class CreditService:
                 await self._repo.rollback()
 
     async def refund(self, user_id: str, *, generation_id: str, bucket: Bucket) -> None:
+        """Başarısız bir üretimin harcamasını iade eder.
+
+        SIRA ÖNEMLİ -- `_open()` KULLANILMIYOR: o, bakımı (bayat onarım + dönem
+        yenileme) iade satırından ÖNCE çalıştırırdı ve iade AY SINIRINI GEÇEN bir
+        üretimde aylık tavanın ÜSTÜNE kredi basardı. Somut senaryo: 31 Ağustos
+        23:55'te `free=1` olan kullanıcı son kredisini harcar (`free=0`), üretim
+        1 Eylül 00:02'de 502 verir. `_open()` önce dönemi yeniler (`expire -0`,
+        `monthly +10` -> `free=10`), ardından Ağustos'un harcaması +1 olarak
+        eklenirdi: `free=11`. Ledger invariantı (`balance == SUM(delta)`) bu
+        durumda BOZULMAZ -- 11 gerçekten toplamın kendisidir, bu yüzden mevcut
+        testlerin hiçbiri yakalamıyordu -- ama tasarım ücretsiz kredinin devir
+        ETMEDİĞİNİ söylüyor: süresi dolmuş bir Ağustos kredisi Eylül'e sızmış olur.
+        `_repair_stale`'in aynı hataya düşmemesinin sebebi de tam olarak bu sıra:
+        `_maintain` onarımı yenilemeden ÖNCE koşturuyor (bkz. `_maintain`).
+
+        Doğrusu: ÖNCE kilitle, SONRA iadeyi hesabın İÇİNDE BULUNDUĞU (harcamanın
+        ait olduğu) döneme yaz, EN SON bakımı çalıştır. Kapanmış bir döneme düşen
+        iade, hemen ardından koşan `_refresh_period` tarafından `expire` satırıyla
+        yeni dönemin dışında bırakılır: bakiye tavanı (10) aşmaz, ledger yine
+        bakiyeye eşit kalır. `settle` ile aynı şekil -- ve aynı yan fayda: bakım,
+        bu `generation_id` için ledger'da zaten duran `refund` satırını gördüğü
+        için onu bayat listesine hiç almaz.
+        """
         moment = self._now()
         committed = False
         try:
-            account = await self._open(user_id, moment)
-            await self._credit(account, generation_id=generation_id, bucket=bucket)
+            account = await self._acquire_account(user_id)
+            account = await self._credit(account, generation_id=generation_id, bucket=bucket)
+            await self._maintain(account, moment)
             await self._repo.commit()
             committed = True
         finally:
@@ -350,6 +374,21 @@ class CreditService:
     async def _refresh_period(self, account: AccountRow, moment: datetime) -> AccountRow:
         current = period_key(moment)
         if account.period_key == current:
+            return account
+        if account.period_key > current:
+            # Saat GERİYE gitti (NTP düzeltmesi, ya da saatleri kaymış iki instance).
+            # Dönem anahtarı "2026-08" biçiminde olduğu için sözlük sırası takvim
+            # sırasıyla aynı; hesap zaten DAHA YENİ bir dönemdeyse yapacak iş yok --
+            # yenileme yalnızca ileri yönde anlamlı.
+            #
+            # Bu erken çıkış olmadan aşağısı KISMİ bir yazmaya düşüyor ve kredi
+            # BASIYOR: Eylül'de olan bir hesap için `expire` (period_key="2026-09")
+            # ledger'da henüz yok, YAZILIR (-10); `monthly` (period_key="2026-08")
+            # Ağustos'ta zaten yazılmıştı, ÇAKIŞIR ve yazılmaz. `expired or granted`
+            # yine True olduğu için bakiye 10'a SET edilir: ledger 10 azalmış, bakiye
+            # aynı kalmıştır -- `balance == SUM(delta)` kalıcı olarak bozulur ve bunu
+            # düzeltecek bir yol yok (ledger append-only; bir satırı UPDATE/DELETE
+            # etmek çözüm DEĞİL).
             return account
 
         # İki satır, tek satır değil: "10'a set et" tek `delta` ile yazılamaz ve

@@ -136,6 +136,75 @@ async def test_refund_returns_to_the_bucket_it_came_from(monkeypatch: pytest.Mon
     assert balance.free_balance == 0
 
 
+async def test_refund_across_a_month_boundary_does_not_exceed_the_monthly_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """İade AY SINIRINI geçtiğinde yeni dönemin bakiyesini ŞİŞİRMEMELİ.
+
+    Eski koda karşı FAIL eder (`free == 11`): `refund` önce `_open()` çağırıyordu,
+    o da dönemi yeniliyordu (`free = 10`), ardından Ağustos'un harcaması +1 olarak
+    ekleniyordu. Ledger invariantı (`balance == SUM(delta)`) o hâlde de sağlam
+    kaldığı için -- 11 gerçekten toplamın kendisi -- mevcut testlerin hiçbiri
+    yakalamıyordu; kırılan şey tasarımın ayrı bir sözü: ücretsiz kredi DEVİR
+    ETMEZ (spec §5). Aksi hâlde ayın son dakikasında bilerek başarısız üretim
+    tetikleyen bir kullanıcı her ay tavanın üstüne kredi taşıyabilirdi.
+
+    Saatler İstanbul'a (UTC+3) göre seçildi: 20:55Z = 31 Ağustos 23:55,
+    21:02Z = 1 Eylül 00:02. Harcama 7 dakikalıktır, yani bayat DEĞİLDİR --
+    doğrulanan yol `_repair_stale` değil, DOĞRUDAN iade yolu.
+    """
+    repo = InMemoryCreditRepository()
+    service, clock = make_service(monkeypatch, repo, datetime(2026, 8, 31, 20, 55, tzinfo=UTC))
+    await service.balance(USER)
+    # `free`yi 1'e indir; son krediyi ayrıca harcayıp 0'a çekeceğiz.
+    for i in range(9):
+        await service.spend(USER, generation_id=f"18181818-1818-1818-1818-{i:012d}")
+    assert (await service.balance(USER)).free_balance == 1
+
+    gen = "19191919-1919-1919-1919-191919191919"
+    bucket = await service.spend(USER, generation_id=gen)
+    assert bucket is Bucket.free
+    assert (await service.balance(USER)).free_balance == 0
+
+    # Üretim 502 verdi; iade artık YENİ dönemde çalışıyor.
+    clock["now"] = datetime(2026, 8, 31, 21, 2, tzinfo=UTC)
+    await service.refund(USER, generation_id=gen, bucket=bucket)
+
+    balance = await service.balance(USER)
+    assert balance.free_balance == 10  # 11 DEĞİL: Ağustos kredisi Eylül'e sızmamalı
+    assert balance.paid_balance == 15
+    free_total, paid_total = await repo.ledger_totals(USER)
+    assert (balance.free_balance, balance.paid_balance) == (free_total, paid_total)
+
+
+async def test_period_is_not_rolled_back_when_the_clock_moves_backwards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Saat geriye giderse (NTP düzeltmesi, saatleri kaymış iki instance) dönem
+    yenilemesi HİÇBİR ŞEY yapmamalı.
+
+    Eski koda karşı FAIL eder: Eylül'de olan hesap için `expire`
+    (period_key="2026-09") ledger'da yoktu, YAZILIRDI (-10); `monthly`
+    (period_key="2026-08") Ağustos'tan zaten vardı, ÇAKIŞIRDI. Kısmi yazma
+    `expired or granted`i True yaptığı için bakiye 10'a yeniden SET edilir,
+    ledger 10 azalmış olurdu: `balance == SUM(delta)` kalıcı olarak bozulur.
+    Onarılamaz da -- ledger append-only, bir satırı UPDATE/DELETE etmek çözüm
+    değil.
+    """
+    repo = InMemoryCreditRepository()
+    service, clock = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))
+    await service.balance(USER)
+    clock["now"] = datetime(2026, 9, 2, 12, 0, tzinfo=UTC)
+    assert (await service.balance(USER)).free_balance == 10
+
+    clock["now"] = datetime(2026, 8, 31, 20, 55, tzinfo=UTC)  # saat geri gitti
+    balance = await service.balance(USER)
+
+    assert balance.free_balance == 10
+    free_total, paid_total = await repo.ledger_totals(USER)
+    assert (balance.free_balance, balance.paid_balance) == (free_total, paid_total)
+
+
 async def test_period_rollover_resets_free_and_leaves_paid(monkeypatch: pytest.MonkeyPatch) -> None:
     repo = InMemoryCreditRepository()
     service, clock = make_service(monkeypatch, repo, datetime(2026, 8, 24, 12, 0, tzinfo=UTC))

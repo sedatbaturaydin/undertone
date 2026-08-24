@@ -733,10 +733,15 @@ class InMemoryCreditRepository:
     async def stale_spends(
         self, user_id: str, *, older_than: datetime
     ) -> list[tuple[str, Bucket]]:
+        # `e.user_id == user_id` SQL tarafındaki `closed` alt sorgusunun aynısı
+        # (bkz. `sql.py`): kapanış satırları yalnızca BU kullanıcının satırlarından
+        # toplanıyor. İki implementasyonun ayrışmaması bu dalda tekrar tekrar
+        # maliyet çıkardı; birinde filtre varken diğerinde olmaması, testleri geçen
+        # ama canlıda başka davranan bir çift üretirdi.
         settled = {
             e.generation_id
             for e, _ in self._entries
-            if e.kind in (LedgerKind.settle, LedgerKind.refund)
+            if e.user_id == user_id and e.kind in (LedgerKind.settle, LedgerKind.refund)
         }
         return [
             (e.generation_id, e.bucket)
