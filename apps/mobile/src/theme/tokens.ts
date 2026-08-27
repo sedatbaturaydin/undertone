@@ -40,6 +40,11 @@ export interface Palette {
    * değişmezi delinirdi. `inkButtonText`'in Spotify karşılığı.
    */
   spotifyText: string;
+  /**
+   * Yıkıcı butonun yazısı. `spotifyText` ile aynı gerekçe: `danger` zemininin
+   * üstüne bir renk gerekiyor ve bileşenin hex görmemesi gerekiyor.
+   */
+  dangerText: string;
   /** "henüz Spotify'da yok" rozeti zemini */
   warnBg: string;
   /** "henüz Spotify'da yok" rozeti yazısı */
@@ -84,6 +89,7 @@ export const lightPalette: Palette = {
   inkButtonText: '#FBFAF9',
   spotify: '#1DB954',
   spotifyText: '#FFFFFF',
+  dangerText: '#FFFFFF',
   warnBg: '#FDF3DA',
   warn: '#8A6A18',
   danger: '#CF222E',
@@ -125,6 +131,9 @@ export const darkPalette: Palette = {
   spotify: '#1ED760',
   // Açılmış yeşilin üstünde beyaz kontrastı düşürüyor; koyu yazı okunur kalıyor.
   spotifyText: '#0B1F12',
+  // Koyu temanın `danger`ı açılmış bir kırmızı (#FF6B6B); üstünde beyaz kontrastı
+  // düşük kalıyor, koyu yazı okunur -- `spotifyText` ile aynı gerekçe.
+  dangerText: '#2A0F0F',
   warnBg: '#2A2412',
   warn: '#D9BE72',
   danger: '#FF6B6B',
