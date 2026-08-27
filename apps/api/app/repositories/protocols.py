@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Protocol
 
 from app.schemas.credits import Bucket, LedgerKind
+from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -428,5 +429,53 @@ class CreditRepository(Protocol):
         Hata yolunun `commit` karşılığı: `lock_account`/`create_account` ile
         `commit` arasında bir istisna fırlarsa çağıran bunu çağırmalı, yoksa
         bellek implementasyonunda kilit sonsuza kadar tutulur.
+        """
+        ...
+
+
+class FeedbackRepository(Protocol):
+    """Playlist ve parça geri bildirimi; hedef başına TEK satır.
+
+    `set_*` çağrıları upsert; `value=None` satırı siler. "Aynı değere tekrar
+    dokunma" diye bir kavram YOK: toggle kararı istemcide (spec §3.2), burada
+    yazma saf "bu değere ayarla" kalıyor ki ağ tekrarı geri bildirimi sessizce
+    silmesin.
+    """
+
+    async def get_for_playlist(self, user_id: str, playlist_id: str) -> PlaylistFeedback:
+        """Sahiplik kontrolü YOK: çağıran playlist'i zaten `PlaylistRepository.get`
+        ile okumuş oluyor ve o okuma `user_id` filtreliyor. Yine de sorgu `user_id`
+        filtreler -- başkasının işareti sızmamalı."""
+        ...
+
+    async def set_playlist(
+        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+    ) -> None: ...
+
+    async def set_item(
+        self,
+        user_id: str,
+        playlist_id: str,
+        position: int,
+        value: FeedbackValue | None,
+        artist: tuple[str, str] | None,
+    ) -> None:
+        """`artist` = (normalize anahtar, gösterim adı); yalnızca `less_artist` iken dolu.
+
+        Gösterim adı da parametre çünkü SQL implementasyonu onu item satırından
+        okuyabilirdi ama o zaman iki implementasyon iki ayrı kaynaktan beslenir ve
+        davranış eşitliği testi gerçek bir şey kanıtlamaz olurdu. Çağıran zaten
+        elinde tutuyor (playlist'i okumuş durumda).
+
+        Olmayan `position` sessizce yok sayılıyor; uç bunu 404'e çeviriyor.
+        """
+        ...
+
+    async def avoided_artists(self, user_id: str, limit: int = 50) -> list[str]:
+        """"Daha az öner" denen sanatçıların GÖSTERİM adları, en yeniden eskiye.
+
+        Aynı sanatçının birden çok işareti tek ada iniyor (`artist_key` üzerinden).
+        İstem bloğuna yazıldığı için normalize anahtar değil okunabilir ad dönüyor
+        (spec §3.3).
         """
         ...

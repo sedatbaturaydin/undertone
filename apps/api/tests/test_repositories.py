@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from app.models import ListeningSnapshot, StreamingConnection, User
 from app.repositories.memory import (
+    InMemoryFeedbackRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryStreamingConnectionRepository,
@@ -822,3 +823,95 @@ async def test_parsed_intent_survives_sql_roundtrip(sql_repos) -> None:
 
     assert found is not None
     assert found.parsed_intent == generation.parsed_intent
+
+
+# --- Geri bildirim (bellek içi) -----------------------------------------------------
+#
+# SQL karşılıkları `tests/sql/test_feedback_repo.py`de: şemanın kısmi tekil indeksleri
+# gerçek Postgres istiyor. Buradaki testler taklidin aynı davranışı verdiğini
+# doğruluyor — uç testleri bellek içi repo ile koşuyor, taklit yanlışsa o testler
+# şemanın izin vermediği bir dünyayı doğrulamış olur.
+
+
+async def test_memory_feedback_keeps_one_row_per_target() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_playlist(USER_A, "p1", "up")
+    await repo.set_playlist(USER_A, "p1", "down")
+    await repo.set_item(USER_A, "p1", 3, "down", None)
+    await repo.set_item(USER_A, "p1", 3, "less_artist", ("boards of canada", "Boards of Canada"))
+
+    state = await repo.get_for_playlist(USER_A, "p1")
+    assert state.playlist == "down"
+    assert state.items == {3: "less_artist"}
+
+
+async def test_memory_feedback_none_removes_the_row() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_playlist(USER_A, "p1", "up")
+    await repo.set_playlist(USER_A, "p1", None)
+    await repo.set_item(USER_A, "p1", 1, "up", None)
+    await repo.set_item(USER_A, "p1", 1, None, None)
+
+    state = await repo.get_for_playlist(USER_A, "p1")
+    assert state.playlist is None
+    assert state.items == {}
+
+
+async def test_memory_feedback_is_scoped_to_the_user() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_playlist(USER_A, "p1", "up")
+    await repo.set_item(USER_A, "p1", 1, "down", None)
+
+    state = await repo.get_for_playlist(USER_B, "p1")
+    assert state.playlist is None
+    assert state.items == {}
+
+
+async def test_memory_feedback_is_scoped_to_the_playlist() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER_A, "p1", 1, "down", None)
+
+    assert (await repo.get_for_playlist(USER_A, "p2")).items == {}
+
+
+async def test_memory_avoided_artists_dedupes() -> None:
+    """Aynı sanatçı iki kez işaretlendiyse isteme iki kez yazılmamalı."""
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER_A, "p1", 1, "less_artist", ("boards of canada", "Boards of Canada"))
+    await repo.set_item(USER_A, "p2", 1, "less_artist", ("aphex twin", "Aphex Twin"))
+    await repo.set_item(USER_A, "p3", 1, "less_artist", ("boards of canada", "Boards of Canada"))
+
+    assert sorted(await repo.avoided_artists(USER_A)) == ["Aphex Twin", "Boards of Canada"]
+
+
+async def test_memory_avoided_artists_puts_the_newest_first() -> None:
+    """Sıra `limit` yüzünden önemli: tavana takılınca DÜŞEN, en eski işaret olmalı.
+
+    Tekrarlanan bir sanatçıyla test edilemez -- o durumda ileri ve geri sıralama
+    aynı sonucu verir ve test `reversed`i silsen bile yeşil kalır (ilk yazımında
+    tam olarak bu oldu).
+    """
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER_A, "p1", 1, "less_artist", ("aphex twin", "Aphex Twin"))
+    await repo.set_item(USER_A, "p2", 1, "less_artist", ("boards of canada", "Boards of Canada"))
+
+    assert await repo.avoided_artists(USER_A) == ["Boards of Canada", "Aphex Twin"]
+    assert await repo.avoided_artists(USER_A, limit=1) == ["Boards of Canada"]
+
+
+async def test_memory_avoided_artists_drops_the_artist_when_value_changes() -> None:
+    """`less_artist` → `down` geçişi sanatçıyı kaçınma listesinden düşürmeli."""
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER_A, "p1", 1, "less_artist", ("aphex twin", "Aphex Twin"))
+    await repo.set_item(USER_A, "p1", 1, "down", None)
+
+    assert await repo.avoided_artists(USER_A) == []
+
+
+async def test_memory_avoided_artists_is_scoped_and_limited() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER_A, "p1", 1, "less_artist", ("aphex twin", "Aphex Twin"))
+    await repo.set_item(USER_B, "p2", 1, "less_artist", ("slowdive", "Slowdive"))
+
+    assert await repo.avoided_artists(USER_A) == ["Aphex Twin"]
+    assert await repo.avoided_artists(USER_A, limit=0) == []
