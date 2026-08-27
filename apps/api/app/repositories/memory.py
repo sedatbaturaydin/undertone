@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.repositories.protocols import AccountRow, LedgerEntry
 from app.schemas.credits import Bucket, LedgerKind
+from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -846,3 +847,64 @@ class InMemoryCreditRepository:
             if lock is not None and lock.locked():
                 lock.release()
             del self._held[user_id]
+
+
+class InMemoryFeedbackRepository:
+    """Geri bildirim; SQL şemasının kısmi tekil indekslerini sözlükle taklit ediyor.
+
+    İki sözlük: playlist düzeyi `(user_id, playlist_id)`, parça düzeyi
+    `(user_id, playlist_id, position)`. SQL tarafı parçayı item UUID'siyle
+    tekilleştiriyor; `(playlist_id, position)` çifti o UUID ile birebir eşleşiyor
+    (`uq_playlist_position`), yani iki implementasyon aynı davranışı veriyor.
+    """
+
+    def __init__(self) -> None:
+        self._playlists: dict[tuple[str, str], PlaylistVerdict] = {}
+        self._items: dict[tuple[str, str, int], FeedbackValue] = {}
+        # Ekleme sırası korunuyor (dict): `avoided_artists` en yeniyi başa alıyor.
+        self._artists: dict[tuple[str, str, int], tuple[str, str]] = {}
+
+    async def get_for_playlist(self, user_id: str, playlist_id: str) -> PlaylistFeedback:
+        items: dict[int, FeedbackValue] = {
+            position: value
+            for (owner, pid, position), value in self._items.items()
+            if owner == user_id and pid == playlist_id
+        }
+        return PlaylistFeedback(
+            playlist=self._playlists.get((user_id, playlist_id)), items=items
+        )
+
+    async def set_playlist(
+        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+    ) -> None:
+        key = (user_id, playlist_id)
+        if value is None:
+            self._playlists.pop(key, None)
+        else:
+            self._playlists[key] = value
+
+    async def set_item(
+        self,
+        user_id: str,
+        playlist_id: str,
+        position: int,
+        value: FeedbackValue | None,
+        artist: tuple[str, str] | None,
+    ) -> None:
+        key = (user_id, playlist_id, position)
+        # Önce sil: hedef başına tek satır (SQL'deki kısmi tekil indeksin karşılığı)
+        # ve `less_artist` -> `down` geçişinde sanatçı işareti de düşmeli.
+        self._items.pop(key, None)
+        self._artists.pop(key, None)
+        if value is None:
+            return
+        self._items[key] = value
+        if value == "less_artist" and artist is not None:
+            self._artists[key] = artist
+
+    async def avoided_artists(self, user_id: str, limit: int = 50) -> list[str]:
+        names: dict[str, str] = {}
+        for (owner, _, _), (artist_key, display) in reversed(list(self._artists.items())):
+            if owner == user_id:
+                names.setdefault(artist_key, display)
+        return list(names.values())[:limit]

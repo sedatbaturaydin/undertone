@@ -2,12 +2,15 @@ import { API_V1 } from './config';
 import { supabase } from './supabase';
 import type {
   CreditBalance,
+  FeedbackValue,
   Generation,
   InsufficientCreditsDetail,
   ListeningOverview,
   Playlist,
   PlaylistExportInput,
   PlaylistExportResult,
+  PlaylistFeedback,
+  PlaylistVerdict,
   SpotifyCallbackInput,
   SpotifyConnectConfig,
   SpotifyStatus,
@@ -107,6 +110,21 @@ export const api = {
     request<PlaylistExportResult>(`/playlists/${playlistId}/export/spotify`, {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+
+  getPlaylistFeedback: (playlistId: string) =>
+    request<PlaylistFeedback>(`/playlists/${playlistId}/feedback`),
+  // PUT saf "bu değere ayarla": `null` geri bildirimi kaldırıyor. Toggle kararı
+  // ekranın işi -- o an hangi değerin seçili olduğunu zaten biliyor.
+  setPlaylistFeedback: (playlistId: string, value: PlaylistVerdict | null) =>
+    request<PlaylistFeedback>(`/playlists/${playlistId}/feedback`, {
+      method: 'PUT',
+      body: JSON.stringify({ value }),
+    }),
+  setTrackFeedback: (playlistId: string, position: number, value: FeedbackValue | null) =>
+    request<PlaylistFeedback>(`/playlists/${playlistId}/items/${position}/feedback`, {
+      method: 'PUT',
+      body: JSON.stringify({ value }),
     }),
 
   getCredits: () => request<CreditBalance>('/credits'),

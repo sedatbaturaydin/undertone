@@ -9,6 +9,7 @@ modelin elinde "yıllardır dinliyor" ile "bu hafta keşfetti" ayrımı yoktu.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
@@ -247,3 +248,39 @@ def test_empty_snapshots_give_empty_profile() -> None:
     assert profile.core_tracks == []
     assert profile.recent_tracks == []
     assert profile.as_prompt_block() == ""
+
+
+# --- Kaçınılan sanatçılar (geri bildirim) -------------------------------------------
+
+
+def test_avoided_artists_appear_in_the_prompt_block() -> None:
+    """Kullanıcının "daha az öner" dediği sanatçılar isteme GÖSTERİM adıyla giriyor.
+
+    Normalize anahtar (`boards of canada`) yazmak modele bozuk bir ad göstermek
+    olurdu; eşleştirme anahtarının işi ayrı (spec §3.3).
+    """
+    profile = replace(
+        build_taste_profile([_artists_snapshot(["Ethel Cain"], TimeRange.long_term)]),
+        avoided_artists=["Boards of Canada", "Aphex Twin"],
+    )
+
+    block = profile.as_prompt_block()
+
+    assert "KAÇINILACAK SANATÇILAR" in block
+    assert "- Boards of Canada" in block
+    assert "- Aphex Twin" in block
+    # En sonda: modelin son okuduğu kısıt olsun ve zevk bölümlerini bölmesin.
+    assert block.index("ÇEKİRDEK SANATÇILAR") < block.index("KAÇINILACAK SANATÇILAR")
+
+
+def test_no_avoided_artists_means_no_section() -> None:
+    """Boş başlık hem token israfı hem modele gürültü (diğer bölümlerle aynı kural)."""
+    profile = build_taste_profile([_artists_snapshot(["Ethel Cain"], TimeRange.long_term)])
+
+    assert "KAÇINILACAK" not in profile.as_prompt_block()
+
+
+def test_avoided_artists_default_to_empty() -> None:
+    """Geri bildirim vermemiş kullanıcı için alan boş: `build_taste_profile`
+    imzası değişmiyor, veriyi çağıran ekliyor (modül saf kalıyor)."""
+    assert build_taste_profile([]).avoided_artists == []

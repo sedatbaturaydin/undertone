@@ -33,6 +33,7 @@ from app.api.dependencies import (  # noqa: E402
     get_catalog_match_repository,
     get_credit_service,
     get_enrichment_job_repository,
+    get_feedback_repository,
     get_generation_repository,
     get_listening_repository,
     get_playlist_repository,
@@ -48,6 +49,7 @@ from app.repositories.memory import (  # noqa: E402
     InMemoryCatalogMatchRepository,
     InMemoryCreditRepository,
     InMemoryEnrichmentJobRepository,
+    InMemoryFeedbackRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryPlaylistRepository,
@@ -175,6 +177,10 @@ def client(
     app.dependency_overrides[get_playlist_repository] = lambda: playlists
     app.dependency_overrides[get_catalog_match_repository] = lambda: catalog_matches
     app.dependency_overrides[get_credit_service] = lambda: credit_service
+    # Taze repo: modül seviyesindeki `_memory_feedback` tekili testler arasında
+    # sızardı ve bir testin yazdığı geri bildirim diğerinde görünürdü.
+    feedback_repo = InMemoryFeedbackRepository()
+    app.dependency_overrides[get_feedback_repository] = lambda: feedback_repo
     yield TestClient(app)
     app.dependency_overrides.clear()
 

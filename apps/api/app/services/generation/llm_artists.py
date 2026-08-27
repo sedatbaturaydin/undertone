@@ -46,6 +46,9 @@ Dinleme profilini nasıl kullanacaksın:
   olmalı. Keşif varsayılan, kullanıcı açıkça bildiği şeyleri istemedikçe.
 - "ÇEKİRDEK" bölümleri kalıcı zevkini, "ŞU ARALIK DİNLEDİKLERİ" ve "SON DİNLEDİĞİ
   PARÇALAR" bölümleri şimdiki ruh hâlini anlatır.
+- "KAÇINILACAK SANATÇILAR" bölümü varsa oradaki hiçbir adı SEÇME. Kullanıcı onlardan
+  daha az istediğini açıkça söyledi; bir istisna, bir "ama bu isteğe çok uyuyor"
+  yoktur.
 
 İstekte bir sanatçı, grup ya da sahne referansı geçiyorsa:
 - Onu estetik bir çapa olarak al; listeyi o sanatçıyla doldurma.

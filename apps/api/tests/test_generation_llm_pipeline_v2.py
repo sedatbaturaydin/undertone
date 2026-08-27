@@ -6,23 +6,31 @@ girmiyor: havuzdaki her parça sağlayıcıdan geldi.
 
 from __future__ import annotations
 
+import logging
+
+import pytest
+
 from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.taste_profile import TasteProfile
+from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.usage import LlmUsage
 from app.services.music.models import ProviderTrack
 
 
-def _profile(known: KnownSet | None = None) -> TasteProfile:
+def _profile(
+    known: KnownSet | None = None, *, avoided: list[str] | None = None
+) -> TasteProfile:
     return TasteProfile(
         core_artists=["Ethel Cain"],
         current_artists=[],
         core_tracks=[("Tempest", "Ethel Cain")],
         recent_tracks=[],
         known=known or KnownSet(),
+        avoided_artists=avoided or [],
     )
 
 
@@ -457,3 +465,98 @@ async def test_adjacent_same_artist_is_separated() -> None:
 
     artists = [i.artist_name for i in result.playlist_items]
     assert all(a != b for a, b in zip(artists, artists[1:], strict=False))
+
+
+# --- Kaçınılan sanatçılar (geri bildirim spec §5.2) --------------------------------
+
+
+async def test_avoided_artist_is_dropped_from_pass_one(caplog) -> None:
+    """Kural istemde VAR ama süzgeç de var: modelin itaatine güvenilmiyor.
+
+    Dosyanın kendi ilkesi — deterministik kurallar öneri algoritması değil, kalite
+    kontrolü. Kaçınılan ad farklı yazımla veriliyor: süzgeç `normalize()` üzerinden
+    çalışmazsa test kırmızı olur.
+    """
+    picker = FakePicker(["Boards of Canada", "A"])
+    catalog = _catalog_for({"Boards of Canada": 2, "A": 2})
+    curator = FakeCurator(["c01", "c02"])
+
+    with caplog.at_level(logging.INFO):
+        result = await run_llm_pipeline_v2(
+            picker,
+            catalog,
+            curator,
+            prompt="p",
+            profile=_profile(avoided=["boards of CANADA"]),
+            target=2,
+        )
+
+    assert {i.artist_name for i in result.playlist_items} == {"A"}
+    # Sessiz süzme, eski motorun `source_cap_relaxed` hatasıydı: kısıt devreye
+    # giriyor, kalite iddiası değişiyor, kimse görmüyor.
+    assert any("kaçınılan" in message for message in caplog.messages)
+
+
+async def test_no_avoided_artists_leaves_the_pick_untouched() -> None:
+    picker = FakePicker(["Boards of Canada", "A"])
+    catalog = _catalog_for({"Boards of Canada": 2, "A": 2})
+    curator = FakeCurator(["c01", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2
+    )
+
+    assert {i.artist_name for i in result.playlist_items} == {"Boards of Canada", "A"}
+
+
+async def test_all_artists_avoided_fails_loudly() -> None:
+    """Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı."""
+    picker = FakePicker(["Boards of Canada"])
+    catalog = _catalog_for({"Boards of Canada": 2})
+    curator = FakeCurator(["c01"])
+
+    with pytest.raises(PlaylistGenerationFailed):
+        await run_llm_pipeline_v2(
+            picker,
+            catalog,
+            curator,
+            prompt="p",
+            profile=_profile(avoided=["Boards of Canada"]),
+            target=1,
+        )
+
+
+async def test_thin_pick_after_filtering_warns_but_runs(caplog) -> None:
+    """Tur DÜŞMÜYOR: kullanıcı krediyi harcadı ve "çok fazla sanatçıyı reddettin"
+    ona anlamlı bir hata değil. Ama kalite iddiası zayıfladı, uyarı düşüyor."""
+    picker = FakePicker(["Boards of Canada", "A"])
+    catalog = _catalog_for({"Boards of Canada": 2, "A": 2})
+    curator = FakeCurator(["c01"])
+
+    with caplog.at_level(logging.WARNING):
+        result = await run_llm_pipeline_v2(
+            picker,
+            catalog,
+            curator,
+            prompt="p",
+            profile=_profile(avoided=["Boards of Canada"]),
+            target=1,
+        )
+
+    assert len(result.playlist_items) == 1
+    assert any("alt sınır" in message for message in caplog.messages)
+
+
+async def test_thin_pick_without_filtering_stays_quiet(caplog) -> None:
+    """Modelin az sanatçı döndürmesi kaçınmadan bağımsız bir durum: uyarı ona ait
+    değil. Aksi hâlde her küçük tur alakasız bir "alt sınır" uyarısı basardı."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(["c01"])
+
+    with caplog.at_level(logging.WARNING):
+        await run_llm_pipeline_v2(
+            picker, catalog, curator, prompt="p", profile=_profile(), target=1
+        )
+
+    assert not any("alt sınır" in message for message in caplog.messages)

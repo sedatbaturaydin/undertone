@@ -19,6 +19,7 @@ from app.repositories.memory import (
     InMemoryCatalogMatchRepository,
     InMemoryCreditRepository,
     InMemoryEnrichmentJobRepository,
+    InMemoryFeedbackRepository,
     InMemoryGenerationRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryPlaylistRepository,
@@ -29,6 +30,7 @@ from app.repositories.protocols import (
     ArtistMetadataRepository,
     CatalogMatchRepository,
     EnrichmentJobRepository,
+    FeedbackRepository,
     GenerationRepository,
     ListeningSnapshotRepository,
     PlaylistRepository,
@@ -40,6 +42,7 @@ from app.repositories.sql import (
     SqlCatalogMatchRepository,
     SqlCreditRepository,
     SqlEnrichmentJobRepository,
+    SqlFeedbackRepository,
     SqlGenerationRepository,
     SqlListeningSnapshotRepository,
     SqlPlaylistRepository,
@@ -93,6 +96,7 @@ _memory_playlists = InMemoryPlaylistRepository(_memory_generations)
 # gerekçe). Kullanıcı başına `asyncio.Lock` içerdiğinden test ortamında TEK bir örneği
 # testler arası paylaşmak yerine `conftest.py` her testte taze bir tane enjekte ediyor.
 _memory_credits = InMemoryCreditRepository()
+_memory_feedback = InMemoryFeedbackRepository()
 
 # V2 havuzunun sanatçı arama cache'i. Süreç seviyesinde ve kullanıcıdan bağımsız:
 # sanatçı kataloğu herkes için aynı, ve asıl kazanç ÜRETİMLER ARASI tekrar
@@ -172,6 +176,16 @@ async def get_catalog_match_repository(
         yield SqlCatalogMatchRepository(session)
 
 
+async def get_feedback_repository(settings: SettingsDep) -> AsyncIterator[FeedbackRepository]:
+    if not settings.has_database:
+        yield _memory_feedback
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlFeedbackRepository(session)
+
+
 async def get_playlist_repository(settings: SettingsDep) -> AsyncIterator[PlaylistRepository]:
     if not settings.has_database:
         yield _memory_playlists
@@ -197,6 +211,7 @@ CatalogMatchRepoDep = Annotated[
     CatalogMatchRepository, Depends(get_catalog_match_repository)
 ]
 PlaylistRepoDep = Annotated[PlaylistRepository, Depends(get_playlist_repository)]
+FeedbackRepoDep = Annotated[FeedbackRepository, Depends(get_feedback_repository)]
 
 
 # LLM_MODEL boşken kullanılacak model. Kullanıcı kararı (2026-08-08): reasoning'siz,

@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 
 import { ExportSuccess } from '@/components/ExportSuccess';
+import { TrackFeedbackSheet } from '@/components/TrackFeedbackSheet';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Gradient } from '@/components/Gradient';
 import { Badge } from '@/components/ui/Badge';
@@ -32,7 +33,13 @@ import { api, ApiError, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { nextRefreshLabel, totalDuration } from '@/lib/format';
 import { userKey } from '@/lib/query';
-import type { Generation, PlaylistExportResult } from '@/lib/types';
+import type {
+  FeedbackValue,
+  Generation,
+  PlaylistExportResult,
+  PlaylistFeedback,
+  PlaylistVerdict,
+} from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -72,6 +79,8 @@ export default function ResultScreen() {
   const { palette } = useTheme();
   const userId = useAuth((s) => s.session?.user?.id ?? null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Menüsü açık parçanın sırası; `null` = menü kapalı.
+  const [sheetPosition, setSheetPosition] = useState<number | null>(null);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: userKey(userId, 'generation', id),
@@ -98,6 +107,55 @@ export default function ResultScreen() {
   });
 
   const playlistId = data?.playlist?.id;
+
+  // Ayrı sorgu anahtarı: üretim önbelleğinin içindeki iç içe playlist nesnesini
+  // yamalamak yerine küçük ve düz bir nesne. Optimistik güncelleme böylece basit
+  // kalıyor ve `Playlist` şeması geri bildirim taşımıyor (backend `position` ile
+  // adresliyor).
+  const feedbackKey = userKey(userId, 'playlist-feedback', playlistId ?? '');
+  const feedback = useQuery({
+    queryKey: feedbackKey,
+    queryFn: () => api.getPlaylistFeedback(playlistId as string),
+    enabled: !!playlistId,
+  });
+
+  /** Optimistik yazma: dokunuş anında işaret görünsün, ağ turu beklenmesin. */
+  function optimistic(next: (previous: PlaylistFeedback | undefined) => PlaylistFeedback) {
+    return async () => {
+      await queryClient.cancelQueries({ queryKey: feedbackKey });
+      const previous = queryClient.getQueryData<PlaylistFeedback>(feedbackKey);
+      queryClient.setQueryData<PlaylistFeedback>(feedbackKey, next(previous));
+      return { previous };
+    };
+  }
+
+  // Hata olursa önceki durum geri konuyor: ekranda duran ama sunucuya ulaşmamış
+  // bir işaret sessiz bir yalan olurdu.
+  const rollback = (_e: unknown, _v: unknown, context: { previous?: PlaylistFeedback } | undefined) =>
+    queryClient.setQueryData(feedbackKey, context?.previous);
+
+  const playlistFeedback = useMutation({
+    mutationFn: (value: PlaylistVerdict | null) =>
+      api.setPlaylistFeedback(playlistId as string, value),
+    onMutate: (value) =>
+      optimistic((previous) => ({ playlist: value, items: previous?.items ?? {} }))(),
+    onError: rollback,
+    onSuccess: (state) => queryClient.setQueryData(feedbackKey, state),
+  });
+
+  const trackFeedback = useMutation({
+    mutationFn: ({ position, value }: { position: number; value: FeedbackValue | null }) =>
+      api.setTrackFeedback(playlistId as string, position, value),
+    onMutate: ({ position, value }) =>
+      optimistic((previous) => {
+        const items = { ...(previous?.items ?? {}) };
+        if (value === null) delete items[String(position)];
+        else items[String(position)] = value;
+        return { playlist: previous?.playlist ?? null, items };
+      })(),
+    onError: rollback,
+    onSuccess: (state) => queryClient.setQueryData(feedbackKey, state),
+  });
   const exportMutation = useMutation<PlaylistExportResult, Error>({
     mutationFn: () => api.exportPlaylistToSpotify(playlistId as string),
     onSuccess: () => {
@@ -156,6 +214,8 @@ export default function ResultScreen() {
   }
 
   const { playlist } = data;
+  const sheetTrack = playlist.items.find((item) => item.position === sheetPosition) ?? null;
+  const verdict = feedback.data?.playlist ?? null;
   const exported = exportMutation.data;
 
   if (exported) {
@@ -245,6 +305,41 @@ export default function ResultScreen() {
           />
         </View>
 
+        <View style={styles.verdict}>
+          <Text style={[type.small, { color: palette.textMuted }]}>Bu liste nasıldı?</Text>
+          {/* İkinci dokunuş `null` gönderiyor: toggle burada, çünkü seçili değeri
+              bilen taraf bu. Sunucuda toggle olsaydı PUT idempotent olmazdı. */}
+          {(['up', 'down'] as const).map((value) => (
+            <Pressable
+              key={value}
+              accessibilityRole="button"
+              accessibilityState={{ selected: verdict === value }}
+              accessibilityLabel={value === 'up' ? 'Beğendim' : 'Beğenmedim'}
+              hitSlop={8}
+              onPress={() => playlistFeedback.mutate(verdict === value ? null : value)}
+            >
+              <Text
+                style={[
+                  styles.verdictIcon,
+                  { color: verdict === value ? palette.text : palette.textFaint },
+                ]}
+              >
+                {value === 'up' ? '♥' : '✕'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        {playlistFeedback.isError && (
+          <Text style={[type.micro, { color: palette.danger }]}>
+            Geri bildirim kaydedilemedi, tekrar dene.
+          </Text>
+        )}
+        {trackFeedback.isError && (
+          <Text style={[type.micro, { color: palette.danger }]}>
+            Parça geri bildirimi kaydedilemedi, tekrar dene.
+          </Text>
+        )}
+
         {!connected && (
           <Text style={[type.micro, { color: palette.textFaint }]}>
             {'Spotify’a aktarmak için hesabını Ayarlar > Entegrasyonlar’dan bağla.'}
@@ -277,10 +372,26 @@ export default function ResultScreen() {
               artistName={item.artist_name}
               durationMs={item.duration_ms}
               albumImageUrl={item.album_image_url}
+              feedback={feedback.data?.items[String(item.position)] ?? null}
+              onMenu={() => setSheetPosition(item.position)}
             />
           ))}
         </View>
       </ScrollView>
+
+      {sheetTrack && (
+        <TrackFeedbackSheet
+          visible
+          trackName={sheetTrack.track_name}
+          artistName={sheetTrack.artist_name}
+          current={feedback.data?.items[String(sheetTrack.position)] ?? null}
+          onSelect={(value) => {
+            trackFeedback.mutate({ position: sheetTrack.position, value });
+            setSheetPosition(null);
+          }}
+          onClose={() => setSheetPosition(null)}
+        />
+      )}
     </View>
   );
 }
@@ -302,4 +413,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: space.md, marginTop: space.sm },
   action: { flex: 1 },
   list: { marginTop: space.md },
+  verdict: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  verdictIcon: { fontSize: 20, lineHeight: 24 },
 });

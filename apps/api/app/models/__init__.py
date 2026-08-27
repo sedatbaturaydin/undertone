@@ -6,6 +6,7 @@ içinde görebilir; bu modül o import'u garanti eder.
 
 from app.models.catalog import CatalogTrackMatch
 from app.models.credits import CreditAccount, CreditLedgerEntry
+from app.models.feedback import UserFeedback
 from app.models.generation import (
     GeneratedPlaylist,
     GeneratedPlaylistItem,
@@ -35,5 +36,6 @@ __all__ = [
     "ListeningSnapshotItem",
     "StreamingConnection",
     "User",
+    "UserFeedback",
     "WikidataSweepState",
 ]

@@ -6,9 +6,10 @@
  * yerde aynı rengi alıyor ve göz grupları kendiliğinden yakalıyor.
  */
 
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formatDuration, swatchIndexFor } from '@/lib/format';
+import type { FeedbackValue } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -18,11 +19,28 @@ interface TrackRowProps {
   artistName: string;
   durationMs: number | null;
   albumImageUrl: string | null;
+  /** Verilmişse satırın sonunda ⋯ çıkıyor. Verilmezse satır bugünkü hâlinde kalır. */
+  onMenu?: () => void;
+  feedback?: FeedbackValue | null;
 }
+
+/** Verilen geri bildirimin satırdaki karşılığı. */
+const MARK: Record<FeedbackValue, string> = {
+  up: '♥',
+  down: '✕',
+  less_artist: '↓',
+};
 
 const SWATCH_SIZE = 38;
 
-export function TrackRow({ trackName, artistName, durationMs, albumImageUrl }: TrackRowProps) {
+export function TrackRow({
+  trackName,
+  artistName,
+  durationMs,
+  albumImageUrl,
+  onMenu,
+  feedback,
+}: TrackRowProps) {
   const { palette } = useTheme();
   const swatch = palette.swatch[swatchIndexFor(artistName, SWATCH_COUNT)];
   const duration = formatDuration(durationMs);
@@ -54,6 +72,22 @@ export function TrackRow({ trackName, artistName, durationMs, albumImageUrl }: T
       {duration !== null && (
         <Text style={[type.micro, styles.duration, { color: palette.textFaint }]}>{duration}</Text>
       )}
+      {/* Verilen geri bildirim satırda görünüyor: kullanıcı ne verdiğini
+          hatırlamak zorunda kalmamalı. */}
+      {feedback != null && (
+        <Text style={[type.small, { color: palette.textMuted }]}>{MARK[feedback]}</Text>
+      )}
+      {onMenu !== undefined && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${trackName} için geri bildirim`}
+          onPress={onMenu}
+          hitSlop={8}
+          style={styles.menuButton}
+        >
+          <Text style={[styles.menuIcon, { color: palette.textFaint }]}>⋯</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -73,4 +107,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, gap: 2 },
   // tabular-nums: süreler sağda hizalı kalsın, rakam genişliği değişmesin.
   duration: { fontVariant: ['tabular-nums'] },
+  // 32pt: dokunma hedefi parmak için yeterli, satır yüksekliğini büyütmüyor.
+  menuButton: { minWidth: 32, minHeight: 32, alignItems: 'flex-end', justifyContent: 'center' },
+  menuIcon: { fontSize: 20, lineHeight: 22 },
 });

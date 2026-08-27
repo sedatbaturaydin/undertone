@@ -55,6 +55,7 @@ user_feedback
   playlist_item_id  uuid  NULL      fk generated_playlist_items(id) ON DELETE CASCADE
   feedback_type     text  NOT NULL  CHECK IN ('up', 'down', 'less_artist')
   artist_key        text  NULL
+  artist_name       text  NULL
   created_at        timestamptz NOT NULL default now()
 ```
 
@@ -113,20 +114,23 @@ gerektirseydi, üretim yolunun sıcak kısmına gereksiz iş binerdi.
 Bu yüzden `less_artist` satırı yazılırken item'ın `artist_name`'i
 `app.services.catalog.matching.normalize()` ile normalize edilip `artist_key`'e
 yazılıyor (aksan, büyük/küçük harf, noktalama atılıyor; Türkçe harf çevirisi dahil).
-Motor tarafı:
+İki kolon, iki iş: `artist_key` tekilleştirme ve eşleştirme (aynı sanatçının iki
+farklı yazımı tek satıra iniyor, okuma anında normalizasyon gerekmiyor),
+`artist_name` istem bloğuna yazılacak **gösterim adı** — `boards of canada` değil
+`Boards of Canada`.
 
 ```sql
-SELECT DISTINCT ON (f.artist_key) f.artist_key, i.artist_name
-FROM user_feedback f
-JOIN generated_playlist_items i ON i.id = f.playlist_item_id
-WHERE f.user_id = :user AND f.feedback_type = 'less_artist'
-ORDER BY f.artist_key, f.created_at DESC
+SELECT DISTINCT ON (artist_key) artist_key, artist_name, created_at
+FROM user_feedback
+WHERE user_id = :user AND feedback_type = 'less_artist'
+ORDER BY artist_key, created_at DESC
 ```
 
-Join yalnızca **gösterim adı** için: istem bloğuna `boards of canada` değil
-`Boards of Canada` yazılmalı. `artist_key`'in işi tekilleştirme ve eşleştirme —
-aynı sanatçının iki farklı yazımı tek satıra iniyor ve okuma anında normalizasyon
-gerekmiyor. Sorgu üretim başına bir kez, indeksli FK üzerinden koşuyor.
+Gösterim adı ilk tasarımda `generated_playlist_items`'a join'lenerek okunuyordu.
+SQL testi bunun **iki implementasyonu ayrıştırdığını** yakaladı: bellek içi repo
+(item tablosu yok) yazılan değeri döndürüyor, SQL join'den okuyordu; ikisi
+çeliştiğinde davranış eşitliği testi bir şey kanıtlamaz olurdu. Adı satıra
+yazmak hem bu ayrışmayı hem de üretim yolundaki join'i kaldırdı.
 
 `normalize()` seçildi, `name_key()` değil: ikincisi `artist|track` çifti üretiyor,
 burada parça alakasız.
@@ -138,14 +142,15 @@ kullanıcı birini geri alabilmeli. Tekrar `DISTINCT` ile okuma anında düşüy
 ### 3.4 Bütünlük CHECK'leri
 
 ```sql
-CHECK (feedback_type <> 'less_artist' OR (playlist_item_id IS NOT NULL AND artist_key IS NOT NULL))
-CHECK (feedback_type =  'less_artist' OR artist_key IS NULL)
+CHECK (feedback_type <> 'less_artist'
+       OR (playlist_item_id IS NOT NULL AND artist_key IS NOT NULL AND artist_name IS NOT NULL))
+CHECK (feedback_type = 'less_artist' OR (artist_key IS NULL AND artist_name IS NULL))
 ```
 
 Birincisi playlist düzeyinde `less_artist` yazılmasını imkânsız kılıyor (endpoint
 de reddediyor, ama şema tek savunma hattına bırakılmıyor). İkincisi `up`/`down`
-satırlarında bayat bir `artist_key` kalmasını engelliyor — `less_artist`'ten
-`down`'a geçen bir upsert kolonu temizlemek zorunda.
+satırlarında bayat bir sanatçı kalmasını engelliyor — `less_artist`'ten `down`'a
+geçen bir upsert iki kolonu da temizlemek zorunda.
 
 ### 3.5 Üç seçenek tek eksende
 

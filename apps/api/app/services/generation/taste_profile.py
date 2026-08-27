@@ -17,7 +17,7 @@ V1 profili 1.590 girdi token, bölümlü profil ~1.000.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.schemas.listening import Snapshot, SnapshotType
 from app.services.generation.familiarity import KnownSet, build_known_set
@@ -48,6 +48,11 @@ class TasteProfile:
     # Bölüm limitlerinden ETKİLENMEZ: kesme yalnızca istem bloğunu küçültür, ölçüm
     # tam kümeye bakar — aksi hâlde keşif oranı olduğundan yüksek görünür.
     known: KnownSet
+    # "Bu sanatçıdan daha az öner" denenlerin GÖSTERİM adları (geri bildirim spec §5.1).
+    # Profil "kullanıcı hakkında bildiğimiz şey"in taşıyıcısı olduğu için burada:
+    # `ArtistPicker` protokolüne dokunmadan hem isteme hem hatta ulaşıyor. Modülün
+    # saflığı korunuyor — veriyi ÇAĞIRAN okuyor, burası yalnızca biçimlendiriyor.
+    avoided_artists: list[str] = field(default_factory=list)
 
     def as_prompt_block(self) -> str:
         sections = (
@@ -55,6 +60,12 @@ class TasteProfile:
             (_ARTIST_SECTIONS[1][0], _artist_lines(self.current_artists)),
             ("ÇEKİRDEK PARÇALAR (kalıcı favorileri)", _track_lines(self.core_tracks)),
             ("SON DİNLEDİĞİ PARÇALAR", _track_lines(self.recent_tracks)),
+            # Kaçınma EN SONDA: modelin son okuduğu kısıt olsun ve zevk
+            # bölümlerinin arasını bölmesin.
+            (
+                "KAÇINILACAK SANATÇILAR (kullanıcı bunlardan daha az istedi)",
+                _artist_lines(self.avoided_artists),
+            ),
         )
         # Boş bölüm atlanıyor: başlık altında hiçbir şey olmaması modele "bu boyut
         # önemsiz" diye okunuyor, satır da bedava değil.

@@ -176,3 +176,14 @@ export interface InsufficientCreditsDetail {
   paid_balance: number;
   next_refresh_at: string;
 }
+
+/** Parça düzeyinde üç seçenek tek eksende: menüde de birbirini dışlıyorlar. */
+export type FeedbackValue = 'up' | 'down' | 'less_artist';
+/** Playlist düzeyinde `less_artist` anlamsız: hangi sanatçı? */
+export type PlaylistVerdict = 'up' | 'down';
+
+export interface PlaylistFeedback {
+  playlist: PlaylistVerdict | null;
+  /** Anahtar `position` (JSON nesne anahtarı olduğu için string). */
+  items: Record<string, FeedbackValue>;
+}

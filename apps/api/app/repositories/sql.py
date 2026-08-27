@@ -28,6 +28,7 @@ from app.models import (
     ListeningSnapshotItem,
     StreamingConnection,
     User,
+    UserFeedback,
     WikidataSweepState,
 )
 from app.models import (
@@ -35,6 +36,7 @@ from app.models import (
 )
 from app.repositories.protocols import AccountRow, LedgerEntry
 from app.schemas.credits import Bucket
+from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
 from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
 from app.schemas.integration import ProviderConnection
 from app.schemas.intent import PromptIntent
@@ -1002,6 +1004,122 @@ class SqlPlaylistRepository:
             .values(provider_playlist_id=provider_playlist_id)
         )
         await self.session.commit()
+
+
+
+class SqlFeedbackRepository:
+    """Playlist ve parça geri bildirimi.
+
+    Parça `position` ile adresleniyor ama satır item'ın UUID'sine bağlanıyor: adres
+    API'nin kararlı doğal anahtarı (`uq_playlist_position`), referans bütünlüğü ise
+    FK'nin işi -- hesap silindiğinde CASCADE de onun üzerinden çalışıyor.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_for_playlist(self, user_id: str, playlist_id: str) -> PlaylistFeedback:
+        result = await self.session.execute(
+            select(UserFeedback.feedback_type, GeneratedPlaylistItem.position)
+            .outerjoin(
+                GeneratedPlaylistItem,
+                GeneratedPlaylistItem.id == UserFeedback.playlist_item_id,
+            )
+            .where(
+                UserFeedback.user_id == _to_uuid(user_id),
+                UserFeedback.playlist_id == _to_uuid(playlist_id),
+            )
+        )
+        playlist: PlaylistVerdict | None = None
+        items: dict[int, FeedbackValue] = {}
+        for feedback_type, position in result:
+            if position is None:
+                playlist = cast(PlaylistVerdict, feedback_type)
+            else:
+                items[position] = cast(FeedbackValue, feedback_type)
+        return PlaylistFeedback(playlist=playlist, items=items)
+
+    async def set_playlist(
+        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+    ) -> None:
+        await self.session.execute(
+            delete(UserFeedback).where(
+                UserFeedback.user_id == _to_uuid(user_id),
+                UserFeedback.playlist_id == _to_uuid(playlist_id),
+                UserFeedback.playlist_item_id.is_(None),
+            )
+        )
+        if value is not None:
+            self.session.add(
+                UserFeedback(
+                    user_id=_to_uuid(user_id),
+                    playlist_id=_to_uuid(playlist_id),
+                    feedback_type=value,
+                )
+            )
+        await self.session.commit()
+
+    async def set_item(
+        self,
+        user_id: str,
+        playlist_id: str,
+        position: int,
+        value: FeedbackValue | None,
+        artist: tuple[str, str] | None,
+    ) -> None:
+        item_id = await self.session.scalar(
+            select(GeneratedPlaylistItem.id).where(
+                GeneratedPlaylistItem.playlist_id == _to_uuid(playlist_id),
+                GeneratedPlaylistItem.position == position,
+            )
+        )
+        if item_id is None:
+            # Olmayan sıra sessizce yok sayılıyor; uç bunu 404'e çeviriyor.
+            return
+        # Sil + ekle, `ON CONFLICT DO UPDATE` yerine: iki farklı kısmi tekil indeks
+        # var ve `on_conflict_do_update` tek bir hedef indeks istiyor. Silme,
+        # `less_artist` -> `down` geçişinde bayat `artist_key`i de götürüyor (CHECK
+        # aksi hâlde yazmayı reddederdi). İkisi aynı transaction'da: ara durum
+        # kimseye görünmüyor.
+        await self.session.execute(
+            delete(UserFeedback).where(
+                UserFeedback.user_id == _to_uuid(user_id),
+                UserFeedback.playlist_item_id == item_id,
+            )
+        )
+        if value is not None:
+            self.session.add(
+                UserFeedback(
+                    user_id=_to_uuid(user_id),
+                    playlist_id=_to_uuid(playlist_id),
+                    playlist_item_id=item_id,
+                    feedback_type=value,
+                    artist_key=artist[0] if value == "less_artist" and artist else None,
+                    artist_name=artist[1] if value == "less_artist" and artist else None,
+                )
+            )
+        await self.session.commit()
+
+    async def avoided_artists(self, user_id: str, limit: int = 50) -> list[str]:
+        """Join YOK: gösterim adı satırın kendisinde (spec §3.3). İlk yazımında
+        item tablosuna join'liyordu ve bellek içi repo yazılan değeri döndürdüğü
+        için ikisi ayrışabiliyordu -- SQL testi bunu yakaladı."""
+        # DISTINCT ON: aynı sanatçının birden çok işareti tek ada iniyor. Dış sorgu
+        # en yeniyi başa alıyor: `limit`e takılınca DÜŞEN en eski işaret olmalı.
+        deduped = (
+            select(UserFeedback.artist_key, UserFeedback.artist_name, UserFeedback.created_at)
+            .where(
+                UserFeedback.user_id == _to_uuid(user_id),
+                UserFeedback.feedback_type == "less_artist",
+            )
+            .distinct(UserFeedback.artist_key)
+            .order_by(UserFeedback.artist_key, UserFeedback.created_at.desc())
+            .subquery()
+        )
+        result = await self.session.execute(
+            select(deduped.c.artist_name).order_by(deduped.c.created_at.desc()).limit(limit)
+        )
+        return list(result.scalars())
 
 
 class SqlCatalogMatchRepository:

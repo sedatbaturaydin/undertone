@@ -832,7 +832,9 @@ doğrudan kanıtı.
 - **Migration 0006 dev Supabase'e henüz uygulanmadı** (`alembic upgrade head`
   gerekli) — `wikidata_sweep_state` tablosu şemada yok.
 - **SQL entegrasyon testleri yine atlandı** (`TEST_DATABASE_URL` yok, bilinen boşluk)
-  — süpürme durum deposu (`SweepStateRepository`) dahil.
+  — süpürme durum deposu (`SweepStateRepository`) dahil. *(2026-08-27: bu boşluk
+  kapandı — aynı Supabase örneğinde `undertone_test` veritabanı açıldı, kurulum
+  `apps/api/.env.example`de ve `make test-sql` hedefinde.)*
 
 ---
 
@@ -843,11 +845,24 @@ doğrudan kanıtı.
 **Durum:** Kısmen — Faz 1'de uçtan uca akışı test edebilmek için iskelet kuruldu:
 `src/app/index.tsx` (prompt + örnekler + geçmiş), `src/app/result/[id].tsx` (playlist).
 
-**Eksik:** Geri bildirim (beğen/beğenme, sanatçıdan az öner), yeniden üretme seçenekleri,
-`MVP.md §6`'daki ekran yapısı (tab'lar, profil/ayarlar, Spotify bağlantı ekranı),
-`TECH_STACK §2.4`'teki route yapısı, üretim ekranı (durum adımları).
+**Geri bildirim BİTTİ (2026-08-27).** Spec
+`docs/superpowers/specs/2026-08-27-geri-bildirim-design.md`, plan
+`docs/superpowers/plans/2026-08-27-geri-bildirim.md`. `user_feedback` tablosu
+(migration 0012) hedef başına tek satır tutuyor; üç uç (`GET`/`PUT` playlist,
+`PUT` parça) `position` ile adresliyor, yani `Playlist` şeması hiç değişmedi.
+Sonuç ekranında playlist düzeyi beğeni ve satır sonundaki `⋯` menüsü var.
+**"Bu sanatçıdan daha az öner" gerçekten işliyor:** kaçınılan sanatçılar pass 1'in
+isteminde bir bölüm olarak görünüyor VE hatta deterministik olarak süzülüyor.
+Parça beğenileri kaydediliyor ama motora girmiyor — ölçülmemiş bir kalite iddiası
+olurdu, veri birikince ayrı iş.
 
-**Bu faza gelen tablo:** `user_feedback`.
+Bununla `MVP.md §12`'nin **bütün** kabul kriterleri karşılandı.
+
+**Eksik:** yeniden üretme seçenekleri (MVP §6.6: daha tanıdık / keşif / enerjik /
+karanlık), `MVP.md §6`'daki ekran yapısı (tab'lar, profil/ayarlar, Spotify bağlantı
+ekranı), `TECH_STACK §2.4`'teki route yapısı, üretim ekranı (durum adımları).
+Mobil tarafta otomatik test yok (Faz 6 kalemi): geri bildirim arayüzü elle
+doğrulanıyor.
 
 **Bilinen hata — kullanıcılar arası cache sızıntısı (2026-08-20, düzeltilmedi):**
 Oturum değiştiğinde React Query cache'i temizlenmiyor. `queryClient` modül seviyesinde
