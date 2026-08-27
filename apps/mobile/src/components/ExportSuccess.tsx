@@ -88,7 +88,7 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
             label={'Spotify’da aç'}
             onPress={() => void Linking.openURL(result.provider_playlist_url)}
           />
-          <Button label="Arşive dön" variant="outline" onPress={onBackToArchive} />
+          <Button label="arşive dön" variant="outline" onPress={onBackToArchive} />
         </View>
       </ScrollView>
     </View>

@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Gradient } from '@/components/Gradient';
+import { Mascot } from '@/components/Mascot';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -23,7 +24,7 @@ import { nextRefreshLabel } from '@/lib/format';
 import { userKey } from '@/lib/query';
 import type { Generation, SpotifyStatus } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radius, space } from '@/theme/tokens';
+import { space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
 /**
@@ -61,6 +62,7 @@ export default function HomeScreen() {
   const queryClient = useQueryClient();
   const { palette } = useTheme();
   const [prompt, setPrompt] = useState('');
+  const [focused, setFocused] = useState(false);
   // Gönderilen prompt ayrı tutuluyor: `onSuccess` girdiyi temizliyor ve "Üretiliyor"
   // ekranındaki alıntı ondan sonra da doğru metni göstermeli.
   const [submitted, setSubmitted] = useState('');
@@ -130,39 +132,61 @@ export default function HomeScreen() {
       <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.topRow}>
-          <Overline>Undertone</Overline>
+          <View style={styles.brand}>
+            <Mascot size={22} />
+            <Overline>Undertone</Overline>
+          </View>
           <View style={styles.topRight}>
+            {/* Ayarlar ikonu, "bağlı" yazısının yerine. Durum NOKTASI kalıyor ama
+                rozet olarak: Spotify bağlı değilse üretim çalışmıyor, yani bu
+                bilgiyi ikonla birlikte kaybetmemek gerekiyor. Etiket de durumu
+                söylüyor -- ekran okuyucu için tek bilgi kaynağı o. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Spotify ${statusLabel(status)} — bağlantıları yönet`}
+              accessibilityLabel={`Ayarlar — Spotify ${statusLabel(status)}`}
               onPress={() => router.push('/settings/integrations')}
-              style={styles.statusRow}
+              hitSlop={8}
+              style={styles.iconButton}
             >
-              <View style={[styles.dot, { backgroundColor: dotColor }]} />
-              <Text style={[type.small, { color: palette.textMuted }]}>{statusLabel(status)}</Text>
+              <Text style={[styles.gear, { color: palette.textMuted }]}>⚙</Text>
+              <View
+                style={[styles.badge, { backgroundColor: dotColor, borderColor: palette.bg }]}
+              />
             </Pressable>
+            {/* Arşiv de ikon: iki metin bağlantısı yerine iki ikon, başlık satırını
+                sakinleştiriyor. Glif emoji DEĞİL (▤, Geometric Shapes) -- renkli bir
+                emoji bu tipografik dilin içinde yabancı durur ve tema rengini almaz. */}
             <Pressable
               accessibilityRole="link"
+              accessibilityLabel="Arşiv"
               onPress={() => router.push('/archive')}
+              hitSlop={8}
+              style={styles.iconButton}
             >
-              <Text style={[type.small, { color: palette.text }]}>Arşiv</Text>
+              <Text style={[styles.shelf, { color: palette.textMuted }]}>▤</Text>
             </Pressable>
           </View>
         </View>
 
         <Text style={[type.display, styles.heading, { color: palette.text }]}>
-          Ne hissediyorsun?
+          ne hissediyorsun?
         </Text>
 
         {credits.data ? (
           <Overline tone="muted">{`${credits.data.total} kredi`}</Overline>
         ) : null}
 
-        <Card elevated>
+        {/* Odak KARTIN kenarında gösteriliyor. Tarayıcı `TextInput`i <textarea>
+            olarak çiziyor ve kendi odak halkasını basıyor; o halka temanın
+            dışında duruyor. Sadece kaldırmak klavyeyle gezeni kör bırakırdı --
+            yerine temaya ait bir gösterge konuyor. */}
+        <Card elevated style={focused ? { borderColor: palette.text } : undefined}>
           <TextInput
             style={[type.bodyL, styles.input, { color: palette.text }]}
             value={prompt}
             onChangeText={setPrompt}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             placeholder={PLACEHOLDER}
             placeholderTextColor={palette.textFaint}
             multiline
@@ -190,7 +214,7 @@ export default function HomeScreen() {
 
         <View style={styles.cta}>
           <Button
-            label="Playlist oluştur"
+            label="playlist oluştur"
             disabled={!prompt.trim() || outOfCredits || create.isPending}
             onPress={() => {
               const text = prompt.trim();
@@ -224,10 +248,26 @@ const styles = StyleSheet.create({
   },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   topRight: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  dot: { width: 7, height: 7, borderRadius: radius.pill },
   heading: { marginTop: space.xl },
-  input: { minHeight: 96, textAlignVertical: 'top' },
+  // `outlineWidth: 0` yalnızca web'de anlamlı (RN Web <textarea> çiziyor ve
+  // tarayıcı kendi odak halkasını basıyor); native'de yok sayılıyor, bu yüzden
+  // Platform dallanmasına gerek yok. `outlineStyle: 'none'` RN tiplerinde yok.
+  input: { minHeight: 96, textAlignVertical: 'top', outlineWidth: 0 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  iconButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  gear: { fontSize: 19, lineHeight: 23 },
+  shelf: { fontSize: 18, lineHeight: 23 },
+  // Rozet ikonun sağ üstünde; zemin renginde ince bir halka onu dişli
+  // çizgilerinden ayırıyor.
+  badge: {
+    position: 'absolute',
+    top: 3,
+    right: 1,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   // marginTop: auto — CTA sayfanın altına yapışsın, kısa içerikte de aşağıda kalsın.
   cta: { marginTop: 'auto', gap: space.md },

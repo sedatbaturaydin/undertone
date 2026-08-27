@@ -26,6 +26,7 @@ import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { relativeTime, swatchIndexFor } from '@/lib/format';
+import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
@@ -90,7 +91,7 @@ export default function ArchiveScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Geri"
-            onPress={() => router.back()}
+            onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
             <Text style={[styles.icon, { color: palette.text }]}>←</Text>

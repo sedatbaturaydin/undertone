@@ -40,6 +40,11 @@ export interface Palette {
    * değişmezi delinirdi. `inkButtonText`'in Spotify karşılığı.
    */
   spotifyText: string;
+  /**
+   * Yıkıcı butonun yazısı. `spotifyText` ile aynı gerekçe: `danger` zemininin
+   * üstüne bir renk gerekiyor ve bileşenin hex görmemesi gerekiyor.
+   */
+  dangerText: string;
   /** "henüz Spotify'da yok" rozeti zemini */
   warnBg: string;
   /** "henüz Spotify'da yok" rozeti yazısı */
@@ -65,6 +70,17 @@ export interface Palette {
   /** Yükseltilmiş yüzeyin gölge yoğunluğu; koyu temada 0. */
   shadowOpacity: number;
   /**
+   * Maskot (discman) renkleri. Bileşen hex görmüyor (§3.1 değişmezi) ve maskot
+   * temayla birlikte değişiyor: açık temada gümüş bir cihaz, koyu temada koyu
+   * gövde. LCD ekranı iki tonu 90'ların yeşil sıvı kristalini taklit ediyor —
+   * yüzün orada yaşaması BMO göndermesinin da taşıyıcısı.
+   */
+  deviceBody: string;
+  deviceEdge: string;
+  screenBg: string;
+  screenInk: string;
+  cable: string;
+  /**
    * Modal arkasındaki karartma. Koyu temada daha yoğun: zaten koyu bir zeminin
    * üstünde ince bir perde, altındaki ekranı hâlâ okunur bırakır ve menünün
    * odağı ele aldığı anlaşılmaz.
@@ -84,6 +100,7 @@ export const lightPalette: Palette = {
   inkButtonText: '#FBFAF9',
   spotify: '#1DB954',
   spotifyText: '#FFFFFF',
+  dangerText: '#FFFFFF',
   warnBg: '#FDF3DA',
   warn: '#8A6A18',
   danger: '#CF222E',
@@ -96,6 +113,11 @@ export const lightPalette: Palette = {
   swatch: ['#C9BFE8', '#C7E3CE', '#F3D9D4', '#CBD9EC', '#EFE0B8', '#E5CFE2'],
   shadow: '#1B1A20',
   shadowOpacity: 0.06,
+  deviceBody: '#D9D5D1',
+  deviceEdge: '#8F8A85',
+  screenBg: '#33453A',
+  screenInk: '#CFE8C4',
+  cable: '#4A4750',
   scrim: 'rgba(27, 26, 32, 0.35)',
 };
 
@@ -125,6 +147,9 @@ export const darkPalette: Palette = {
   spotify: '#1ED760',
   // Açılmış yeşilin üstünde beyaz kontrastı düşürüyor; koyu yazı okunur kalıyor.
   spotifyText: '#0B1F12',
+  // Koyu temanın `danger`ı açılmış bir kırmızı (#FF6B6B); üstünde beyaz kontrastı
+  // düşük kalıyor, koyu yazı okunur -- `spotifyText` ile aynı gerekçe.
+  dangerText: '#2A0F0F',
   warnBg: '#2A2412',
   warn: '#D9BE72',
   danger: '#FF6B6B',
@@ -137,6 +162,11 @@ export const darkPalette: Palette = {
   swatch: ['#5A4E7A', '#3E5C48', '#6B4A44', '#44536B', '#6B5C34', '#5E4658'],
   shadow: '#000000',
   shadowOpacity: 0,
+  deviceBody: '#3A3740',
+  deviceEdge: '#8C8794',
+  screenBg: '#0E1A12',
+  screenInk: '#7ED9A0',
+  cable: '#9A94A2',
   scrim: 'rgba(0, 0, 0, 0.6)',
 };
 

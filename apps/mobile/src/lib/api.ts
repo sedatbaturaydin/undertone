@@ -128,6 +128,15 @@ export const api = {
     }),
 
   getCredits: () => request<CreditBalance>('/credits'),
+
+  /**
+   * Hesabı ve bütün uygulama verisini siler (204).
+   *
+   * Backend önce uygulama verisini, sonra Supabase auth kaydını siliyor. Auth
+   * kaydı silinemezse 500 dönüyor ama UYGULAMA VERİSİ ZATEN GİTMİŞ oluyor --
+   * çağıran bunu "hiçbir şey olmadı" diye ele almamalı (bkz. DeleteAccountSection).
+   */
+  deleteAccount: () => request<void>('/me', { method: 'DELETE' }),
 };
 
 /**

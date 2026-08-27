@@ -21,6 +21,19 @@ export function upperTr(value: string): string {
   return value.replace(/i/g, 'İ').toUpperCase();
 }
 
+/**
+ * Türkçe küçük harf. `toLowerCase()` noktalı "İ"yi "i̇" (i + birleşen nokta)
+ * yapıyor ve "I"yı "i"ye çeviriyor — ikisi de yanlış. Önce noktalı İ elle "i"ye,
+ * noktasız I "ı"ya çevriliyor.
+ *
+ * Arayüzün KENDİ metinleri küçük harfe iniyor (marka adı, başlıklar, düğmeler);
+ * şarkı/sanatçı adları, kullanıcının prompt'u ve LLM'in yazdığı playlist
+ * başlıkları bu fonksiyondan GEÇMEZ — özel adı küçültmek üslup değil hata olur.
+ */
+export function lowerTr(value: string): string {
+  return value.replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase();
+}
+
 /** Bir öğenin süre alanı; `PlaylistItem`'ın ilgilendiğimiz tek parçası. */
 export interface HasDuration {
   duration_ms: number | null;

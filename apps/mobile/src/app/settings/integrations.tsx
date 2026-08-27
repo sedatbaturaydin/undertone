@@ -21,11 +21,13 @@ import {
   View,
 } from 'react-native';
 
+import { DeleteAccountSection } from '@/components/DeleteAccountSection';
 import { Gradient } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import { connectSpotify, SpotifyCancelledError } from '@/lib/spotify';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -44,6 +46,21 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 const SPOTIFY_APPS_URL = 'https://www.spotify.com/account/apps/';
+
+// Uygulamanın KENDİ sakladıkları. Spotify'ın hangi verilerine eriştiğimiz ayrı bir
+// liste (SCOPE_LABELS) ve yukarıda gösteriliyor; ikisi farklı sorular.
+const STORED_DATA: readonly string[] = [
+  'Spotify dinleme geçmişinden türettiğimiz zevk profilin',
+  'Ürettiğin playlist’ler ve hangi istekle üretildikleri',
+  'Playlist ve parçalara verdiğin geri bildirimler',
+];
+
+/** `2026-08-02T12:33:40Z` -> `2 Ağustos 2026`. */
+function formatMemberSince(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+}
 
 const THEME_OPTIONS: readonly { mode: ThemeMode; label: string }[] = [
   { mode: 'system', label: 'Sistem' },
@@ -144,6 +161,8 @@ export default function IntegrationsScreen() {
   const { palette } = useTheme();
   const signOut = useAuth((s) => s.signOut);
   const userId = useAuth((s) => s.session?.user?.id ?? null);
+  const email = useAuth((s) => s.session?.user?.email ?? null);
+  const memberSince = useAuth((s) => s.session?.user?.created_at ?? null);
 
   const status = useQuery({
     queryKey: userKey(userId, 'spotify-status'),
@@ -205,7 +224,7 @@ export default function IntegrationsScreen() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Geri"
-        onPress={() => router.back()}
+        onPress={() => goBackOr(router)}
         style={styles.iconButton}
       >
         <Text style={[styles.icon, { color: palette.text }]}>←</Text>
@@ -238,7 +257,19 @@ export default function IntegrationsScreen() {
       <ScrollView contentContainerStyle={styles.container}>
         {header}
 
-        <Text style={[type.titleBold, { color: palette.text }]}>Spotify</Text>
+        <Text style={[type.sectionTitle, { color: palette.text }]}>hesap</Text>
+        {/* Kimlik Supabase oturumundan geliyor; bunun için ayrı bir uç açmak
+            gereksiz bir ağ turu olurdu. */}
+        <Text style={[type.body, { color: palette.text }]}>{email ?? '—'}</Text>
+        {memberSince !== null && (
+          <Text style={[type.small, { color: palette.textMuted }]}>
+            {`Üyelik: ${formatMemberSince(memberSince)}`}
+          </Text>
+        )}
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        <Text style={[type.sectionTitle, { color: palette.text }]}>Spotify</Text>
 
         {!configured ? (
           <Text style={[type.body, { color: palette.textMuted }]}>
@@ -265,7 +296,7 @@ export default function IntegrationsScreen() {
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
             <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
-              Dinleme verilerin
+              dinleme verilerin
             </Text>
             <Text style={[type.small, { color: palette.textMuted }]}>
               {overview.data?.last_synced_at
@@ -275,7 +306,7 @@ export default function IntegrationsScreen() {
 
             <Button
               variant="outline"
-              label="Verileri yenile"
+              label="verileri yenile"
               loading={sync.isPending}
               onPress={() => sync.mutate()}
             />
@@ -351,7 +382,7 @@ export default function IntegrationsScreen() {
 
             <Button
               variant="outline"
-              label="Bağlantıyı kaldır"
+              label="bağlantıyı kaldır"
               loading={disconnect.isPending}
               onPress={() => disconnect.mutate()}
             />
@@ -391,14 +422,30 @@ export default function IntegrationsScreen() {
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>Görünüm</Text>
+        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>görünüm</Text>
         <ThemePicker />
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>
+          veri ve gizlilik
+        </Text>
+        {/* Spotify izin listesi yukarıda zaten var; burada UYGULAMANIN kendi
+            sakladığı şey anlatılıyor, tekrar değil. */}
+        <View style={styles.scopes}>
+          {STORED_DATA.map((line) => (
+            <Text key={line} style={[type.small, { color: palette.textMuted }]}>
+              {`• ${line}`}
+            </Text>
+          ))}
+        </View>
+        <DeleteAccountSection />
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
         <Button
           variant="outline"
-          label={leave.isPending ? 'Çıkılıyor…' : 'Çıkış yap'}
+          label={leave.isPending ? 'çıkılıyor…' : 'çıkış yap'}
           disabled={leave.isPending}
           onPress={() => leave.mutate()}
         />
@@ -425,6 +472,9 @@ const styles = StyleSheet.create({
   iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
   icon: { fontSize: 22, lineHeight: 26 },
   subheading: { marginTop: space.sm, fontWeight: '600' },
+  // Bölüm başlığı serif ve ağırlıksız; nefes alanı hiyerarşiyi ağırlık yerine
+  // boşlukla anlatıyor.
+  section: { marginTop: space.sm },
   scopes: { gap: space.xs },
   divider: { height: 1, marginVertical: space.sm },
   segments: { flexDirection: 'row', gap: space.sm },

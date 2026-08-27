@@ -99,12 +99,21 @@ ekranı alttan yayılır.
 |---|---|---|---|
 | `display` | Instrument Serif Italic | 28/34 | "Ne hissediyorsun?", "Spotify'a gönderildi" |
 | `quote` | Instrument Serif Italic | 22/30 | "Üretiliyor" ekranındaki alıntı |
+| `sectionTitle` | Instrument Serif (düz) | 20/26 | ekran içi bölüm başlığı — "Hesap", "Spotify", "Görünüm", "Veri ve gizlilik" |
 | `titleBold` | sistem, 700 | 24/30 | playlist başlığı |
 | `bodyL` / `body` / `small` / `micro` | sistem | 16 / 15 / 13 / 11 | |
 | `overline` | sistem, 500 | 11, letterSpacing 3, uppercase | "UNDERTONE", "ÜRETİLİYOR", "RUH HÂLİ EŞLEŞTİRİLİYOR" |
 
 Gövde metni sistem fontunda kalır (SF / Roboto): Türkçe diakritik kapsamı sorunsuz
-ve ek font dosyası maliyeti yok. Serif yalnızca display rolünde.
+ve ek font dosyası maliyeti yok.
+
+**2026-08-27 güncellemesi.** Kural önce "serif YALNIZCA display rolünde"ydi ve
+ayarlar ekranı bu yüzden tamamen sistem fontundaydı; ekranda görüldüğünde
+uygulamanın kimliğinden kopuk duruyordu (kullanıcı gözlemi). `sectionTitle`
+eklendi: serif ama **italik değil** — italik `display` rolüne ait ve o rolün
+tekilliği korunuyor. Instrument Serif tek ağırlıklı (400), yani bu başlık kalın
+olamaz; 20px düz serif 24px sans-bold'dan daha sakin duruyor. Kuralın ASIL amacı
+(gövde metninde serif yok) değişmedi.
 
 ## 4. Ekranlar
 
@@ -115,9 +124,14 @@ fazlalık hem gradyan zemini kesiyor. `ThemeProvider`, font yükleme ve
 
 ### 4.1 Prompt ekranı — `src/app/index.tsx` (yeniden yazım)
 
-- Üst satır: `UNDERTONE` overline (sol) · bağlantı durum noktası + "bağlı" ·
-  `Arşiv` metin bağlantısı (sağ). Durum noktasına basmak
-  `settings/integrations`'a gider (mevcut davranış korunur).
+- Üst satır: `UNDERTONE` overline (sol) · ayarlar ikonu · arşiv ikonu (sağ).
+  **2026-08-27 güncellemesi:** önce "● bağlı" metni ve `Arşiv` metin bağlantısı
+  vardı; ikisi de ikona döndü (`⚙` ve `▤`). Bağlantı durumu KAYBOLMADI — ayarlar
+  ikonunun sağ üstünde renkli bir rozet olarak duruyor, çünkü Spotify bağlı
+  değilse üretim çalışmıyor ve bu bilgi görünür kalmalı. Erişilebilirlik etiketi
+  durumu yazıyor ("Ayarlar — Spotify bağlı"), ekran okuyucu için tek kaynak o.
+  Glifler emoji değil (Geometric Shapes / Miscellaneous Symbols): renkli emoji bu
+  tipografik dilin içinde yabancı durur ve tema rengini almaz.
 - `display` italik: "Ne hissediyorsun?"
 - `surfaceElevated` kart içinde çok satırlı `TextInput`, iki satırlık placeholder.
 - Öneri **chip'leri**: kısa ifadeler ("gece yürüyüşü", "tanımadığım şarkılar",

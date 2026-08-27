@@ -27,9 +27,9 @@ interface TrackFeedbackSheetProps {
 }
 
 const OPTIONS: { value: FeedbackValue; label: string }[] = [
-  { value: 'up', label: 'Beğendim' },
-  { value: 'down', label: 'Beğenmedim' },
-  { value: 'less_artist', label: 'Bu sanatçıdan daha az öner' },
+  { value: 'up', label: 'beğendim' },
+  { value: 'down', label: 'beğenmedim' },
+  { value: 'less_artist', label: 'bu sanatçıdan daha az öner' },
 ];
 
 export function TrackFeedbackSheet({
@@ -87,7 +87,7 @@ export function TrackFeedbackSheet({
             })}
 
             <Pressable accessibilityRole="button" style={styles.option} onPress={onClose}>
-              <Text style={[type.small, { color: palette.textFaint }]}>Vazgeç</Text>
+              <Text style={[type.small, { color: palette.textFaint }]}>vazgeç</Text>
             </Pressable>
           </Card>
         </Pressable>

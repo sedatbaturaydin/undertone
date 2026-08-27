@@ -32,6 +32,7 @@ import { TrackRow } from '@/components/ui/TrackRow';
 import { api, ApiError, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { nextRefreshLabel, totalDuration } from '@/lib/format';
+import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import type {
   FeedbackValue,
@@ -245,7 +246,7 @@ export default function ResultScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Geri"
-            onPress={() => router.back()}
+            onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
             <Text style={[styles.icon, { color: palette.text }]}>←</Text>
@@ -272,7 +273,7 @@ export default function ResultScreen() {
               }}
             >
               <Text style={[type.body, { color: palette.danger }]}>
-                {removeMutation.isPending ? 'Siliniyor…' : "Playlist'i sil"}
+                {removeMutation.isPending ? 'siliniyor…' : "playlist'i sil"}
               </Text>
             </Pressable>
           </Card>
@@ -300,13 +301,13 @@ export default function ResultScreen() {
           <Button
             style={styles.action}
             variant="outline"
-            label="Yenile"
+            label="yenile"
             onPress={() => regenerate.mutate(data.prompt)}
           />
         </View>
 
         <View style={styles.verdict}>
-          <Text style={[type.small, { color: palette.textMuted }]}>Bu liste nasıldı?</Text>
+          <Text style={[type.small, { color: palette.textMuted }]}>bu liste nasıldı?</Text>
           {/* İkinci dokunuş `null` gönderiyor: toggle burada, çünkü seçili değeri
               bilen taraf bu. Sunucuda toggle olsaydı PUT idempotent olmazdı. */}
           {(['up', 'down'] as const).map((value) => (

@@ -4,6 +4,8 @@
  * `ink` birincil CTA — koyu temada TERS çevrilir, `inkButtonBg`/`inkButtonText`
  * token'ları bunu kendiliğinden yapıyor (spec §3.2).
  * `spotify` marka rengi, `outline` ikincil eylem (şeffaf zemin + kenar).
+ * `danger` yıkıcı eylem (hesap silme onayı) — kırmızı zemin, kullanıcı ne
+ * yaptığını butona bakarak anlasın.
  */
 
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +15,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
-export type ButtonVariant = 'ink' | 'spotify' | 'outline';
+export type ButtonVariant = 'ink' | 'spotify' | 'outline' | 'danger';
 
 interface ButtonProps {
   label: string;
@@ -42,7 +44,9 @@ export function Button({
       ? { backgroundColor: palette.inkButtonBg }
       : variant === 'spotify'
         ? { backgroundColor: palette.spotify }
-        : { backgroundColor: 'transparent', borderWidth: 1, borderColor: palette.border };
+        : variant === 'danger'
+          ? { backgroundColor: palette.danger }
+          : { backgroundColor: 'transparent', borderWidth: 1, borderColor: palette.border };
 
   // Renk yine token'dan: bu bileşen de hex görmüyor (spec §3.1 değişmezi).
   const labelColor =
@@ -50,7 +54,9 @@ export function Button({
       ? palette.inkButtonText
       : variant === 'spotify'
         ? palette.spotifyText
-        : palette.text;
+        : variant === 'danger'
+          ? palette.dangerText
+          : palette.text;
 
   return (
     <Pressable
