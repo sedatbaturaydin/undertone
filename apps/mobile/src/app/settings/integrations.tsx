@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/Button';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import { connectSpotify, SpotifyCancelledError } from '@/lib/spotify';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -223,7 +224,7 @@ export default function IntegrationsScreen() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Geri"
-        onPress={() => router.back()}
+        onPress={() => goBackOr(router)}
         style={styles.iconButton}
       >
         <Text style={[styles.icon, { color: palette.text }]}>←</Text>
