@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, replace
 
 from app.schemas.generation import PlaylistItem
-from app.services.catalog.matching import name_key
+from app.services.catalog.matching import name_key, normalize
 from app.services.generation.catalog_pool import (
     ArtistTrackCache,
     PoolTrack,
@@ -52,6 +52,11 @@ MAX_PER_ALBUM = 1
 # TAVAN uygulanıyor — alt sınır zorlamak, iyi bir listeye tanıdık parça sokmak için
 # yeni bir parçayı atmak demek olurdu.
 MAX_KNOWN_RATIO = 0.35
+
+# Kaçınma süzgeci sonrası havuzu kurabilecek en az sanatçı sayısı. 25 parçalık
+# liste `MAX_PER_ARTIST = 2` altında en az 13 tekil sanatçı istiyor (llm_artists.py'nin
+# hesabı); 12'nin altı listeyi kurmayı gerçekten zorlaştırıyor.
+MIN_VIABLE_ARTISTS = 12
 
 
 @dataclass(frozen=True)
@@ -233,8 +238,32 @@ async def run_llm_pipeline_v2(
     pick = await picker.pick(prompt, profile, count=artist_count)
     pass1_ms = int((time.monotonic() - started) * 1000)
 
+    # Kaçınma süzgeci: kural pass 1'in isteminde de var (`taste_profile`in
+    # "KAÇINILACAK SANATÇILAR" bölümü) ama modelin itaatine güvenilmiyor -- bu
+    # dosyanın ilkesi gereği kısıt DETERMİNİSTİK olarak da uygulanıyor (spec §5.2).
+    if profile.avoided_artists:
+        avoided = {normalize(name) for name in profile.avoided_artists}
+        kept = [a for a in pick.artists if normalize(a.name) not in avoided]
+        dropped = len(pick.artists) - len(kept)
+        if dropped:
+            # Sessiz süzme, eski motorun `source_cap_relaxed` hatasıydı: kısıt
+            # devreye giriyor, kalite iddiası değişiyor, kimse görmüyor.
+            logger.info("pass 1: %d kaçınılan sanatçı düşürüldü", dropped)
+        pick = replace(pick, artists=kept)
+        if dropped and len(kept) < MIN_VIABLE_ARTISTS:
+            # Tur DÜŞMÜYOR: kullanıcı krediyi harcadı ve "çok fazla sanatçıyı
+            # reddettin" ona anlamlı bir hata değil. Ama kalite iddiası zayıfladı,
+            # görünür olsun. Yalnızca SÜZGEÇ inceltmişse: modelin az sanatçı
+            # döndürmesi ayrı bir durum ve zaten aşağıdaki kontrolün konusu.
+            logger.warning(
+                "pass 1: kaçınma sonrası %d sanatçı kaldı, alt sınır %d",
+                len(kept),
+                MIN_VIABLE_ARTISTS,
+            )
+
     if not pick.artists:
         # Havuz kurulamaz. Boş playlist döndürmek sessiz başarısızlık olurdu.
+        # Süzgeçten SONRA: hepsi kaçınılıyorsa da buraya düşüyor.
         raise PlaylistGenerationFailed("pass 1 hiç sanatçı döndürmedi")
 
     pool = await build_pool(

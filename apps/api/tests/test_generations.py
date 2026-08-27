@@ -811,11 +811,15 @@ class _StubPicker:
     def __init__(self, names: list[str]) -> None:
         self._names = names
         self.called = False
+        self.profile: object | None = None
 
     async def pick(self, prompt: str, profile: object, *, count: int):
         from app.services.generation.llm_artists import ArtistPick, PickedArtist
 
         self.called = True
+        # Uçtan uca kaçınma testi profili buradan okuyor: uç, geri bildirimi
+        # gerçekten pass 1'e taşıyor mu?
+        self.profile = profile
         return ArtistPick(artists=[PickedArtist(name=n) for n in self._names], plan="yol")
 
 
@@ -917,3 +921,42 @@ def test_llm_v2_without_picker_falls_back_to_scoring(
     assert response.status_code == 201
     # Eski yol intent üretir; V2 üretmez. Ayrımın tek görünür işareti bu.
     assert response.json()["parsed_intent"] is not None
+
+
+def test_generation_carries_the_users_avoided_artists_into_pass_one(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Geri bildirim uçtan uca motora ulaşıyor mu?
+
+    Süzgeç ve istem bloğu ayrıca test ediliyor (`test_generation_llm_pipeline_v2`,
+    `test_generation_taste_profile`), ama ikisi de UCUN veriyi taşıdığını
+    kanıtlamıyor: repo okuması unutulsaydı üç dosyanın testleri de yeşil kalırdı.
+    """
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: _engine_settings("llm_v2")
+    )
+    picker = _StubPicker(["Slow Pulp"])
+    curator = _StubCurator(["c01"])
+    monkeypatch.setitem(app.dependency_overrides, get_artist_picker, lambda: picker)
+    monkeypatch.setitem(app.dependency_overrides, get_playlist_curator, lambda: curator)
+    monkeypatch.setattr(
+        generations_module, "SpotifyCatalogProvider", lambda access_token, **kw: _SearchingCatalog()
+    )
+
+    # Önce gerçek bir tur koş, sonra listedeki parçaya "daha az öner" işareti koy.
+    client.post("/api/v1/generations", headers=auth_headers, json={"prompt": "ilk tur"})
+    first = client.get("/api/v1/generations", headers=auth_headers).json()[0]
+    marked = client.put(
+        f"/api/v1/playlists/{first['playlist']['id']}/items/1/feedback",
+        headers=auth_headers,
+        json={"value": "less_artist"},
+    )
+    assert marked.status_code == 200
+
+    client.post("/api/v1/generations", headers=auth_headers, json={"prompt": "ikinci tur"})
+
+    assert picker.profile is not None
+    assert picker.profile.avoided_artists == ["Slow Pulp"]  # type: ignore[attr-defined]

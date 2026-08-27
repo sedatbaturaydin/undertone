@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -43,6 +44,7 @@ from app.api.dependencies import (
     CatalogMatchRepoDep,
     CreditServiceDep,
     CurrentUser,
+    FeedbackRepoDep,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
     PlaylistCuratorDep,
@@ -218,6 +220,7 @@ async def create_generation(
     wikidata_lookup: WikidataLookupDep,
     matches: CatalogMatchRepoDep,
     credits: CreditServiceDep,
+    feedback: FeedbackRepoDep,
     # `min_length=1`: boş `Idempotency-Key:` başlığı normal bir değer gibi
     # bağlanırdı -- her zaman boş gönderen bir istemci sonsuza kadar aynı
     # üretimi "replay" ederdi (kontrolör bulgusu B). `max_length=128`: sütunun
@@ -374,6 +377,12 @@ async def create_generation(
             "yeni bir istek için farklı bir anahtar kullan",
         ) from exc
 
+    # "Bu sanatçıdan daha az öner" denenler. Üretim başına tek indeksli sorgu;
+    # istem bloğuna ve pass 1 süzgecine `TasteProfile` üzerinden giriyor
+    # (geri bildirim spec §5.1). Ücret kesiminden SONRA: kredi akışının sırası
+    # değişmiyor.
+    avoided = await feedback.avoided_artists(user.id)
+
     try:
         llm_v2_ready = settings.playlist_engine == "llm_v2" and picker is not None
         if llm_v2_ready or (settings.playlist_engine == "llm" and generator is not None):
@@ -413,7 +422,7 @@ async def create_generation(
                         catalog,
                         curator or _NoCurator(),
                         prompt=payload.prompt,
-                        profile=build_taste_profile(stored),
+                        profile=replace(build_taste_profile(stored), avoided_artists=avoided),
                         cache=artist_cache,
                     )
                 else:
@@ -425,7 +434,7 @@ async def create_generation(
                         TrackResolver(catalog, matches),
                         catalog,
                         prompt=payload.prompt,
-                        profile=build_taste_profile(stored),
+                        profile=replace(build_taste_profile(stored), avoided_artists=avoided),
                     )
             except PlaylistGenerationFailed as exc:
                 # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
