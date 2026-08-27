@@ -11,6 +11,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Gradient } from '@/components/Gradient';
+import { Mascot } from '@/components/Mascot';
 import { Button } from '@/components/ui/Button';
 import { translateAuthError, useAuth } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -67,7 +68,11 @@ export default function LoginScreen() {
     <View style={styles.root}>
       <Gradient origin="top" />
       <View style={styles.container}>
-        <Text style={[type.display, styles.centered, { color: palette.text }]}>Undertone</Text>
+        {/* Uygulamayla ilk karsilasma: maskot burada buyuk. */}
+        <View style={styles.mascot}>
+          <Mascot size={132} variant="detailed" />
+        </View>
+        <Text style={[type.display, styles.centered, { color: palette.text }]}>undertone</Text>
         <Text style={[type.body, styles.subtitle, { color: palette.textMuted }]}>
           Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
         </Text>
@@ -135,7 +140,7 @@ export default function LoginScreen() {
         )}
 
         <Button
-          label={mode === 'signIn' ? 'Giriş yap' : 'Hesap oluştur'}
+          label={mode === 'signIn' ? 'giriş yap' : 'hesap oluştur'}
           loading={isSubmitting}
           onPress={handleSubmit(onSubmit)}
           style={styles.submit}
@@ -143,7 +148,7 @@ export default function LoginScreen() {
 
         <Button
           variant="outline"
-          label={mode === 'signIn' ? 'Hesabın yok mu? Kayıt ol' : 'Hesabın var mı? Giriş yap'}
+          label={mode === 'signIn' ? 'hesabın yok mu? kayıt ol' : 'hesabın var mı? giriş yap'}
           onPress={() => {
             setServerError(null);
             setMode(mode === 'signIn' ? 'signUp' : 'signIn');
@@ -158,6 +163,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   container: { flex: 1, justifyContent: 'center', padding: space.xl, gap: space.md },
   centered: { textAlign: 'center' },
+  mascot: { alignItems: 'center' },
   subtitle: { textAlign: 'center', marginBottom: space.md },
   input: {
     borderWidth: 1,

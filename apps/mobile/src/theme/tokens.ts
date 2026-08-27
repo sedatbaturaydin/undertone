@@ -70,6 +70,17 @@ export interface Palette {
   /** Yükseltilmiş yüzeyin gölge yoğunluğu; koyu temada 0. */
   shadowOpacity: number;
   /**
+   * Maskot (discman) renkleri. Bileşen hex görmüyor (§3.1 değişmezi) ve maskot
+   * temayla birlikte değişiyor: açık temada gümüş bir cihaz, koyu temada koyu
+   * gövde. LCD ekranı iki tonu 90'ların yeşil sıvı kristalini taklit ediyor —
+   * yüzün orada yaşaması BMO göndermesinin da taşıyıcısı.
+   */
+  deviceBody: string;
+  deviceEdge: string;
+  screenBg: string;
+  screenInk: string;
+  cable: string;
+  /**
    * Modal arkasındaki karartma. Koyu temada daha yoğun: zaten koyu bir zeminin
    * üstünde ince bir perde, altındaki ekranı hâlâ okunur bırakır ve menünün
    * odağı ele aldığı anlaşılmaz.
@@ -102,6 +113,11 @@ export const lightPalette: Palette = {
   swatch: ['#C9BFE8', '#C7E3CE', '#F3D9D4', '#CBD9EC', '#EFE0B8', '#E5CFE2'],
   shadow: '#1B1A20',
   shadowOpacity: 0.06,
+  deviceBody: '#D9D5D1',
+  deviceEdge: '#8F8A85',
+  screenBg: '#33453A',
+  screenInk: '#CFE8C4',
+  cable: '#4A4750',
   scrim: 'rgba(27, 26, 32, 0.35)',
 };
 
@@ -146,6 +162,11 @@ export const darkPalette: Palette = {
   swatch: ['#5A4E7A', '#3E5C48', '#6B4A44', '#44536B', '#6B5C34', '#5E4658'],
   shadow: '#000000',
   shadowOpacity: 0,
+  deviceBody: '#3A3740',
+  deviceEdge: '#8C8794',
+  screenBg: '#0E1A12',
+  screenInk: '#7ED9A0',
+  cable: '#9A94A2',
   scrim: 'rgba(0, 0, 0, 0.6)',
 };
 

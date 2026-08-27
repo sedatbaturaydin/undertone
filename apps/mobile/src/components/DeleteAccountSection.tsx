@@ -71,7 +71,7 @@ export function DeleteAccountSection() {
   });
 
   if (remove.isPending) {
-    return <Text style={[type.body, { color: palette.textMuted }]}>Hesabın siliniyor…</Text>;
+    return <Text style={[type.body, { color: palette.textMuted }]}>hesabın siliniyor…</Text>;
   }
 
   if (!confirming) {
@@ -82,7 +82,7 @@ export function DeleteAccountSection() {
           onPress={() => setConfirming(true)}
           style={styles.trigger}
         >
-          <Text style={[type.body, { color: palette.danger }]}>Hesabı sil</Text>
+          <Text style={[type.body, { color: palette.danger }]}>hesabı sil</Text>
         </Pressable>
         {remove.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
@@ -95,7 +95,7 @@ export function DeleteAccountSection() {
 
   return (
     <Card style={styles.confirm}>
-      <Text style={[type.body, { color: palette.text }]}>Hesabın kalıcı olarak silinsin mi?</Text>
+      <Text style={[type.body, { color: palette.text }]}>hesabın kalıcı olarak silinsin mi?</Text>
       <Text style={[type.small, { color: palette.textMuted }]}>
         {count === null
           ? 'Ürettiğin playlist’ler, dinleme profilin ve geri bildirimlerin silinecek.'
@@ -110,13 +110,13 @@ export function DeleteAccountSection() {
         <Button
           style={styles.action}
           variant="outline"
-          label="Vazgeç"
+          label="vazgeç"
           onPress={() => setConfirming(false)}
         />
         <Button
           style={styles.action}
           variant="danger"
-          label="Evet, hesabımı sil"
+          label="evet, hesabımı sil"
           onPress={() => remove.mutate()}
         />
       </View>

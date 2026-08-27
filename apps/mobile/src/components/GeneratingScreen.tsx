@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Gradient } from '@/components/Gradient';
+import { Mascot } from '@/components/Mascot';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -56,10 +57,25 @@ export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) 
     return () => clearInterval(timer);
   }, []);
 
+  // Göz kırpma: 3,4 sn'de bir 180 ms. Tek `setInterval` yerine iki zamanlayıcı
+  // kurmak yerine sayaç üzerinden türetmek de mümkündü ama o zaman kırpma 1 sn
+  // sürerdi -- göz kırpması 1 saniye sürmez.
+  const [blink, setBlink] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setBlink(true);
+      setTimeout(() => setBlink(false), 180);
+    }, 3400);
+    return () => clearInterval(timer);
+  }, []);
+
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
       <Gradient origin="center" />
       <View style={styles.body}>
+        {/* Bekleme ~10-16 sn: maskot o sürede birkaç kez göz kırpıyor. Yüz LCD'de
+            olduğu için ifade değişimi cihaz için de doğal. */}
+        <Mascot size={104} variant="detailed" mood={blink ? 'blink' : 'listening'} />
         <Overline>Üretiliyor</Overline>
 
         <Text style={[type.quote, styles.quote, { color: palette.text }]}>

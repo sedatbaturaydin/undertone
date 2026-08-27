@@ -257,7 +257,7 @@ export default function IntegrationsScreen() {
       <ScrollView contentContainerStyle={styles.container}>
         {header}
 
-        <Text style={[type.sectionTitle, { color: palette.text }]}>Hesap</Text>
+        <Text style={[type.sectionTitle, { color: palette.text }]}>hesap</Text>
         {/* Kimlik Supabase oturumundan geliyor; bunun için ayrı bir uç açmak
             gereksiz bir ağ turu olurdu. */}
         <Text style={[type.body, { color: palette.text }]}>{email ?? '—'}</Text>
@@ -296,7 +296,7 @@ export default function IntegrationsScreen() {
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
             <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
-              Dinleme verilerin
+              dinleme verilerin
             </Text>
             <Text style={[type.small, { color: palette.textMuted }]}>
               {overview.data?.last_synced_at
@@ -306,7 +306,7 @@ export default function IntegrationsScreen() {
 
             <Button
               variant="outline"
-              label="Verileri yenile"
+              label="verileri yenile"
               loading={sync.isPending}
               onPress={() => sync.mutate()}
             />
@@ -382,7 +382,7 @@ export default function IntegrationsScreen() {
 
             <Button
               variant="outline"
-              label="Bağlantıyı kaldır"
+              label="bağlantıyı kaldır"
               loading={disconnect.isPending}
               onPress={() => disconnect.mutate()}
             />
@@ -422,13 +422,13 @@ export default function IntegrationsScreen() {
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>Görünüm</Text>
+        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>görünüm</Text>
         <ThemePicker />
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
         <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>
-          Veri ve gizlilik
+          veri ve gizlilik
         </Text>
         {/* Spotify izin listesi yukarıda zaten var; burada UYGULAMANIN kendi
             sakladığı şey anlatılıyor, tekrar değil. */}
@@ -445,7 +445,7 @@ export default function IntegrationsScreen() {
 
         <Button
           variant="outline"
-          label={leave.isPending ? 'Çıkılıyor…' : 'Çıkış yap'}
+          label={leave.isPending ? 'çıkılıyor…' : 'çıkış yap'}
           disabled={leave.isPending}
           onPress={() => leave.mutate()}
         />

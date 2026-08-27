@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Gradient } from '@/components/Gradient';
+import { Mascot } from '@/components/Mascot';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -131,7 +132,10 @@ export default function HomeScreen() {
       <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.topRow}>
-          <Overline>Undertone</Overline>
+          <View style={styles.brand}>
+            <Mascot size={22} />
+            <Overline>Undertone</Overline>
+          </View>
           <View style={styles.topRight}>
             {/* Ayarlar ikonu, "bağlı" yazısının yerine. Durum NOKTASI kalıyor ama
                 rozet olarak: Spotify bağlı değilse üretim çalışmıyor, yani bu
@@ -165,7 +169,7 @@ export default function HomeScreen() {
         </View>
 
         <Text style={[type.display, styles.heading, { color: palette.text }]}>
-          Ne hissediyorsun?
+          ne hissediyorsun?
         </Text>
 
         {credits.data ? (
@@ -210,7 +214,7 @@ export default function HomeScreen() {
 
         <View style={styles.cta}>
           <Button
-            label="Playlist oluştur"
+            label="playlist oluştur"
             disabled={!prompt.trim() || outOfCredits || create.isPending}
             onPress={() => {
               const text = prompt.trim();
@@ -249,6 +253,7 @@ const styles = StyleSheet.create({
   // tarayıcı kendi odak halkasını basıyor); native'de yok sayılıyor, bu yüzden
   // Platform dallanmasına gerek yok. `outlineStyle: 'none'` RN tiplerinde yok.
   input: { minHeight: 96, textAlignVertical: 'top', outlineWidth: 0 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   iconButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
   gear: { fontSize: 19, lineHeight: 23 },
   shelf: { fontSize: 18, lineHeight: 23 },
