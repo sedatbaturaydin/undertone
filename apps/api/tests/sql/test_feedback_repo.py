@@ -21,6 +21,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.repositories.sql import SqlFeedbackRepository
+
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 requires_db = pytest.mark.skipif(
@@ -209,3 +211,164 @@ async def test_rows_die_with_the_user(
             text("SELECT count(*) FROM user_feedback WHERE user_id = :id"), {"id": user_id}
         )
         assert remaining.scalar() == 0
+
+
+# --- SQL repo ----------------------------------------------------------------------
+
+
+async def test_sql_repo_upserts_instead_of_duplicating(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_playlist(user_id, playlist_id, "up")
+        await repo.set_playlist(user_id, playlist_id, "down")
+
+        state = await repo.get_for_playlist(user_id, playlist_id)
+        assert state.playlist == "down"
+        rows = await session.execute(
+            text("SELECT count(*) FROM user_feedback WHERE user_id = :id"), {"id": user_id}
+        )
+        assert rows.scalar() == 1
+
+
+async def test_sql_repo_item_upsert_keeps_one_row(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 1, "up", None)
+        await repo.set_item(user_id, playlist_id, 1, "down", None)
+
+        assert (await repo.get_for_playlist(user_id, playlist_id)).items == {1: "down"}
+        rows = await session.execute(
+            text("SELECT count(*) FROM user_feedback WHERE user_id = :id"), {"id": user_id}
+        )
+        assert rows.scalar() == 1
+
+
+async def test_sql_repo_clears_artist_key_when_value_changes(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """`less_artist` → `down` geçişi CHECK'i tetiklerse yazma patlar; temizlik şart."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(
+            user_id, playlist_id, 1, "less_artist", ("boards of canada", "Boards of Canada")
+        )
+        await repo.set_item(user_id, playlist_id, 1, "down", None)
+
+        assert (await repo.get_for_playlist(user_id, playlist_id)).items == {1: "down"}
+        assert await repo.avoided_artists(user_id) == []
+
+
+async def test_sql_repo_removes_the_row_on_none(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 1, "up", None)
+        await repo.set_item(user_id, playlist_id, 1, None, None)
+        assert (await repo.get_for_playlist(user_id, playlist_id)).items == {}
+
+
+async def test_sql_repo_ignores_unknown_position(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Olmayan sıra sessizce yok sayılıyor; uç zaten 404 veriyor."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 99, "up", None)
+        assert (await repo.get_for_playlist(user_id, playlist_id)).items == {}
+
+
+async def test_sql_avoided_artists_dedupes_across_items(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Aynı sanatçı iki kez işaretlendiyse isteme iki kez yazılmamalı."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        await session.execute(
+            text(
+                "INSERT INTO generated_playlist_items"
+                " (id, playlist_id, position, track_name, artist_name)"
+                " VALUES (:id, :playlist_id, 2, 'baska parca', 'Boards of Canada')"
+            ),
+            {"id": str(uuid.uuid4()), "playlist_id": playlist_id},
+        )
+        await session.commit()
+
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(
+            user_id, playlist_id, 1, "less_artist", ("boards of canada", "Boards of Canada")
+        )
+        await repo.set_item(
+            user_id, playlist_id, 2, "less_artist", ("boards of canada", "Boards of Canada")
+        )
+
+        assert await repo.avoided_artists(user_id) == ["Boards of Canada"]
+
+
+async def test_sql_avoided_artists_is_scoped_and_limited(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        first_user, first_playlist, _ = await _seed_playlist(session)
+        other_user, other_playlist, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(
+            first_user, first_playlist, 1, "less_artist", ("aphex twin", "Aphex Twin")
+        )
+        await repo.set_item(
+            other_user, other_playlist, 1, "less_artist", ("boards of canada", "Boards of Canada")
+        )
+
+        assert await repo.avoided_artists(first_user) == ["Aphex Twin"]
+        assert await repo.avoided_artists(first_user, limit=0) == []
+
+
+async def test_sql_repo_reads_only_the_owner_rows(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """İki kullanıcı aynı listeye geri bildirim veremez (sahiplik uçta), ama repo
+    yine de `user_id` filtrelemeli: filtre düşerse başkasının işareti sızardı."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        other_user, _, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_playlist(user_id, playlist_id, "up")
+
+        assert (await repo.get_for_playlist(other_user, playlist_id)).playlist is None
+
+
+async def test_sql_avoided_artists_puts_the_newest_first(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Bellek içi repoyla aynı sıra: tavana takılınca DÜŞEN, en eski işaret olmalı."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        await session.execute(
+            text(
+                "INSERT INTO generated_playlist_items"
+                " (id, playlist_id, position, track_name, artist_name)"
+                " VALUES (:id, :playlist_id, 2, 'baska parca', 'Aphex Twin')"
+            ),
+            {"id": str(uuid.uuid4()), "playlist_id": playlist_id},
+        )
+        await session.commit()
+
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(
+            user_id, playlist_id, 2, "less_artist", ("aphex twin", "Aphex Twin")
+        )
+        await repo.set_item(
+            user_id, playlist_id, 1, "less_artist", ("boards of canada", "Boards of Canada")
+        )
+
+        assert await repo.avoided_artists(user_id) == ["Boards of Canada", "Aphex Twin"]
+        assert await repo.avoided_artists(user_id, limit=1) == ["Boards of Canada"]

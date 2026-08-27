@@ -42,9 +42,14 @@ class UserFeedback(Base):
         nullable=True,
     )
     feedback_type: Mapped[str] = mapped_column(Text, nullable=False)
-    # Yalnızca `less_artist` satırlarında dolu; yazma anında `normalize()` ile
-    # üretiliyor ki motor okuma anında normalizasyon yapmasın (spec §3.3).
+    # İkisi de yalnızca `less_artist` satırlarında dolu (spec §3.3).
+    # `artist_key`: `normalize()` çıktısı, tekilleştirme ve eşleştirme için --
+    # motor okuma anında normalizasyon yapmasın.
+    # `artist_name`: istem bloğuna yazılacak gösterim adı. Item satırından JOIN'le
+    # okunabilirdi ama o zaman bellek içi repo (item tablosu yok) başka bir
+    # kaynaktan beslenirdi ve iki implementasyon sessizce ayrışırdı.
     artist_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artist_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -56,13 +61,14 @@ class UserFeedback(Base):
         ),
         # `less_artist` bir SANATÇIYA ait: parçasız ve anahtarsız yazılamaz.
         CheckConstraint(
-            "feedback_type <> 'less_artist'"
-            " OR (playlist_item_id IS NOT NULL AND artist_key IS NOT NULL)",
+            "feedback_type <> 'less_artist' OR (playlist_item_id IS NOT NULL"
+            " AND artist_key IS NOT NULL AND artist_name IS NOT NULL)",
             name="less_artist_needs_item",
         ),
-        # Ters yön: `less_artist` -> `down` geçişinde bayat anahtar kalmasın.
+        # Ters yön: `less_artist` -> `down` geçişinde bayat sanatçı kalmasın.
         CheckConstraint(
-            "feedback_type = 'less_artist' OR artist_key IS NULL",
+            "feedback_type = 'less_artist'"
+            " OR (artist_key IS NULL AND artist_name IS NULL)",
             name="artist_key_only_for_less_artist",
         ),
         # Kısmi olmak ZORUNDA: tekil indekste NULL'lar birbirine eşit sayılmaz, yani
