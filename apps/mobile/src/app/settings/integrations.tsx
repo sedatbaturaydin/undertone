@@ -257,7 +257,7 @@ export default function IntegrationsScreen() {
       <ScrollView contentContainerStyle={styles.container}>
         {header}
 
-        <Text style={[type.titleBold, { color: palette.text }]}>Hesap</Text>
+        <Text style={[type.sectionTitle, { color: palette.text }]}>Hesap</Text>
         {/* Kimlik Supabase oturumundan geliyor; bunun için ayrı bir uç açmak
             gereksiz bir ağ turu olurdu. */}
         <Text style={[type.body, { color: palette.text }]}>{email ?? '—'}</Text>
@@ -269,7 +269,7 @@ export default function IntegrationsScreen() {
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Text style={[type.titleBold, { color: palette.text }]}>Spotify</Text>
+        <Text style={[type.sectionTitle, { color: palette.text }]}>Spotify</Text>
 
         {!configured ? (
           <Text style={[type.body, { color: palette.textMuted }]}>
@@ -422,12 +422,12 @@ export default function IntegrationsScreen() {
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>Görünüm</Text>
+        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>Görünüm</Text>
         <ThemePicker />
 
         <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-        <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+        <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>
           Veri ve gizlilik
         </Text>
         {/* Spotify izin listesi yukarıda zaten var; burada UYGULAMANIN kendi
@@ -472,6 +472,9 @@ const styles = StyleSheet.create({
   iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
   icon: { fontSize: 22, lineHeight: 26 },
   subheading: { marginTop: space.sm, fontWeight: '600' },
+  // Bölüm başlığı serif ve ağırlıksız; nefes alanı hiyerarşiyi ağırlık yerine
+  // boşlukla anlatıyor.
+  section: { marginTop: space.sm },
   scopes: { gap: space.xs },
   divider: { height: 1, marginVertical: space.sm },
   segments: { flexDirection: 'row', gap: space.sm },

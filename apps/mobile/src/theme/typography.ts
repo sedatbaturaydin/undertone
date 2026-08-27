@@ -1,9 +1,10 @@
 /**
  * Tipografi ölçeği (spec: arayuz-yenileme §3.4).
  *
- * Serif YALNIZCA display rolünde (`display`, `quote`). Gövde metni sistem fontunda
- * kalıyor (SF / Roboto): Türkçe diakritik kapsamı sorunsuz ve ek font dosyası
- * maliyeti yok.
+ * Serif display ve BÖLÜM BAŞLIĞI rollerinde (`display`, `quote`, `sectionTitle`).
+ * GÖVDE metni sistem fontunda kalıyor (SF / Roboto): Türkçe diakritik kapsamı
+ * sorunsuz ve ek font dosyası maliyeti yok. Kuralın asıl amacı buydu; başlıklarda
+ * serif kullanmak onu delmiyor (2026-08-27, spec §3.4 güncellendi).
  *
  * Renk burada YOK — ölçek ve ağırlık temadan bağımsız. Renk çağıran taraftan
  * `useTheme().palette` ile gelir.
@@ -44,6 +45,19 @@ export const type = {
     fontFamily: fontFamily.serifItalic,
     fontSize: 22,
     lineHeight: 30,
+  },
+  /**
+   * Ekran içi bölüm başlığı: "Hesap", "Spotify", "Görünüm", "Veri ve gizlilik".
+   *
+   * Serif ama İTALİK DEĞİL: italik `display` rolüne ait ve o rolün tekilliğini
+   * korumak istiyoruz. Instrument Serif'in tek ağırlığı 400, yani bu başlık kalın
+   * olamaz -- 20px düz serif, 24px sans-bold'dan daha sakin duruyor ve ayarlar
+   * ekranını uygulamanın kimliğine bağlıyor (2026-08-27 kararı, spec §3.4 notu).
+   */
+  sectionTitle: {
+    fontFamily: fontFamily.serif,
+    fontSize: 20,
+    lineHeight: 26,
   },
   /** playlist başlığı */
   titleBold: {
