@@ -64,6 +64,12 @@ export interface Palette {
   shadow: string;
   /** Yükseltilmiş yüzeyin gölge yoğunluğu; koyu temada 0. */
   shadowOpacity: number;
+  /**
+   * Modal arkasındaki karartma. Koyu temada daha yoğun: zaten koyu bir zeminin
+   * üstünde ince bir perde, altındaki ekranı hâlâ okunur bırakır ve menünün
+   * odağı ele aldığı anlaşılmaz.
+   */
+  scrim: string;
 }
 
 export const lightPalette: Palette = {
@@ -90,6 +96,7 @@ export const lightPalette: Palette = {
   swatch: ['#C9BFE8', '#C7E3CE', '#F3D9D4', '#CBD9EC', '#EFE0B8', '#E5CFE2'],
   shadow: '#1B1A20',
   shadowOpacity: 0.06,
+  scrim: 'rgba(27, 26, 32, 0.35)',
 };
 
 /**
@@ -130,6 +137,7 @@ export const darkPalette: Palette = {
   swatch: ['#5A4E7A', '#3E5C48', '#6B4A44', '#44536B', '#6B5C34', '#5E4658'],
   shadow: '#000000',
   shadowOpacity: 0,
+  scrim: 'rgba(0, 0, 0, 0.6)',
 };
 
 /** Çözümlenmiş tema adı — sistem modu her zaman bu ikisinden birine düşer. */
