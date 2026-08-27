@@ -93,9 +93,15 @@ her okumaya "en son satırı bul" karmaşıklığı eklerdi.
 
 Yazma davranışı:
 
-- Yeni değer → upsert (`ON CONFLICT ... DO UPDATE`, `created_at` tazeleniyor).
-- Aynı değere tekrar dokunma → satır **siliniyor** (toggle kapanışı).
-- `value: null` → satır siliniyor (menüden "Geri bildirimi kaldır").
+- Bir değer → upsert (`ON CONFLICT ... DO UPDATE`, `created_at` tazeleniyor).
+- `value: null` → satır siliniyor.
+
+**Toggle istemcide.** PUT saf "bu değere ayarla" anlamında kalıyor: aynı değeri iki
+kez yazmak aynı sonucu veriyor (idempotent). Seçili düğmeye tekrar dokunmak
+`null` göndermek demek — kararı istemci veriyor, çünkü o an ekranda hangi değerin
+seçili olduğunu zaten biliyor. Sunucuda toggle yapmak PUT'u idempotent olmaktan
+çıkarır ve ağ tekrarında (aynı isteğin iki kez ulaşması) geri bildirimi sessizce
+silerdi.
 
 ### 3.3 `artist_key` neden var
 
@@ -107,12 +113,20 @@ gerektirseydi, üretim yolunun sıcak kısmına gereksiz iş binerdi.
 Bu yüzden `less_artist` satırı yazılırken item'ın `artist_name`'i
 `app.services.catalog.matching.normalize()` ile normalize edilip `artist_key`'e
 yazılıyor (aksan, büyük/küçük harf, noktalama atılıyor; Türkçe harf çevirisi dahil).
-Motor tarafı tek sorgu:
+Motor tarafı:
 
 ```sql
-SELECT DISTINCT artist_key FROM user_feedback
-WHERE user_id = :user AND feedback_type = 'less_artist'
+SELECT DISTINCT ON (f.artist_key) f.artist_key, i.artist_name
+FROM user_feedback f
+JOIN generated_playlist_items i ON i.id = f.playlist_item_id
+WHERE f.user_id = :user AND f.feedback_type = 'less_artist'
+ORDER BY f.artist_key, f.created_at DESC
 ```
+
+Join yalnızca **gösterim adı** için: istem bloğuna `boards of canada` değil
+`Boards of Canada` yazılmalı. `artist_key`'in işi tekilleştirme ve eşleştirme —
+aynı sanatçının iki farklı yazımı tek satıra iniyor ve okuma anında normalizasyon
+gerekmiyor. Sorgu üretim başına bir kez, indeksli FK üzerinden koşuyor.
 
 `normalize()` seçildi, `name_key()` değil: ikincisi `artist|track` çifti üretiyor,
 burada parça alakasız.
@@ -216,7 +230,7 @@ satır sayısı zaten sabit.
 `TasteProfile`'a yeni alan:
 
 ```python
-avoided_artists: list[str] = field(default_factory=list)   # normalize edilmiş anahtarlar
+avoided_artists: list[str] = field(default_factory=list)   # gösterim adları
 ```
 
 `generations.py` üretim yolunda `build_taste_profile(stored)` çağrısına repo'dan
@@ -369,8 +383,8 @@ testler ilk günden koşuyor:
 - Aynı değere tekrar yazınca satır siliniyor mu.
 - `less_artist` → `down` geçişinde `artist_key` temizleniyor mu (CHECK'i tetikler).
 - Playlist düzeyinde `less_artist` şema tarafından reddediliyor mu.
-- `avoided_artists` yalnızca o kullanıcının satırlarını, `DISTINCT` ve sınırla
-  getiriyor mu.
+- `avoided_artists` yalnızca o kullanıcının satırlarını getiriyor mu; aynı sanatçının
+  iki satırı tek ada iniyor mu; sınır uygulanıyor mu.
 - Kullanıcı silinince satırlar CASCADE ile gidiyor mu.
 
 ### 8.2 Endpoint (`tests/test_feedback_api.py`)
