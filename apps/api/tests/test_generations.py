@@ -30,7 +30,7 @@ from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.budget import source_budget
 from app.services.generation.candidates import candidate_config
 from app.services.generation.llm_playlist import SuggestedTrack
-from app.services.generation.steering import DEFAULT, RetryVariant, Steering, for_variant
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.metadata.errors import MetadataUnavailable

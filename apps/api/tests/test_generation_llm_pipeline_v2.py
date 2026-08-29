@@ -10,11 +10,11 @@ import logging
 
 import pytest
 
+from app.services.catalog.matching import name_key
 from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
-from app.services.catalog.matching import name_key
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
 from app.services.generation.taste_profile import TasteProfile
