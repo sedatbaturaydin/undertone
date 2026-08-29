@@ -20,6 +20,7 @@ havuzu ve LLM'in itaatine güvenmeyen bir deterministik katman.
 
 **İlgili belgeler**
 
+- [`ISTEMLER.md`](./ISTEMLER.md) — **istemlerin birebir dökümü**, koddan üretilir
 - `docs/superpowers/specs/2026-08-23-llm-playlist-v2-design.md` — V2 tasarımı
 - `docs/superpowers/specs/2026-08-27-geri-bildirim-design.md` — kaçınma mekanizması
 - `docs/superpowers/specs/2026-08-29-yeniden-uretme-design.md` — varyantlar
@@ -484,4 +485,11 @@ hiçbir şey bana dokunamaz."*
 | `services/llm/openai.py` | Üç geçişin OpenAI adaptörleri |
 | `api/v1/generations.py` | Uç, kredi akışı, metadata logu |
 
-İstem metinleri bu belgede koddaki hâliyle, birebir.
+**İstem metinlerinin birebir hâli bu belgede DEĞİL**,
+[`ISTEMLER.md`](./ISTEMLER.md)'dedir — o dosya `scripts/dump_prompts.py`
+tarafından koddan üretiliyor ve doğrulandı.
+
+Buradaki istem blokları okunabilirlik için yeniden sarmalandı: kelimeler aynı,
+satır sonları değil. Satır sonu da modele giden metnin parçası olduğu için
+"birebir" demek yanlış olurdu — bu belgenin ilk hâli tam olarak o hatayı
+yapıyordu.
