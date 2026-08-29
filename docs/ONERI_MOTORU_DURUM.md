@@ -1,4 +1,14 @@
-# Öneri Motoru — Güncel Durum
+# Öneri Motoru — Skorlama Yolu (canlı DEĞİL)
+
+> ⚠️ **Bu belge canlı motoru anlatmıyor.** Anlattığı skorlama motoru
+> (`services/recommendation/`, intent + etiket + skor) kodda duruyor ama
+> `PLAYLIST_ENGINE` varsayılanı `llm_v2` olduğu için üretimde koşmuyor.
+>
+> Canlı yol için: [`ONERI_MOTORU_LLM_V2.md`](./ONERI_MOTORU_LLM_V2.md)
+>
+> Belge 2026-08-22'de donduruldu ve tarihsel kayıt olarak duruyor: buradaki
+> ölçümler ve süpürme olayı hâlâ geçerli birer kayıt, ama "motor bugün nasıl
+> çalışıyor" başlığı artık geçerli değil.
 
 > Yaşayan belge. Motorun **bugün ne yaptığını**, hangi ölçümlere dayandığını ve
 > neyin beklediğini tek yerde tutar. Tasarım gerekçeleri spec'lerde, adım adım
