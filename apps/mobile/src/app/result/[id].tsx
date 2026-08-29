@@ -2,7 +2,7 @@
  * Playlist ekranı (spec: arayuz-yenileme §4.3).
  *
  * Export başarılı olduğunda `ExportSuccess` tam ekran render edilir (§4.4) ve
- * "Yenile" aynı prompt'la yeni bir üretim başlattığı için `GeneratingScreen`
+ * "yeniden üret" aynı prompt'la yeni bir üretim başlattığı için `GeneratingScreen`
  * burada da görünür (§4.2). İkisi de ayrı route değil: durum bu ekranın
  * mutation'larında yaşıyor.
  */
@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 
 import { ExportSuccess } from '@/components/ExportSuccess';
+import { RegenerateSheet } from '@/components/RegenerateSheet';
 import { TrackFeedbackSheet } from '@/components/TrackFeedbackSheet';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Gradient } from '@/components/Gradient';
@@ -40,6 +41,7 @@ import type {
   PlaylistExportResult,
   PlaylistFeedback,
   PlaylistVerdict,
+  RetryVariant,
 } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -62,6 +64,18 @@ function confirmDelete(onConfirm: () => void) {
   ]);
 }
 
+/**
+ * Yeniden üretilmiş listenin rozeti. `retry_of`a DEĞİL `retry_variant`a bakıyor:
+ * kaynak silinince `retry_of` null'a düşer ama liste hâlâ bir yeniden üretimdir
+ * ve rozetin kaybolması kullanıcıya listeyi neden aldığını unutturur.
+ */
+const RETRY_BADGE: Record<RetryVariant, string> = {
+  familiar: 'daha tanıdık olarak yeniden üretildi',
+  discovery: 'daha keşif odaklı olarak yeniden üretildi',
+  energetic: 'daha enerjik olarak yeniden üretildi',
+  darker: 'daha karanlık olarak yeniden üretildi',
+};
+
 function exportErrorMessage(error: Error): string {
   if (error instanceof ApiError) {
     // 403 kalıcı bir erişim reddi (Spotify uç kısıtı); "tekrar dene" dememek kasıtlı.
@@ -80,6 +94,7 @@ export default function ResultScreen() {
   const { palette } = useTheme();
   const userId = useAuth((s) => s.session?.user?.id ?? null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [regenerateOpen, setRegenerateOpen] = useState(false);
   // Menüsü açık parçanın sırası; `null` = menü kapalı.
   const [sheetPosition, setSheetPosition] = useState<number | null>(null);
 
@@ -165,11 +180,11 @@ export default function ResultScreen() {
     },
   });
 
-  // "Yenile" aynı prompt'la YENİ bir üretim başlatır; eski liste arşivde kalır.
-  // Bu ÜCRETLİ bir eylem (1 kredi) -- ana ekrandaki üretimle birebir aynı akış,
-  // bu yüzden hata ve bakiye yönetimi de aynı olmalı (bkz. src/app/index.tsx).
+  // "Yeniden üret" aynı prompt'u bir VARYANTLA yeniden koşar; eski liste arşivde
+  // kalır. Bu ÜCRETLİ bir eylem (1 kredi) -- ana ekrandaki üretimle birebir aynı
+  // akış, bu yüzden hata ve bakiye yönetimi de aynı olmalı (bkz. src/app/index.tsx).
   const regenerate = useMutation({
-    mutationFn: (prompt: string) => api.createGeneration({ prompt }),
+    mutationFn: (variant: RetryVariant) => api.retryGeneration(id as string, variant),
     onSuccess: (gen: Generation) => {
       void queryClient.invalidateQueries({ queryKey: userKey(userId, 'generations') });
       // Kredi düştü: ana ekranın bakiyesi bayat kalmasın -- kullanıcı geri
@@ -289,6 +304,10 @@ export default function ResultScreen() {
           <Badge label={"Taslak sonuç — gerçek öneri motoru Faz 5'te."} />
         )}
 
+        {data.retry_variant && (
+          <Badge tone="quiet" label={RETRY_BADGE[data.retry_variant]} />
+        )}
+
         <View style={styles.actions}>
           <Button
             style={styles.action}
@@ -301,8 +320,8 @@ export default function ResultScreen() {
           <Button
             style={styles.action}
             variant="outline"
-            label="yenile"
-            onPress={() => regenerate.mutate(data.prompt)}
+            label="yeniden üret"
+            onPress={() => setRegenerateOpen(true)}
           />
         </View>
 
@@ -379,6 +398,17 @@ export default function ResultScreen() {
           ))}
         </View>
       </ScrollView>
+
+      <RegenerateSheet
+        visible={regenerateOpen}
+        onClose={() => setRegenerateOpen(false)}
+        onSelect={(variant) => {
+          // Önce kapat: `regenerate.isPending` "Üretiliyor" ekranını açıyor ve
+          // üstünde açık kalmış bir modal onu örterdi.
+          setRegenerateOpen(false);
+          regenerate.mutate(variant);
+        }}
+      />
 
       {sheetTrack && (
         <TrackFeedbackSheet

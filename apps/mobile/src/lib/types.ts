@@ -29,6 +29,9 @@ export interface Playlist {
   resolved_count: number;
 }
 
+/** Yeniden üretme seçenekleri (MVP §4.5). Sunucudaki `RetryVariant` ile aynı küme. */
+export type RetryVariant = 'familiar' | 'discovery' | 'energetic' | 'darker';
+
 export interface Generation {
   id: string;
   status: GenerationStatus;
@@ -37,6 +40,10 @@ export interface Generation {
   completed_at: string | null;
   playlist: Playlist | null;
   is_stub: boolean;
+  /** Bu üretim bir yeniden üretimse kaynağın kimliği. Kaynak silinirse `null`a düşer. */
+  retry_of: string | null;
+  /** Kaynak silinse de kalır: "bu bir yeniden üretimdi" bilgisi kaynağa bağlı değil. */
+  retry_variant: RetryVariant | null;
 }
 
 export interface User {
