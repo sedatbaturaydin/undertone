@@ -11,6 +11,7 @@ from typing import Protocol
 
 from app.schemas.intent import PromptIntent
 from app.services.generation.llm_artists import ArtistPick
+from app.services.generation.llm_audit import AuditResult
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_playlist import SuggestedTrack
 from app.services.generation.steering import DEFAULT, Steering
@@ -82,5 +83,25 @@ class PlaylistCurator(Protocol):
         Kardeşlerinden farkı: hata fırlatmaz, **boş seçim** döner. Kürator bir kalite
         katmanı, bir bağımlılık değil — düştüğünde hat pass 1 sırasıyla devam eder
         (V2 spec §9).
+        """
+        ...
+
+
+class SelectionAuditor(Protocol):
+    async def audit(
+        self,
+        prompt: str,
+        plan: str,
+        selected: list[CandidateRow],
+        alternatives: list[CandidateRow],
+        *,
+        steering: Steering = DEFAULT,
+    ) -> AuditResult:
+        """V2 pass 3: küratörün seçimini isteğin duruşuna göre denetler.
+
+        `PlaylistCurator` ile aynı hata politikası: yükseltmez, BOŞ sonuç döner.
+        Denetim bir kalite katmanı — düştüğünde hat küratörün özgün seçimiyle
+        devam eder. Üçüncü bir çağrıyı üretimi düşürebilen bir bağımlılığa
+        çevirmek, kazandırdığı kaliteden pahalıya gelir.
         """
         ...

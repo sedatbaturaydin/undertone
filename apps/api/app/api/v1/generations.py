@@ -50,6 +50,7 @@ from app.api.dependencies import (
     PlaylistCuratorDep,
     PlaylistGeneratorDep,
     PromptInterpreterDep,
+    SelectionAuditorDep,
     SettingsDep,
     SpotifyTokenManagerDep,
     WikidataLookupDep,
@@ -185,6 +186,10 @@ _LOGGED_METADATA_KEYS = (
     # süzgecin mi yoksa modelin mi iş yaptığı ayırt edilemez.
     "dusen_tanidik_sanatci",
     "capa_siniri_gevsedi",
+    # Duruş denetimi (pass 3). `denetim_dusen` sıfırsa denetim ya hiç koşmadı ya
+    # da hiçbir şey bulmadı; `denetim_ms` ikisini ayırıyor.
+    "denetim_dusen",
+    "denetim_ms",
     "pass1_ms",
     "arama_ms",
     "pass2_ms",
@@ -249,6 +254,7 @@ async def _run_generation(
     generator: PlaylistGeneratorDep,
     picker: ArtistPickerDep,
     curator: PlaylistCuratorDep,
+    auditor: SelectionAuditorDep,
     artist_cache: ArtistTrackCacheDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
@@ -466,6 +472,7 @@ async def _run_generation(
                         profile=replace(build_taste_profile(stored), avoided_artists=avoided),
                         cache=artist_cache,
                         steering=steering,
+                        auditor=auditor,
                         # 2026-08-29'da eklendi. Öncesinde `target` HİÇ
                         # geçilmiyordu: `GenerationCreate.playlist_length` 10-50
                         # arasını kabul ediyor, MVP §6.4 bunu "kısa/uzun" hızlı
@@ -659,6 +666,7 @@ async def create_generation(
     generator: PlaylistGeneratorDep,
     picker: ArtistPickerDep,
     curator: PlaylistCuratorDep,
+    auditor: SelectionAuditorDep,
     artist_cache: ArtistTrackCacheDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
@@ -687,6 +695,7 @@ async def create_generation(
         generator=generator,
         picker=picker,
         curator=curator,
+        auditor=auditor,
         artist_cache=artist_cache,
         tokens=tokens,
         snapshots=snapshots,
@@ -714,6 +723,7 @@ async def retry_generation(
     generator: PlaylistGeneratorDep,
     picker: ArtistPickerDep,
     curator: PlaylistCuratorDep,
+    auditor: SelectionAuditorDep,
     artist_cache: ArtistTrackCacheDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
@@ -766,6 +776,7 @@ async def retry_generation(
         generator=generator,
         picker=picker,
         curator=curator,
+        auditor=auditor,
         artist_cache=artist_cache,
         tokens=tokens,
         snapshots=snapshots,

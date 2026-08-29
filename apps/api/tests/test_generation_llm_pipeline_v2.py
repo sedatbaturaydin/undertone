@@ -16,7 +16,7 @@ from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
-from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
+from app.services.generation.llm_pipeline_v2 import MAX_PER_ARTIST, run_llm_pipeline_v2
 from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
@@ -941,3 +941,142 @@ async def test_dolgu_alternatif_surumu_en_sona_itiyor() -> None:
     )
 
     assert [i.track_name for i in result.playlist_items] == ["B Studyo"]
+
+
+# --- Pass 3: duruş denetimi (spec 2026-08-29 akşamı) --------------------------
+
+
+class FakeAuditor:
+    """`drops` = (düşen, yedek) çiftleri. `None` = denetim düştü."""
+
+    def __init__(self, drops: list[tuple[str, str]] | None) -> None:
+        self._drops = drops
+        self.selected_ids: list[str] = []
+        self.alternative_ids: list[str] = []
+        self.called = False
+
+    async def audit(self, prompt, plan, selected, alternatives, *, steering=DEFAULT):
+        from app.services.generation.llm_audit import AuditResult, Replacement
+
+        self.called = True
+        self.selected_ids = [r.id for r in selected]
+        self.alternative_ids = [r.id for r in alternatives]
+        if self._drops is None:
+            return AuditResult()
+        return AuditResult(drops=[Replacement(drop=d, replacement=r) for d, r in self._drops])
+
+
+async def test_denetim_dusen_parcayi_yedekle_degistiriyor() -> None:
+    picker = FakePicker(["A", "B", "C"])
+    catalog = _catalog_for({"A": 2, "B": 2, "C": 2})
+    curator = FakeCurator(["c01", "c03"])
+    auditor = FakeAuditor([("c01", "c05")])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2,
+        auditor=auditor,
+    )
+
+    adlar = [i.track_name for i in result.playlist_items]
+    assert "A 0" not in adlar          # düşen
+    assert "C 0" in adlar              # yerine gelen
+    assert result.metadata["denetim_dusen"] == 1
+
+
+async def test_denetim_yedegi_ayni_yuvaya_koyuyor() -> None:
+    """Küratörün kurduğu akış denetimden sağ çıkmalı: yedek listenin SONUNA
+    değil, düşenin yerine giriyor (`_select`in dolgu ilkesiyle aynı)."""
+    picker = FakePicker(["A", "B", "C"])
+    catalog = _catalog_for({"A": 2, "B": 2, "C": 2})
+    curator = FakeCurator(["c01", "c03"])
+    auditor = FakeAuditor([("c01", "c05")])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2,
+        auditor=auditor,
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["C 0", "B 0"]
+
+
+async def test_denetim_secilenleri_ve_yedekleri_ayri_aliyor() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(["c01"])
+    auditor = FakeAuditor([])
+
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1,
+        auditor=auditor,
+    )
+
+    assert auditor.selected_ids == ["c01"]
+    assert "c01" not in auditor.alternative_ids
+    assert auditor.alternative_ids  # yedekler boş kalmamalı
+
+
+async def test_denetim_dustugunde_kuratorun_secimi_korunuyor() -> None:
+    """Kalite katmanı, bağımlılık değil: üçüncü çağrı düşse de üretim düşmez."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(["c01", "c03"])
+    auditor = FakeAuditor(None)
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2,
+        auditor=auditor,
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["A 0", "B 0"]
+    assert result.metadata["denetim_dusen"] == 0
+
+
+async def test_kurator_dustuyse_denetim_hic_cagrilmiyor() -> None:
+    """Denetlenecek bir yargı yokken üçüncü bir LLM çağrısı yapmak boşa para:
+    o durumda "seçim" havuz sırasının kendisi."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(None)
+    auditor = FakeAuditor([("c01", "c03")])
+
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2,
+        auditor=auditor,
+    )
+
+    assert auditor.called is False
+
+
+async def test_denetimsiz_hat_aynen_calisiyor() -> None:
+    """`auditor=None` yolu değişmedi: denetim opsiyonel bir katman."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 2, "B": 2})
+    curator = FakeCurator(["c01", "c03"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=2
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["A 0", "B 0"]
+    assert result.metadata["denetim_dusen"] == 0
+
+
+async def test_denetimin_koydugu_parca_kotalardan_geciyor() -> None:
+    """Denetim merdivenden ÖNCE koşuyor: koyduğu parça sanatçı kotasını delemez.
+
+    Kürator A'dan bir parça seçti; denetim onu A'nın İKİNCİ parçasıyla değil,
+    kotayı aşacak bir üçüncüyle değiştirmeye çalışsa bile merdiven düzeltir.
+    """
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 4, "B": 4})
+    curator = FakeCurator(["c01", "c02", "c03"])
+    # Üç A parçası: c01,c02,c03 -> denetim c01'i c04 (yine A) ile değiştiriyor.
+    auditor = FakeAuditor([("c01", "c04")])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3,
+        auditor=auditor,
+    )
+
+    a_sayisi = sum(1 for i in result.playlist_items if i.artist_name == "A")
+    assert a_sayisi <= MAX_PER_ARTIST

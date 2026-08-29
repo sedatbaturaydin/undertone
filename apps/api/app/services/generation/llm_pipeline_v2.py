@@ -41,7 +41,7 @@ from app.services.generation.llm_playlist import TARGET_LENGTH
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
-from app.services.llm.protocols import ArtistPicker, PlaylistCurator
+from app.services.llm.protocols import ArtistPicker, PlaylistCurator, SelectionAuditor
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +245,7 @@ async def run_llm_pipeline_v2(
     artist_count: int = TARGET_ARTISTS,
     cache: ArtistTrackCache | None = None,
     steering: Steering = DEFAULT,
+    auditor: SelectionAuditor | None = None,
 ) -> LlmPipelineResult:
     started = time.monotonic()
     pick = await picker.pick(prompt, profile, count=artist_count, steering=steering)
@@ -403,9 +404,57 @@ async def run_llm_pipeline_v2(
         prompt, pick.plan, rows, count=target, steering=steering, artist_reasons=reasons
     )
     pass2_ms = int((time.monotonic() - started) * 1000)
+    usage = pick.usage + curation.usage
 
     selection = curation.selected
     curator_failed = not selection
+
+    # --- Pass 3: duruş denetimi (spec 2026-08-29 akşamı) -------------------------
+    #
+    # Kota merdiveninden ÖNCE: denetimin koyduğu parçalar sanatçı ve albüm
+    # kotalarından yeniden geçmeli, yoksa denetim kaliteyi bir yerden düzeltip
+    # başka yerden bozardı.
+    #
+    # Küratör düştüyse denetim de ATLANIYOR: o durumda "seçim" diye bir şey yok,
+    # sıra havuzun kendisi. Denetlenecek bir yargı olmadan üçüncü bir LLM çağrısı
+    # yapmak boşa para.
+    audit_dropped = 0
+    audit_ms = 0
+    if auditor is not None and not curator_failed:
+        selected_ids = set(selection)
+        alternatives = [row for row in rows if row.id not in selected_ids]
+        started = time.monotonic()
+        audit = await auditor.audit(
+            prompt,
+            pick.plan,
+            [row for row in rows if row.id in selected_ids],
+            alternatives,
+            steering=steering,
+        )
+        audit_ms = int((time.monotonic() - started) * 1000)
+        usage = usage + audit.usage
+        if audit.drops:
+            # Sıra KORUNUYOR: yedek düşen adayın yuvasına giriyor, listenin sonuna
+            # değil — küratörün kurduğu akış denetimden sağ çıkmalı (`_select`in
+            # dolgu ilkesiyle aynı gerekçe).
+            replacements = {d.drop: d.replacement for d in audit.drops}
+            revised: list[str] = []
+            for cid in selection:
+                if cid not in replacements:
+                    revised.append(cid)
+                    continue
+                swap = replacements[cid]
+                if swap:
+                    revised.append(swap)
+                # Yedek boşsa yuva kapanıyor; merdivenin dolgusu tamamlıyor.
+            audit_dropped = len(audit.drops)
+            selection = revised
+            logger.info(
+                "duruş denetimi: %d parça düşürüldü, %d yerine kondu",
+                audit_dropped,
+                sum(1 for d in audit.drops if d.replacement),
+            )
+
     curated = [by_id[cid] for cid in selection]
     picked_ids = {item.track.provider_id for item in curated}
     # Yedekler havuz sırasında: sağlayıcının alaka sırası ve pass 1'in sanatçı sırası.
@@ -452,7 +501,6 @@ async def run_llm_pipeline_v2(
     ordered = _separate_adjacent(chosen)
     items: list[PlaylistItem] = build_playlist_items([item.track for item in ordered])
 
-    usage = pick.usage + curation.usage
     familiar = sum(1 for item in ordered if item.known_track)
     familiar_artist = sum(1 for item in ordered if item.known_artist)
     metadata: dict[str, object] = {
@@ -491,6 +539,10 @@ async def run_llm_pipeline_v2(
         "tekil_album": len({_album_key(item) for item in ordered if _album_key(item)}),
         "pass1_ms": pass1_ms,
         "pass2_ms": pass2_ms,
+        # Duruş denetimi (spec 2026-08-29 akşamı). `denetim_dusen` sıfırsa denetim
+        # ya hiç koşmadı ya da hiçbir şey bulmadı; `denetim_ms` ikisini ayırıyor.
+        "denetim_dusen": audit_dropped,
+        "denetim_ms": audit_ms,
         # Üretim başına token (girdi dokümanı §21). Maliyet burada hesaplanmıyor:
         # fiyat tablosu kodda eskir, hesap fiyatın yaşadığı yerde yapılır.
         "llm_girdi_token": usage.prompt_tokens,

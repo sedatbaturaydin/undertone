@@ -55,6 +55,7 @@ from app.services.credits import CreditService
 from app.services.generation.catalog_pool import ArtistTrackCache
 from app.services.llm.openai import (
     OpenAIArtistPicker,
+    OpenAIAuditor,
     OpenAICurator,
     OpenAIPlaylistGenerator,
     OpenAIPromptInterpreter,
@@ -63,6 +64,7 @@ from app.services.llm.protocols import (
     ArtistPicker,
     PlaylistCurator,
     PlaylistGenerator,
+    SelectionAuditor,
     PromptInterpreter,
 )
 from app.services.metadata.wikidata import WikidataSpotifyProvider
@@ -383,6 +385,21 @@ def get_playlist_curator(settings: SettingsDep) -> PlaylistCurator | None:
 
 
 PlaylistCuratorDep = Annotated[PlaylistCurator | None, Depends(get_playlist_curator)]
+
+
+def get_selection_auditor(settings: SettingsDep) -> SelectionAuditor | None:
+    """V2 pass 3: duruş denetimi. Anahtar yoksa None — hat denetimsiz çalışır ve
+    küratörün seçimi olduğu gibi kalır (kalite katmanı, bağımlılık değil)."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIAuditor(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+SelectionAuditorDep = Annotated[SelectionAuditor | None, Depends(get_selection_auditor)]
 
 
 def get_artist_track_cache() -> ArtistTrackCache:

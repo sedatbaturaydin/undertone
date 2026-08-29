@@ -39,6 +39,12 @@ from app.services.generation.llm_artists import (
     build_artist_messages,
     to_artist_pick,
 )
+from app.services.generation.llm_audit import (
+    AuditResult,
+    audit_json_schema,
+    build_audit_messages,
+    to_audit_result,
+)
 from app.services.generation.llm_curator import (
     CandidateRow,
     CurationResult,
@@ -556,3 +562,86 @@ class OpenAICurator:
             time.monotonic() - started,
         )
         return CurationResult(selected=selected, usage=usage_from_payload(payload))
+
+
+class OpenAIAuditor:
+    """V2 pass 3: küratörün seçimini isteğin duruşuna göre denetler.
+
+    `OpenAICurator` ile aynı hata politikası: yükseltmez, BOŞ sonuç döner ve hat
+    küratörün özgün seçimiyle devam eder. Üçüncü bir çağrı hata yüzeyini
+    büyütüyor; onu üretimi düşürebilen bir bağımlılığa çevirmek kabul edilemez.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    async def audit(
+        self,
+        prompt: str,
+        plan: str,
+        selected: list[CandidateRow],
+        alternatives: list[CandidateRow],
+        *,
+        steering: Steering = DEFAULT,
+    ) -> AuditResult:
+        if not selected:
+            return AuditResult()
+        started = time.monotonic()
+        body = {
+            "model": self._model,
+            "messages": build_audit_messages(
+                prompt, plan, selected, alternatives, steering=steering
+            ),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": audit_json_schema(),
+            },
+        }
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, CURATOR_TIMEOUT_SECONDS
+                ),
+                body,
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Duruş denetimi alınamadı, küratörün seçimi korunuyor: %s (%.1f sn)",
+                type(exc).__name__,
+                time.monotonic() - started,
+            )
+            return AuditResult()
+
+        result = to_audit_result(
+            raw,
+            selected={row.id for row in selected},
+            available={row.id for row in alternatives},
+        )
+        usage = payload.get("usage") or {}
+        logger.info(
+            "llm duruş denetimi: model=%s seçili=%d düşen=%d girdi=%s çıktı=%s süre=%.1fsn",
+            self._model,
+            len(selected),
+            len(result.drops),
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+        )
+        return replace(result, usage=usage_from_payload(payload))
