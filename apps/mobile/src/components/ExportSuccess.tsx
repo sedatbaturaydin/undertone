@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PlaylistExportResult, SkipReason } from '@/lib/types';
@@ -32,6 +32,7 @@ interface ExportSuccessProps {
 }
 
 export function ExportSuccess({ result, playlistTitle, onBackToArchive }: ExportSuccessProps) {
+  useGradientOrigin('bottom');
   const { palette } = useTheme();
   const [showSkipped, setShowSkipped] = useState(false);
 
@@ -39,7 +40,6 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
 
   return (
     <View style={styles.root}>
-      <Gradient origin="bottom" />
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.hero}>
           <View style={[styles.check, { borderColor: palette.success }]}>

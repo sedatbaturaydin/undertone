@@ -10,7 +10,9 @@
  */
 
 import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { create } from 'zustand';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -50,9 +52,42 @@ const LAYERS: Record<GradientOrigin, [Layer, Layer, Layer]> = {
   ],
 };
 
-export function Gradient({ origin = 'top' }: { origin?: GradientOrigin }) {
+interface GradientState {
+  origin: GradientOrigin;
+  setOrigin: (origin: GradientOrigin) => void;
+}
+
+const useGradientStore = create<GradientState>((set) => ({
+  origin: 'top',
+  setOrigin: (origin) => set({ origin }),
+}));
+
+/**
+ * Ekranın gradyan yönünü bildirir. `<Gradient origin="..." />` render etmenin
+ * yerini aldı (2026-08-29).
+ *
+ * **Neden bir hook, neden bileşen değil:** zemin artık `_layout`ta, kök `View`in
+ * içinde ve `SafeAreaView`in DIŞINDA render ediliyor. Ekranların kendi içinde
+ * render etmesi mümkün değil — `react-native-screens` ekran konteynerini
+ * kırpıyor, yani oradan durum çubuğunun altına uzanmanın yolu yok (mutlak
+ * konumlandırma ve negatif offset denendi, `top: -200` bile dikişi
+ * oynatmadı: Android emülatöründe ölçüldü).
+ *
+ * Ayrılışta `top`a dönülüyor: `GeneratingScreen`/`ExportSuccess` gibi geçici
+ * durumlar kapandığında zemin kendiliğinden ekranın varsayılanına dönmeli.
+ */
+export function useGradientOrigin(origin: GradientOrigin = 'top'): void {
+  useEffect(() => {
+    useGradientStore.getState().setOrigin(origin);
+    return () => useGradientStore.getState().setOrigin('top');
+  }, [origin]);
+}
+
+/** Zemin. YALNIZCA `_layout` render eder; ekranlar `useGradientOrigin` kullanır. */
+export function Gradient() {
   const { palette } = useTheme();
   const colors = [palette.gradientA, palette.gradientB, palette.gradientC];
+  const origin = useGradientStore((s) => s.origin);
   const layers = LAYERS[origin];
 
   return (

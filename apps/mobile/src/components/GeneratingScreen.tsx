@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Mascot } from '@/components/Mascot';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
@@ -49,6 +49,7 @@ interface GeneratingScreenProps {
 }
 
 export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) {
+  useGradientOrigin('center');
   const { palette } = useTheme();
   const [elapsed, setElapsed] = useState(0);
 
@@ -71,7 +72,6 @@ export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) 
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      <Gradient origin="center" />
       <View style={styles.body}>
         {/* Bekleme ~10-16 sn: maskot o sürede birkaç kez göz kırpıyor. Yüz LCD'de
             olduğu için ifade değişimi cihaz için de doğal. */}

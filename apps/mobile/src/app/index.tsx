@@ -11,7 +11,7 @@ import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Mascot } from '@/components/Mascot';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Button } from '@/components/ui/Button';
@@ -56,6 +56,7 @@ function statusLabel(status: SpotifyStatus | undefined): string {
 }
 
 export default function HomeScreen() {
+  useGradientOrigin('top');
   const session = useAuth((s) => s.session);
   const userId = session?.user?.id ?? null;
   const router = useRouter();
@@ -129,7 +130,6 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.root}>
-      <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.topRow}>
           <View style={styles.brand}>

@@ -20,7 +20,7 @@ import {
   View,
 } from 'react-native';
 
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Card } from '@/components/ui/Card';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
@@ -50,6 +50,7 @@ function confirmDelete(onConfirm: () => void) {
 }
 
 export default function ArchiveScreen() {
+  useGradientOrigin('top');
   const session = useAuth((s) => s.session);
   const userId = session?.user?.id ?? null;
   const router = useRouter();
@@ -85,7 +86,6 @@ export default function ArchiveScreen() {
 
   return (
     <View style={styles.root}>
-      <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.topRow}>
           <Pressable

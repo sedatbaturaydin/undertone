@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Mascot } from '@/components/Mascot';
 import { Button } from '@/components/ui/Button';
 import { translateAuthError, useAuth } from '@/lib/auth';
@@ -27,6 +27,7 @@ interface FormValues {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginScreen() {
+  useGradientOrigin('top');
   const session = useAuth((s) => s.session);
   const signIn = useAuth((s) => s.signIn);
   const signUp = useAuth((s) => s.signUp);
@@ -66,7 +67,6 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.root}>
-      <Gradient origin="top" />
       <View style={styles.container}>
         {/* Uygulamayla ilk karsilasma: maskot burada buyuk. */}
         <View style={styles.mascot}>

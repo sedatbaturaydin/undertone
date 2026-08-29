@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import { Gradient } from '@/components/Gradient';
 import { initAuth, useAuth } from '@/lib/auth';
 import { queryClient } from '@/lib/query';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -42,18 +43,40 @@ function AppShell() {
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
       {/* StatusBar stili aktif temadan türer; "auto" manuel geçersiz kılmayı görmez. */}
       <StatusBar style={name === 'dark' ? 'light' : 'dark'} />
+      {/* Zemin `SafeAreaView`in DIŞINDA (2026-08-29): içinde render edilirse
+          durum çubuğunun altına uzanamıyor ve orada düz `bg` renginde bir şerit
+          kalıyordu — Android'de gözle görülür bir dikiş. Web'de inset'ler sıfır
+          olduğu için aylarca görünmedi. Ekranlar yönü `useGradientOrigin` ile
+          bildiriyor. */}
+      <Gradient />
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         {ready ? (
-          // Native header KAPALI (spec §4): her ekran kendi başlığını ve gezinme
-          // kontrolünü taşıyor; native çubuk hem fazlalık hem gradyan zemini kesiyor.
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: palette.bg },
-              // Gradyan zemin ekran geçişinde beyaz bir dilim göstermesin.
-              animation: 'fade',
+          // Navigasyonun KENDİ tema zemini de şeffaflaştırılıyor: `contentStyle`
+          // tek başına yetmiyor. expo-router'ın vendor'ladığı react-navigation
+          // varsayılan teması `rgb(242,242,242)` boyuyor ve o gri, kökteki
+          // gradyanı web'de tamamen örtüyordu (2026-08-29'da ölçüldü; Android'de
+          // görünmüyordu, orada native ekran konteyneri o zemini boyamıyor).
+          <NavThemeProvider
+            value={{
+              ...(name === 'dark' ? DarkTheme : DefaultTheme),
+              colors: {
+                ...(name === 'dark' ? DarkTheme : DefaultTheme).colors,
+                background: 'transparent',
+              },
             }}
-          />
+          >
+            {/* Native header KAPALI (spec §4): her ekran kendi başlığını ve gezinme
+                kontrolünü taşıyor; native çubuk hem fazlalık hem gradyan zemini kesiyor. */}
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                // ŞEFFAF: zemin artık kökte ve bu ekran arkaplanı onu örterdi.
+                contentStyle: { backgroundColor: 'transparent' },
+                // Gradyan zemin ekran geçişinde beyaz bir dilim göstermesin.
+                animation: 'fade',
+              }}
+            />
+          </NavThemeProvider>
         ) : (
           <View style={styles.splash}>
             <ActivityIndicator color={palette.textMuted} />

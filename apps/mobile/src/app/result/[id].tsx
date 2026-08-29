@@ -25,7 +25,7 @@ import { ExportSuccess } from '@/components/ExportSuccess';
 import { RegenerateSheet } from '@/components/RegenerateSheet';
 import { TrackFeedbackSheet } from '@/components/TrackFeedbackSheet';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -88,6 +88,7 @@ function exportErrorMessage(error: Error): string {
 }
 
 export default function ResultScreen() {
+  useGradientOrigin('top');
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -255,7 +256,6 @@ export default function ResultScreen() {
 
   return (
     <View style={styles.root}>
-      <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.topRow}>
           <Pressable

@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 
 import { DeleteAccountSection } from '@/components/DeleteAccountSection';
-import { Gradient } from '@/components/Gradient';
+import { useGradientOrigin } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
@@ -156,6 +156,7 @@ function ThemePicker() {
 }
 
 export default function IntegrationsScreen() {
+  useGradientOrigin('top');
   const queryClient = useQueryClient();
   const router = useRouter();
   const { palette } = useTheme();
@@ -237,7 +238,6 @@ export default function IntegrationsScreen() {
   if (status.isLoading) {
     return (
       <View style={styles.root}>
-        <Gradient origin="top" />
         <View style={styles.container}>
           {header}
           <View style={styles.center}>
@@ -253,7 +253,6 @@ export default function IntegrationsScreen() {
 
   return (
     <View style={styles.root}>
-      <Gradient origin="top" />
       <ScrollView contentContainerStyle={styles.container}>
         {header}
 
