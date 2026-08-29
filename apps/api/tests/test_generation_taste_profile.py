@@ -225,14 +225,14 @@ def test_prompt_block_labels_all_four_sections() -> None:
 
     block = profile.as_prompt_block()
 
-    assert "ÇEKİRDEK SANATÇILAR" in block
-    assert "ŞU ARALIK DİNLEDİKLERİ" in block
-    assert "ÇEKİRDEK PARÇALAR" in block
-    assert "SON DİNLEDİĞİ PARÇALAR" in block
+    assert "CORE ARTISTS" in block
+    assert "CURRENTLY LISTENING TO" in block
+    assert "CORE TRACKS" in block
+    assert "RECENTLY PLAYED TRACKS" in block
     assert "Tempest — Ethel Cain" in block
     # Sıra: sanatçılar önce, parçalar sonra; çekirdek güncelden önce.
-    assert block.index("ÇEKİRDEK SANATÇILAR") < block.index("ŞU ARALIK DİNLEDİKLERİ")
-    assert block.index("ŞU ARALIK DİNLEDİKLERİ") < block.index("ÇEKİRDEK PARÇALAR")
+    assert block.index("CORE ARTISTS") < block.index("CURRENTLY LISTENING TO")
+    assert block.index("CURRENTLY LISTENING TO") < block.index("CORE TRACKS")
 
 
 def test_empty_sections_are_omitted_from_prompt_block() -> None:
@@ -242,8 +242,8 @@ def test_empty_sections_are_omitted_from_prompt_block() -> None:
 
     block = profile.as_prompt_block()
 
-    assert "ÇEKİRDEK SANATÇILAR" in block
-    assert "SON DİNLEDİĞİ PARÇALAR" not in block
+    assert "CORE ARTISTS" in block
+    assert "RECENTLY PLAYED TRACKS" not in block
 
 
 def test_empty_snapshots_give_empty_profile() -> None:
@@ -272,18 +272,18 @@ def test_avoided_artists_appear_in_the_prompt_block() -> None:
 
     block = profile.as_prompt_block()
 
-    assert "KAÇINILACAK SANATÇILAR" in block
+    assert "ARTISTS TO AVOID" in block
     assert "- Boards of Canada" in block
     assert "- Aphex Twin" in block
     # En sonda: modelin son okuduğu kısıt olsun ve zevk bölümlerini bölmesin.
-    assert block.index("ÇEKİRDEK SANATÇILAR") < block.index("KAÇINILACAK SANATÇILAR")
+    assert block.index("CORE ARTISTS") < block.index("ARTISTS TO AVOID")
 
 
 def test_no_avoided_artists_means_no_section() -> None:
     """Boş başlık hem token israfı hem modele gürültü (diğer bölümlerle aynı kural)."""
     profile = build_taste_profile([_artists_snapshot(["Ethel Cain"], TimeRange.long_term)])
 
-    assert "KAÇINILACAK" not in profile.as_prompt_block()
+    assert "ARTISTS TO AVOID" not in profile.as_prompt_block()
 
 
 def test_avoided_artists_default_to_empty() -> None:

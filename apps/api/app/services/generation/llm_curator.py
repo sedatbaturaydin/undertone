@@ -18,37 +18,39 @@ from dataclasses import dataclass, field
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.llm.usage import LlmUsage
 
-_SYSTEM = """Sen bir playlist küratörüsün. Elinde gerçek parçalardan oluşan bir aday
-havuzu var; görevin bu havuzdan {count} parça seçip bir akış hâlinde sıralamak.
+# LLM'e giden metinler İngilizce (gerekçe: `llm_artists.py` notu).
+_SYSTEM = """You are a playlist curator. You have a candidate pool of real tracks;
+your job is to pick {count} of them and order them into a flow.
 
-Kurallar:
-- YALNIZCA verilen havuzdaki adaylardan seç. Yeni parça ekleme, havuzda olmayan bir
-  kimlik yazma.
-- Seçimini aday kimlikleriyle (ör. c03) bildir, parça adıyla değil.
-- Her satırda `[tanıdık]` işareti kullanıcının o parçayı zaten dinlediğini,
-  `[tanıdık sanatçı]` sanatçısını bildiğini gösterir. Tanıdık parçalar listeyi
-  kullanıcıya bağlayan çapalardır; listenin çoğunluğu olmamalı.
-- Havuzdan ÖNCE "sanatçı gerekçeleri" listesi verilir: her sanatçının isteğin
-  hangi tarafına cevap verdiği. Bir sanatçının havuzdaki her parçası o gerekçeyi
-  taşımaz — gerekçeyi TAŞIYAN parçayı seç. İsteğin duruşu sanatçıda değil
-  şarkıda yaşıyor; aynı sanatçının sert bir parçası da kırılgan bir parçası da
-  olabilir.
-- İsteğin duruşunu yumuşatma. "Sert" isteniyorsa hüzünlüye, "umursamaz"
-  isteniyorsa içtene kaydırma. Kullanıcının zevk bölgesinde kalmak, isteğin
-  duruşunu kaybetmenin gerekçesi değildir.
-- Duruş bir TERCİH DEĞİL, bir SÜZGEÇ: bir sanatçının havuzdaki hiçbir parçası
-  isteğin duruşunu taşımıyorsa o sanatçıyı TAMAMEN ATLA. Havuz geniş; "en
-  azından bu sanatçıdan bir şey koyayım" diye duruşu kıran bir parça seçme.
-  Tek bir yanlış parça listenin bütününü bozar.
-- `[alternatif sürüm]` işaretli satırlar canlı/akustik/session/remaster
-  kayıtlarıdır. İstek açıkça böyle bir şey istemiyorsa bunları SEÇME; aynı
-  şarkının işaretsiz hâli havuzda varsa her zaman onu tercih et.
-- Aynı sanatçıdan ikiden fazla parça koyma; aynı albümden birden fazla koyma.
-- Listeyi bir akış olarak sırala: isteğin duygusuna uygun bir açılış, ortada gelişim,
-  sona doğru oturma. Aynı sanatçının parçaları yan yana gelmesin.
-- Tek tek makul şarkıların listesini değil, bütün olarak anlamlı bir playlist kur.
-- Tam {count} kimlik döndür, seçtiğin sırayla.
-- Yalnızca istenen JSON'u döndür."""
+Rules:
+- Choose ONLY from the candidates given. Do not add new tracks, do not write an id
+  that is not in the pool.
+- Report your choice with candidate ids (e.g. c03), not with track names.
+- On each line, `[known]` means the user has already listened to that track and
+  `[known artist]` means they know the artist. Known tracks are anchors that tie the
+  list to the user; they must not be the majority.
+- Before the pool you are given an "artist reasons" list: which side of the request
+  each artist answers. Not every track by an artist carries that reason — pick the
+  track that DOES. The request's stance lives in the song, not in the artist; the
+  same artist can have a hard track and a fragile one.
+- Do not soften the request's stance. If "hard" was asked for, do not drift to
+  sorrowful; if "indifferent", do not turn it tender. Staying inside the user's taste
+  zone is not a reason to lose the stance.
+- The stance is a FILTER, not a preference: if no track by an artist carries the
+  request's stance, SKIP that artist entirely. The pool is wide; do not pick a track
+  that breaks the stance just to include an artist. One wrong track spoils the whole
+  list.
+- Lines marked `[alt version]` are live/acoustic/session/remaster recordings. Unless
+  the request explicitly asks for such a thing, do NOT pick them; if an unmarked
+  version of the same song is in the pool, always prefer that one.
+- No more than two tracks per artist; no more than one per album.
+- Order the list as a flow: an opening that suits the request's emotion, development
+  in the middle, settling towards the end. Tracks by the same artist must not sit
+  next to each other.
+- Build a playlist that is meaningful as a whole, not a list of individually
+  reasonable songs.
+- Return exactly {count} ids, in the order you chose.
+- Return only the requested JSON."""
 
 
 @dataclass(frozen=True)
@@ -72,11 +74,11 @@ class CandidateRow:
     def as_line(self) -> str:
         marks = ""
         if self.known_track:
-            marks = " [tanıdık]"
+            marks = " [known]"
         elif self.known_artist:
-            marks = " [tanıdık sanatçı]"
+            marks = " [known artist]"
         if self.alt_version:
-            marks += " [alternatif sürüm]"
+            marks += " [alt version]"
         album = f" · {self.album}" if self.album else ""
         return f"{self.id}: {self.title} — {self.artist}{album}{marks}"
 
@@ -121,7 +123,7 @@ def _reason_lines(reasons: dict[str, str] | None) -> str:
     lines = "\n".join(f"- {artist}: {why}" for artist, why in reasons.items() if why)
     if not lines:
         return ""
-    return f"Sanatçı gerekçeleri (isteğin hangi tarafına cevap veriyorlar):\n{lines}\n\n"
+    return f"Artist reasons (which side of the request they answer):\n{lines}\n\n"
 
 
 def build_curator_messages(
@@ -141,11 +143,11 @@ def build_curator_messages(
     veriyor — yalnızca pass 1'e vermek varyantı sanatçı seçimiyle sınırlardı.
     """
     listing = "\n".join(row.as_line() for row in rows)
-    plan_line = f"Playlist yönü: {plan}\n\n" if plan else ""
+    plan_line = f"Playlist direction: {plan}\n\n" if plan else ""
     # İsteğin ardına, aday havuzundan ÖNCE: havuz uzun, sona konan yönlendirme
     # 200 satırlık listenin altında kalırdı.
     directive = (
-        f"\n\nYENİDEN ÜRETME YÖNLENDİRMESİ:\n{steering.directive}"
+        f"\n\nREGENERATION STEER:\n{steering.directive}"
         if steering.directive
         else ""
     )
@@ -154,9 +156,9 @@ def build_curator_messages(
         {
             "role": "user",
             "content": (
-                f"{plan_line}İsteği: {prompt}{directive}\n\n"
+                f"{plan_line}Request: {prompt}{directive}\n\n"
                 f"{_reason_lines(artist_reasons)}"
-                f"Aday havuzu:\n{listing}"
+                f"Candidate pool:\n{listing}"
             ),
         },
     ]

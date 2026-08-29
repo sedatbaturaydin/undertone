@@ -242,3 +242,18 @@ def test_extract_signals_from_album_version_region() -> None:
     assert extract_version_signals("Song", "Punisher (Instrumental Edition)") == frozenset(
         {"instrumental"}
     )
+
+
+def test_oturum_kayitlari_surum_eki_sayiliyor() -> None:
+    """2026-08-29: "Mahogany Session" ve "LA Sessions" listeye sızdı ve
+    yakalanmadı. "Outdoor Acoustic Session" yalnızca "acoustic" sayesinde
+    tutuluyordu — yani oturum kayıtları tesadüfen yakalanıyordu."""
+    assert strip_version_suffix("Changes - LA Sessions") == "Changes"
+    assert strip_version_suffix("I Know A Place - Mahogany Session") == "I Know A Place"
+
+
+def test_session_kelimesi_baslikta_gecerse_atilmiyor() -> None:
+    """Ek yalnızca ayraçtan SONRA aranıyor; adı gerçekten "Session Man" olan
+    parça kaybolmamalı."""
+    assert strip_version_suffix("Session Man") == "Session Man"
+    assert strip_version_suffix("Sessions") == "Sessions"

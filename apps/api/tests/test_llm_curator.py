@@ -43,13 +43,13 @@ def test_candidate_line_marks_known_track_over_known_artist() -> None:
     Daha güçlü sinyal gösteriliyor, satır kısa kalıyor."""
     row = _row("c01", "Tempest", "Ethel Cain", known_track=True, known_artist=True)
 
-    assert row.as_line() == "c01: Tempest — Ethel Cain · Bir Album [tanıdık]"
+    assert row.as_line() == "c01: Tempest — Ethel Cain · Bir Album [known]"
 
 
 def test_candidate_line_marks_known_artist_alone() -> None:
     row = _row("c02", "Thoroughfare", "Ethel Cain", known_artist=True)
 
-    assert "[tanıdık sanatçı]" in row.as_line()
+    assert "[known artist]" in row.as_line()
 
 
 def test_candidate_line_without_album() -> None:
@@ -61,8 +61,8 @@ def test_candidate_line_without_album() -> None:
 def test_curator_prompt_forbids_new_tracks() -> None:
     system = str(build_curator_messages("p", "", [_row("c01", "a", "b")], count=25)[0]["content"])
 
-    assert "YALNIZCA" in system
-    assert "uyduramaz" in system or "Yeni parça ekleme" in system
+    assert "ONLY from the candidates" in system
+    assert "Do not add new tracks" in system
 
 
 def test_history_is_not_resent() -> None:
@@ -73,7 +73,7 @@ def test_history_is_not_resent() -> None:
         for m in build_curator_messages("p", "", [_row("c01", "a", "b")], count=25)
     )
 
-    assert "ÇEKİRDEK" not in body
+    assert "CORE ARTISTS" not in body
     assert "SON DİNLEDİĞİ" not in body
 
 

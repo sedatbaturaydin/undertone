@@ -920,7 +920,7 @@ async def test_alternatif_surum_isaret_satirinda_gorunuyor() -> None:
         id="c01", title="Sarki - Live", artist="A", album=None,
         known_track=False, known_artist=False, alt_version=True,
     )
-    assert "[alternatif sürüm]" in row.as_line()
+    assert "[alt version]" in row.as_line()
 
 
 async def test_dolgu_alternatif_surumu_en_sona_itiyor() -> None:

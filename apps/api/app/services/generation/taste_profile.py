@@ -42,8 +42,8 @@ MAX_RECENT_TRACKS = 10
 _CORE_RANGES = (TimeRange.long_term, TimeRange.medium_term)
 
 _ARTIST_SECTIONS = (
-    ("ÇEKİRDEK SANATÇILAR (yıllardır dinlediği)", "core_artists"),
-    ("ŞU ARALIK DİNLEDİKLERİ (son dönemde öne çıkan)", "current_artists"),
+    ("CORE ARTISTS (listened to for years)", "core_artists"),
+    ("CURRENTLY LISTENING TO (prominent lately)", "current_artists"),
 )
 
 
@@ -78,12 +78,12 @@ class TasteProfile:
         sections = (
             (_ARTIST_SECTIONS[0][0], _artist_lines(self.core_artists)),
             (_ARTIST_SECTIONS[1][0], _artist_lines(self.current_artists)),
-            ("ÇEKİRDEK PARÇALAR (kalıcı favorileri)", _track_lines(self.core_tracks)),
-            ("SON DİNLEDİĞİ PARÇALAR", _track_lines(self.recent_tracks)),
+            ("CORE TRACKS (lasting favourites)", _track_lines(self.core_tracks)),
+            ("RECENTLY PLAYED TRACKS", _track_lines(self.recent_tracks)),
             # Kaçınma EN SONDA: modelin son okuduğu kısıt olsun ve zevk
             # bölümlerinin arasını bölmesin.
             (
-                "KAÇINILACAK SANATÇILAR (kullanıcı bunlardan daha az istedi)",
+                "ARTISTS TO AVOID (the user asked for less of these)",
                 _artist_lines(self.avoided_artists),
             ),
         )

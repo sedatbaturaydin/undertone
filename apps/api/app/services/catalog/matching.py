@@ -34,10 +34,14 @@ DURATION_MAX_MS = 10000
 # NFKD + birleşen işaret atma ile kendiliğinden iniyor.
 _TURKISH = str.maketrans({"ı": "i", "İ": "i", "I": "i"})
 
+# `session(s)` 2026-08-29'da eklendi: "I Know A Place - Mahogany Session" ve
+# "Changes - LA Sessions" listeye sızdı ve yakalanmadı. "Outdoor Acoustic Session"
+# yalnızca "acoustic" sayesinde yakalanıyordu, yani oturum kayıtları tesadüfen
+# tutulmuş. Bir playlist'te oturum kaydı neredeyse hiç istenen kayıt değil.
 _VERSION_WORDS = (
     r"remaster(?:ed)?|live|radio edit|single version|album version|mono|stereo|"
     r"deluxe|bonus track|anniversary|edit|mix|version|feat\.?|featuring|with|"
-    r"acoustic|unplugged|instrumental|demo"
+    r"acoustic|unplugged|instrumental|demo|sessions?"
 )
 # Karakter sınıfının *içeriği*, sınıfın kendisi değil: `[{_DASHES}]` ve `[^{_DASHES}]`
 # olarak iki farklı yerde kullanılıyor, hazır köşeli parantezle gelirse ikincisi bozulur.

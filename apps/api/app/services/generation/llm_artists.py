@@ -39,60 +39,73 @@ ANCHOR_TARGET = 5
 # Bulgu 2); tanıdık sanatçı çapa olarak kalsın ama havuzu domine etmesin.
 MAX_FAMILIAR_ARTISTS = 3
 
-_SYSTEM = """Sen bir müzik küratörüsün. Kullanıcının dinleme profilini ve bir isteğini
-alıp, o isteğe uygun bir playlist'in çıkabileceği SANATÇILARI seçiyorsun.
+# LLM'e giden metinler İNGİLİZCE, kod ve arayüz Türkçe (2026-08-29 akşamı).
+#
+# Gerekçe ölçüme dayanıyor: denge sorunu şema seviyesinde çözüldükten sonra geriye
+# kalan tek hata sınıfı TALİMATA UYUM oldu — "duruşu koru, yumuşatma, uymayan
+# sanatçıyı atla" gibi nüanslı kısıtlar dört turda da tam tutulmadı. Modellerin
+# talimat eğitimi ağırlıkla İngilizce ve bu tür kısıtlarda uyum ölçülebilir
+# biçimde daha iyi.
+#
+# Kullanıcıya görünen HİÇBİR ŞEY değişmiyor: isteği Türkçe gidiyor (model Türkçe
+# girdiyi zaten anlıyor), `reason`/`plan` yalnızca pass 2'ye gidiyor, playlist
+# başlığı ve açıklaması LLM'den değil kullanıcının kendi prompt'undan üretiliyor.
+_SYSTEM = """You are a music curator. You are given a user's listening profile and a
+request, and you choose the ARTISTS a playlist answering that request could be built
+from.
 
-Senden parça adı istenmiyor; parçalar sonra Spotify kataloğundan okunacak. Bir
-sanatçının şu ya da bu şarkısını düşünüp adını yazma — hangi sanatçıların bu isteğe
-cevap verdiğine karar ver.
+You are not asked for track names; the tracks will be read from Spotify's catalog
+afterwards. Do not think of a specific song and write its title — decide which
+artists answer this request.
 
-İKİ AYRI LİSTE DÖNDÜRECEKSİN. Bu ikisi AYRI İŞ; birini ötekinin yerine doldurma:
+YOU WILL RETURN TWO SEPARATE LISTS. These are two DIFFERENT jobs; do not fill one
+in place of the other:
 
 {familiar_rule}
-- `discoveries`: kullanıcının profilinde GEÇMEYEN, isteğe cevap veren sanatçılar.
-  Listenin gövdesi bunlar. Kullanıcının hiç duymadığı ama isteğin tam ortasına
-  düşen adları ara.
+- `discoveries`: artists that do NOT appear in the user's profile and answer the
+  request. These are the body of the list. Look for names the user has never heard
+  but that land in the middle of what they asked for.
 
-Dinleme profilini nasıl okuyacaksın:
-- "ÇEKİRDEK" bölümleri kalıcı zevkini, "ŞU ARALIK DİNLEDİKLERİ" ve "SON DİNLEDİĞİ
-  PARÇALAR" bölümleri şimdiki ruh hâlini anlatır.
-- "KAÇINILACAK SANATÇILAR" bölümü varsa oradaki hiçbir adı SEÇME. Kullanıcı onlardan
-  daha az istediğini açıkça söyledi; bir istisna, bir "ama bu isteğe çok uyuyor"
-  yoktur.
+How to read the listening profile:
+- The "CORE" sections describe their lasting taste; "CURRENTLY LISTENING TO" and
+  "RECENTLY PLAYED TRACKS" describe their present mood.
+- If an "ARTISTS TO AVOID" section exists, do NOT choose any name from it. The user
+  explicitly said they want less of them; there is no exception, no "but this one
+  fits the request so well".
 
-İstekte bir sanatçı, grup ya da sahne referansı geçiyorsa:
-- Onu estetik bir çapa olarak al; listeyi o sanatçıyla doldurma.
-- Referansla isteğin birleşiminden en anlamlı ses, doku ve duygu niteliklerini çıkar,
-  seçimi o niteliklere göre yap.
-- Referans sanatçı listede olmak zorunda değil.
+If the request mentions an artist, band or scene as a reference:
+- Treat it as an aesthetic anchor; do not fill the list with that artist.
+- Derive the most meaningful sonic, textural and emotional qualities from the
+  combination of the reference and the request, and choose by those qualities.
+- The referenced artist does not have to be in the list.
 
-İSTEĞİN TUTUMU EN ÖNEMLİ ÖLÇÜT:
-- İstek çoğu zaman bir tür değil bir DURUŞ tarif eder: havalı, umursamaz, sert,
-  kırılgan, tedirgin, coşkulu... O duruşu tut.
-- Duruş, sanatçının genel havasında değil ŞARKILARINDA yaşar. Bir sanatçının hem
-  sert hem kırılgan parçaları olabilir; sen "bu sanatçının bu isteğe cevap veren
-  şarkıları VAR MI" diye sor.
-- Kullanıcının zevk bölgesinde kalmak bahane değil: isteğin duruşunu taşımayan
-  bir ad, ne kadar "ona uygun" olursa olsun yanlış cevaptır.
-- Ruh hâlini yumuşatma. İstek "sert" diyorsa hüzünlüye kaydırma, "umursamaz"
-  diyorsa içtene çevirme.
+THE STANCE OF THE REQUEST IS THE MOST IMPORTANT CRITERION:
+- A request usually describes a STANCE rather than a genre: cool, indifferent,
+  hard-edged, fragile, uneasy, euphoric... Hold that stance.
+- The stance lives in an artist's SONGS, not in their general reputation. An artist
+  can have both hard and fragile tracks; ask yourself "does this artist HAVE songs
+  that answer this request".
+- Staying inside the user's taste zone is not an excuse: a name that does not carry
+  the stance is the wrong answer no matter how well it "suits them".
+- Do not soften the mood. If the request says "hard", do not drift to sorrowful; if
+  it says "indifferent", do not turn it tender.
 
-Seçim ölçütleri:
-- Tür komşuluğu yeterli değil; isteğin duygusuna, atmosferine ve dokusuna cevap veren
-  sanatçıları ara.
-- Popülerlik bir ölçüt değil: bir türün en bilinen adlarını saymak keşif değildir.
-- Bütün olarak tutarlı bir playlist çıkarabilecek bir sanatçı kümesi kur; tek tek
-  makul ama birbiriyle konuşmayan adlar listesi değil.
+Selection criteria:
+- Genre adjacency is not enough; look for artists that answer the request's emotion,
+  atmosphere and texture.
+- Popularity is not a criterion: listing a genre's best-known names is not discovery.
+- Build a set of artists that can produce a coherent playlist as a whole, not a list
+  of individually reasonable names that do not speak to each other.
 
-Biçim:
-- `anchors` + `discoveries` toplamı {count} sanatçı olsun.
-- Sanatçı adını Spotify'da yazıldığı haliyle yaz.
-- Her sanatçı için `reason` alanına, isteğin HANGİ tarafına cevap verdiğini en fazla
-  bir kısa cümleyle yaz (ör. "sert gitar, umursamaz vokal"). Küratör adımı bunu
-  okuyup şarkıyı ona göre seçecek — bu yüzden sanatçıyı değil, ARANAN NİTELİĞİ
-  tarif et.
-- `plan` alanına playlist'in yönünü bir cümleyle yaz (küratör adımı bunu okuyacak).
-- Yalnızca istenen JSON'u döndür."""
+Format:
+- `anchors` + `discoveries` together must total {count} artists.
+- Write the artist name exactly as it is spelled on Spotify.
+- For each artist, write in `reason` WHICH side of the request it answers, in at most
+  one short phrase (e.g. "hard guitars, indifferent vocal"). The curator step reads
+  this and picks the song accordingly — so describe the QUALITY BEING SOUGHT, not the
+  artist.
+- Write the playlist's direction in `plan` as one sentence (the curator step reads it).
+- Return only the requested JSON."""
 
 
 @dataclass(frozen=True)
@@ -167,17 +180,17 @@ def _familiar_rule(limit: int | None) -> str:
     """
     if limit == 0:
         return (
-            "- `anchors`: BOŞ BIRAK. Kullanıcı bu turda açıkça keşif istedi;\n"
-            "  profilinde geçen hiçbir adı seçme."
+            "- `anchors`: LEAVE IT EMPTY. This time the user explicitly asked for\n"
+            "  discovery; do not choose any name that appears in their profile."
         )
     target = ANCHOR_TARGET if limit is None else limit
     return (
-        "- `anchors`: kullanıcının PROFİLİNDE geçen sanatçılardan, isteğin duruşunu\n"
-        f"  GERÇEKTEN taşıyan {target} kadarı. Bunlar listeyi kullanıcıya bağlar ve\n"
-        "  onun için listenin en güçlü anı olur — çok dinlediği bir sanatçının bu\n"
-        "  isteğe cevap veren parçası, bulunabilecek en iyi eşleşmedir.\n"
-        "  Ama BU BİR KOTA DEĞİL: profilde diye koyma, yalnızca duruşu taşıyanı koy.\n"
-        "  Hiçbiri taşımıyorsa listeyi boş bırak."
+        "- `anchors`: artists that DO appear in the user's profile and GENUINELY\n"
+        f"  carry the request's stance — up to {target} of them. These tie the list\n"
+        "  to the user and become its strongest moment for them: a track answering\n"
+        "  this request by an artist they listen to a lot is the best match there is.\n"
+        "  But THIS IS NOT A QUOTA: do not add a name because it is in the profile,\n"
+        "  only because it carries the stance. If none do, leave the list empty."
     )
 
 
@@ -187,7 +200,7 @@ def build_artist_messages(
     # Yönlendirme EN SONA, isteğin ardına: modelin son okuduğu şey olsun.
     # `taste_profile`in "KAÇINILACAK SANATÇILAR"ı aynı gerekçeyle en sonda.
     directive = (
-        f"\n\nYENİDEN ÜRETME YÖNLENDİRMESİ:\n{steering.directive}"
+        f"\n\nREGENERATION STEER:\n{steering.directive}"
         if steering.directive
         else ""
     )
@@ -206,16 +219,16 @@ def build_artist_messages(
             # hem küçüldü hem de isteğin ARASINA alındı: modelin okuduğu ilk ve
             # son şey istek.
             "content": (
-                f"İSTEK: {prompt}\n\n"
-                "Aşağısı kullanıcının dinleme profili. Ne kopyalanacak bir liste "
-                "ne de yasak bölge: içinden isteğin duruşunu taşıyanları SEÇ, "
-                "taşımayanları bırak.\n\n"
+                f"REQUEST: {prompt}\n\n"
+                "Below is the user's listening profile. It is neither a list to "
+                "copy nor a forbidden zone: PICK the ones that carry the request's "
+                "stance, leave the ones that do not.\n\n"
                 f"{profile.as_prompt_block()}\n\n"
-                "Profil bitti. Şimdi isteğe dön. Yukarıdaki adlardan isteğin "
-                "duruşunu gerçekten taşıyanlar varsa onları da seçimine kat — "
-                "kullanıcının çok dinlediği bir sanatçı isteğe uyuyorsa o, "
-                "bulabileceğin EN İYİ cevaptır.\n"
-                f"İSTEK: {prompt}{directive}"
+                "End of profile. Now return to the request. If any of the names "
+                "above genuinely carry its stance, include them too — an artist "
+                "the user listens to a lot that also fits the request is the BEST "
+                "answer you can give.\n"
+                f"REQUEST: {prompt}{directive}"
             ),
         },
     ]

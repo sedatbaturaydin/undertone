@@ -91,9 +91,9 @@ _FAMILIAR = Steering(
     familiar_artists=None,
     max_known_ratio=0.70,
     directive=(
-        "Bu, kullanıcının az önce aldığı listenin DAHA TANIDIK bir yeniden "
-        "yorumu. Onun zaten sevdiği bölgede kal: profilindeki sanatçılara ve "
-        "onların yakın komşularına yaslan, uzak keşifleri bu turda bırak."
+        "This is a MORE FAMILIAR reinterpretation of the list the user just "
+        "received. Stay in the territory they already love: lean on the artists in "
+        "their profile and close neighbours, leave distant discovery for another turn."
     ),
     excluded_songs=frozenset(),
 )
@@ -105,9 +105,9 @@ _DISCOVERY = Steering(
     familiar_artists=0,
     max_known_ratio=0.10,
     directive=(
-        "Bu, kullanıcının az önce aldığı listenin DAHA KEŞİF ODAKLI bir yeniden "
-        "yorumu. Profilinde geçen sanatçıların hiçbirini seçme; onun zevkini "
-        "anlamak için kullan ama listeyi hiç dinlemediği adlardan kur."
+        "This is a MORE DISCOVERY-DRIVEN reinterpretation of the list the user just "
+        "received. Do not choose any artist that appears in their profile; use it to "
+        "understand their taste but build the list from names they have never heard."
     ),
     excluded_songs=frozenset(),
 )
@@ -117,9 +117,9 @@ _ENERGETIC = Steering(
     familiar_artists=_DEFAULT_FAMILIAR_ARTISTS,
     max_known_ratio=_DEFAULT_KNOWN_RATIO,
     directive=(
-        "Bu, kullanıcının az önce aldığı listenin DAHA ENERJİK bir yeniden "
-        "yorumu. Aynı isteğin daha canlı, temposu ve sürükleyiciliği yüksek "
-        "tarafını seç; durgun ve ağır parçalardan uzak dur."
+        "This is a MORE ENERGETIC reinterpretation of the list the user just "
+        "received. Pick the livelier, higher-tempo, more driving side of the same "
+        "request; stay away from still and heavy tracks."
     ),
     excluded_songs=frozenset(),
 )
@@ -128,9 +128,9 @@ _DARKER = Steering(
     familiar_artists=_DEFAULT_FAMILIAR_ARTISTS,
     max_known_ratio=_DEFAULT_KNOWN_RATIO,
     directive=(
-        "Bu, kullanıcının az önce aldığı listenin DAHA KARANLIK bir yeniden "
-        "yorumu. Aynı isteğin daha loş, ağır ve gölgeli tarafını seç; parlak ve "
-        "neşeli tonlardan uzak dur."
+        "This is a DARKER reinterpretation of the list the user just received. "
+        "Pick the dimmer, heavier, more shadowed side of the same request; stay "
+        "away from bright and cheerful tones."
     ),
     excluded_songs=frozenset(),
 )

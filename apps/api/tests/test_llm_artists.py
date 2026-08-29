@@ -59,8 +59,8 @@ def test_system_prompt_asks_for_artists_not_tracks() -> None:
     """Bu istemin var oluş sebebi: parça adı istemiyoruz."""
     system = _system()
 
-    assert "sanatçı" in system
-    assert "parça adı" in system  # "parça adı önerme" kuralı
+    assert "artists" in system
+    assert "track names" in system  # "do not suggest track names" kuralı
 
 
 def test_system_prompt_keeps_the_faz1_rules() -> None:
@@ -71,16 +71,21 @@ def test_system_prompt_keeps_the_faz1_rules() -> None:
     # taşıdığı anlam artık `anchors`/`discoveries` ayrımında.
     assert "anchors" in system
     assert "discoveries" in system
-    assert "keşif" in system
-    assert "popülerlik" in system
+    assert "discovery" in system
+    assert "popularity" in system
 
 
 def test_system_prompt_caps_familiar_artists() -> None:
     """Tanıdık sanatçı çapa olarak kalsın ama listeyi doldurmasın (spec §13.1
-    Bulgu 2: Clairo isteğinde 25 parçanın 10'u Clairo'ydu)."""
+    Bulgu 2: Clairo isteğinde 25 parçanın 10'u Clairo'ydu).
+
+    `up to N` ifadesi çapanın bir HEDEF olduğunu söylüyor; "not a quota" cümlesi
+    de bunun bir kota olmadığını. İkisi birlikte kuralın anlamını taşıyor.
+    """
     system = _system()
 
-    assert "en fazla" in system
+    assert "up to" in system
+    assert "not a quota" in system
 
 
 def test_schema_is_strict_and_wants_names_only() -> None:
