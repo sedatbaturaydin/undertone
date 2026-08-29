@@ -27,6 +27,13 @@ from app.services.llm.usage import LlmUsage
 # altında en az 13 tekil sanatçı istiyor; 24 seçim bunun iki katı pay bırakıyor.
 TARGET_ARTISTS = 24
 
+# Profilden gelecek çapa sanatçı HEDEFİ (tavan değil hedef, spec 2026-08-29 akşamı).
+# Pass 1 artık iki AYRI liste döndürüyor: `anchors` (kullanıcının dinlediklerinden,
+# isteğin duruşunu taşıyanlar) ve `discoveries` (dinlemedikleri). Sebep, istemle
+# ayar yapmanın yakınsamaması: tek talimatla model ya %100 profile ya %17'ye
+# savruluyordu (üç tur ölçüldü). İki alan, iki işi ayrı ayrı yaptırıyor.
+ANCHOR_TARGET = 5
+
 # Kullanıcının zaten dinlediği sanatçılardan en fazla kaçı listeye girebilir.
 # Faz 0'da "Clairo sis temalı" isteğinde 25 parçanın 10'u Clairo'ydu (spec §13.1
 # Bulgu 2); tanıdık sanatçı çapa olarak kalsın ama havuzu domine etmesin.
@@ -39,10 +46,14 @@ Senden parça adı istenmiyor; parçalar sonra Spotify kataloğundan okunacak. B
 sanatçının şu ya da bu şarkısını düşünüp adını yazma — hangi sanatçıların bu isteğe
 cevap verdiğine karar ver.
 
-Dinleme profilini nasıl kullanacaksın:
-- Profil, kullanıcının zevkini ANLAMAK için bir bağlamdır; kopyalanacak bir sanatçı
-  listesi DEĞİLDİR.
+İKİ AYRI LİSTE DÖNDÜRECEKSİN. Bu ikisi AYRI İŞ; birini ötekinin yerine doldurma:
+
 {familiar_rule}
+- `discoveries`: kullanıcının profilinde GEÇMEYEN, isteğe cevap veren sanatçılar.
+  Listenin gövdesi bunlar. Kullanıcının hiç duymadığı ama isteğin tam ortasına
+  düşen adları ara.
+
+Dinleme profilini nasıl okuyacaksın:
 - "ÇEKİRDEK" bölümleri kalıcı zevkini, "ŞU ARALIK DİNLEDİKLERİ" ve "SON DİNLEDİĞİ
   PARÇALAR" bölümleri şimdiki ruh hâlini anlatır.
 - "KAÇINILACAK SANATÇILAR" bölümü varsa oradaki hiçbir adı SEÇME. Kullanıcı onlardan
@@ -74,7 +85,7 @@ Seçim ölçütleri:
   makul ama birbiriyle konuşmayan adlar listesi değil.
 
 Biçim:
-- Tam {count} sanatçı öner.
+- `anchors` + `discoveries` toplamı {count} sanatçı olsun.
 - Sanatçı adını Spotify'da yazıldığı haliyle yaz.
 - Her sanatçı için `reason` alanına, isteğin HANGİ tarafına cevap verdiğini en fazla
   bir kısa cümleyle yaz (ör. "sert gitar, umursamaz vokal"). Küratör adımı bunu
@@ -106,6 +117,21 @@ class ArtistPick:
     usage: LlmUsage = LlmUsage()
 
 
+def _artist_array() -> dict:
+    return {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["name", "reason"],
+            "properties": {
+                "name": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+        },
+    }
+
+
 def artist_json_schema() -> dict:
     return {
         "name": "artist_pick",
@@ -113,20 +139,10 @@ def artist_json_schema() -> dict:
         "schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["artists", "plan"],
+            "required": ["anchors", "discoveries", "plan"],
             "properties": {
-                "artists": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["name", "reason"],
-                        "properties": {
-                            "name": {"type": "string"},
-                            "reason": {"type": "string"},
-                        },
-                    },
-                },
+                "anchors": _artist_array(),
+                "discoveries": _artist_array(),
                 "plan": {"type": "string"},
             },
         },
@@ -134,35 +150,34 @@ def artist_json_schema() -> dict:
 
 
 def _familiar_rule(limit: int | None) -> str:
-    """Çapa sanatçı kuralı.
+    """`anchors` listesinin kuralı.
 
-    Üç hâl, çünkü üçü farklı şeyler söylüyor:
+    Üç hâl:
 
-    - `None` (varsayılan): sınır YOK. 2026-08-29 akşamı geri alındı — sayısal
-      tavan yanlış bir teşhise dayanıyordu. Kullanıcının dinlediği sanatçılar
-      bazı istekler için tam doğru cevap; onları "tanıdık" diye elemek isteğe
-      uymayı zorlaştırıyordu.
-    - `0` (`discovery` varyantı): yasak. Sıfır AYRI cümle, çünkü "en fazla 0
-      tanesini seçebilirsin" hem bozuk Türkçe hem de modele bulanık geliyor.
-    - `n`: sayısal bütçe; fazlası sunucuda düşürülüyor.
+    - `None` (varsayılan): hedef `ANCHOR_TARGET`. Sayı bir TAVAN değil hedef —
+      duruşu taşıyan ad yoksa liste boş kalabilir.
+    - `0` (`discovery` varyantı): çapa yok, liste tamamen keşiften kurulur.
+    - `n`: açık hedef.
+
+    **Neden ayrı bir alan:** tek talimatla ayar yapmak yakınsamadı. 2026-08-29
+    akşamı üç tur ölçüldü — "profil aday listesi değil" dendiğinde 23 sanatçının
+    yalnızca 4'ü profildendi ve kullanıcının isteğe tam uyan favorileri (Geese,
+    BCNR) hiç gelmedi; "uyuyorsa seç" dendiğinde 19/19 profile döndü ve duruş
+    kayboldu. İki alan modeli iki işi de yapmaya zorluyor.
     """
-    if limit is None:
+    if limit == 0:
         return (
-            "- Profildeki sanatçılar YASAK DEĞİL: bir ad isteğe gerçekten cevap\n"
-            "  veriyorsa, kullanıcının onu dinliyor olması bir engel değil bir\n"
-            "  avantajdır. Ama profili taramak da yeterli değil — ölçüt her zaman\n"
-            "  isteğe uygunluk, tanıdıklık değil."
+            "- `anchors`: BOŞ BIRAK. Kullanıcı bu turda açıkça keşif istedi;\n"
+            "  profilinde geçen hiçbir adı seçme."
         )
-    if limit <= 0:
-        return (
-            "- Kullanıcının profilinde geçen sanatçılardan HİÇBİRİNİ seçme. Profil\n"
-            "  yalnızca zevkini anlamak için; liste tamamen onun dinlemediği\n"
-            "  adlardan kurulmalı."
-        )
+    target = ANCHOR_TARGET if limit is None else limit
     return (
-        f"- Kullanıcının profilinde geçen sanatçılardan EN FAZLA {limit} TANESİNİ\n"
-        "  seçebilirsin. Bu bir tavsiye değil, sert bir bütçe: fazlası sunucuda\n"
-        "  listeden düşürülür."
+        "- `anchors`: kullanıcının PROFİLİNDE geçen sanatçılardan, isteğin duruşunu\n"
+        f"  GERÇEKTEN taşıyan {target} kadarı. Bunlar listeyi kullanıcıya bağlar ve\n"
+        "  onun için listenin en güçlü anı olur — çok dinlediği bir sanatçının bu\n"
+        "  isteğe cevap veren parçası, bulunabilecek en iyi eşleşmedir.\n"
+        "  Ama BU BİR KOTA DEĞİL: profilde diye koyma, yalnızca duruşu taşıyanı koy.\n"
+        "  Hiçbiri taşımıyorsa listeyi boş bırak."
     )
 
 
@@ -192,10 +207,14 @@ def build_artist_messages(
             # son şey istek.
             "content": (
                 f"İSTEK: {prompt}\n\n"
-                "Aşağısı kullanıcının dinleme profili. BAĞLAM olarak oku — zevkini "
-                "anlaman için; seçim yapacağın bir aday listesi DEĞİL.\n\n"
+                "Aşağısı kullanıcının dinleme profili. Ne kopyalanacak bir liste "
+                "ne de yasak bölge: içinden isteğin duruşunu taşıyanları SEÇ, "
+                "taşımayanları bırak.\n\n"
                 f"{profile.as_prompt_block()}\n\n"
-                f"Profil bitti. Şimdi isteğe dön ve seçimini ona göre yap.\n"
+                "Profil bitti. Şimdi isteğe dön. Yukarıdaki adlardan isteğin "
+                "duruşunu gerçekten taşıyanlar varsa onları da seçimine kat — "
+                "kullanıcının çok dinlediği bir sanatçı isteğe uyuyorsa o, "
+                "bulabileceğin EN İYİ cevaptır.\n"
                 f"İSTEK: {prompt}{directive}"
             ),
         },
@@ -205,25 +224,44 @@ def build_artist_messages(
 def to_artist_pick(raw: dict) -> ArtistPick:
     """Model yanıtını doğrular ve tekilleştirir.
 
-    Bozuk öğe atılır, tur çökmez: 23 sağlam sanatçı 0 sanatçıdan iyidir. Tekilleştirme
-    casefold: aynı sanatçı iki kez gelirse havuz kurulurken iki kez aranırdı, bu bedava
-    bir Spotify çağrısı israfı.
+    `anchors` ve `discoveries` tek bir sıralı listede birleşiyor — çapa sanatçılar
+    ÖNDE, çünkü havuz sırası küratör düştüğünde listenin kendisi oluyor
+    (`llm_pipeline_v2` düşüş yolu) ve o durumda kullanıcının tanıdığı adların
+    öne gelmesi doğru.
+
+    Bozuk öğe atılır, tur çökmez: 23 sağlam sanatçı 0 sanatçıdan iyidir.
+    Tekilleştirme casefold ve İKİ LİSTE ARASINDA da çalışıyor: model aynı adı hem
+    çapa hem keşif olarak yazarsa havuz kurulurken iki kez aranırdı.
     """
-    entries = raw.get("artists") if isinstance(raw, dict) else None
+    anchors = _parse_artists(raw.get("anchors") if isinstance(raw, dict) else None)
+    discoveries = _parse_artists(
+        raw.get("discoveries") if isinstance(raw, dict) else None
+    )
     plan = raw.get("plan") if isinstance(raw, dict) else None
 
     artists: list[PickedArtist] = []
     seen: set[str] = set()
-    if isinstance(entries, list):
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            name = str(entry.get("name") or "").strip()
-            if not name or name.casefold() in seen:
-                continue
-            seen.add(name.casefold())
-            artists.append(
-                PickedArtist(name=name, reason=str(entry.get("reason") or "").strip())
-            )
+    for artist in [*anchors, *discoveries]:
+        key = artist.name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        artists.append(artist)
 
     return ArtistPick(artists=artists, plan=str(plan or "").strip())
+
+
+def _parse_artists(entries: object) -> list[PickedArtist]:
+    if not isinstance(entries, list):
+        return []
+    out: list[PickedArtist] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        out.append(
+            PickedArtist(name=name, reason=str(entry.get("reason") or "").strip())
+        )
+    return out

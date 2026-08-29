@@ -67,9 +67,11 @@ def test_system_prompt_keeps_the_faz1_rules() -> None:
     """Faz 1'in kazandığı kurallar korunuyor, yalnızca düzey değişti."""
     system = _system()
 
-    assert "bağlam" in system
+    # "bağlam" ifadesi iki listeli yapıya geçince kalktı (2026-08-29 akşamı);
+    # taşıdığı anlam artık `anchors`/`discoveries` ayrımında.
+    assert "anchors" in system
+    assert "discoveries" in system
     assert "keşif" in system
-    assert "çapa" in system
     assert "popülerlik" in system
 
 
@@ -86,29 +88,47 @@ def test_schema_is_strict_and_wants_names_only() -> None:
 
     assert schema["strict"] is True
     props = schema["schema"]["properties"]
-    assert set(props) == {"artists", "plan"}
-    assert props["artists"]["items"]["properties"]["name"]["type"] == "string"
+    # İki AYRI liste: çapa ve keşif ayrı işler, tek alanda birleştirilince model
+    # her turda birine savruluyordu (üç tur ölçüldü).
+    assert set(props) == {"anchors", "discoveries", "plan"}
+    for alan in ("anchors", "discoveries"):
+        assert props[alan]["items"]["properties"]["name"]["type"] == "string"
+        assert props[alan]["items"]["properties"]["reason"]["type"] == "string"
 
 
 def test_parses_well_formed_response() -> None:
-    raw = {"artists": [{"name": "Snail Mail"}, {"name": "Slow Pulp"}], "plan": "hazy"}
+    raw = {
+        "anchors": [{"name": "Slow Pulp", "reason": "sert gitar"}],
+        "discoveries": [{"name": "Snail Mail", "reason": "umursamaz vokal"}],
+        "plan": "hazy",
+    }
 
     pick = to_artist_pick(raw)
 
-    assert [a.name for a in pick.artists] == ["Snail Mail", "Slow Pulp"]
+    # Çapalar ÖNDE: havuz sırası küratör düştüğünde listenin kendisi oluyor,
+    # o durumda kullanıcının tanıdığı adların öne gelmesi doğru.
+    assert [a.name for a in pick.artists] == ["Slow Pulp", "Snail Mail"]
+    assert pick.artists[0].reason == "sert gitar"
     assert pick.plan == "hazy"
 
 
 def test_deduplicates_artists_case_insensitively() -> None:
     """Aynı sanatçı iki kez gelirse havuzda iki kez aranmasın: bedava çağrı israfı."""
-    raw = {"artists": [{"name": "Slow Pulp"}, {"name": "slow pulp"}], "plan": ""}
+    # Tekilleştirme İKİ LİSTE ARASINDA da çalışmalı: aynı ad iki kez gelirse
+    # havuz kurulurken iki kez aranırdı.
+    raw = {
+        "anchors": [{"name": "Slow Pulp", "reason": ""}],
+        "discoveries": [{"name": "slow pulp", "reason": ""}],
+        "plan": "",
+    }
 
     assert [a.name for a in to_artist_pick(raw).artists] == ["Slow Pulp"]
 
 
 def test_drops_blank_and_malformed_entries() -> None:
     raw = {
-        "artists": [{"name": ""}, {"name": "  "}, "hayir", {"yok": 1}, {"name": "Alvvays"}],
+        "anchors": [{"name": ""}, {"name": "  "}, "hayir"],
+        "discoveries": [{"yok": 1}, {"name": "Alvvays", "reason": ""}],
         "plan": "x",
     }
 
@@ -117,12 +137,16 @@ def test_drops_blank_and_malformed_entries() -> None:
 
 def test_malformed_payload_yields_empty_pick() -> None:
     assert to_artist_pick({}).artists == []
-    assert to_artist_pick({"artists": "hayir"}).artists == []
-    assert to_artist_pick({"artists": [], "plan": None}).plan == ""
+    assert to_artist_pick({"anchors": "hayir", "discoveries": "hayir"}).artists == []
+    assert to_artist_pick({"anchors": [], "discoveries": [], "plan": None}).plan == ""
 
 
 def test_strips_surrounding_whitespace() -> None:
-    raw = {"artists": [{"name": "  Big Thief "}], "plan": "  yol  "}
+    raw = {
+        "anchors": [],
+        "discoveries": [{"name": "  Big Thief ", "reason": "  "}],
+        "plan": "  yol  ",
+    }
 
     pick = to_artist_pick(raw)
 
