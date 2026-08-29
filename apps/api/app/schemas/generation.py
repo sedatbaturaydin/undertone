@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from app.schemas.intent import PromptIntent
 
@@ -41,15 +41,46 @@ class GenerationCreate(BaseModel):
     playlist_length: int = Field(default=25, ge=10, le=50)
 
 
+# Serbest notun üst sınırı. İstemcideki `NOTE_MAX` ile AYNI olmalı: istemcide
+# kesip sunucuda reddetmek, kullanıcıya sebebi görünmeyen bir hata verirdi.
+# 200 karakter bir AYAR cümlesine yeter ve isteğin kendisinin yerine geçecek
+# kadar uzun değil — sınırın asıl işi bu.
+NOTE_MAX_LENGTH = 200
+
+
 class GenerationRetry(BaseModel):
-    """Yeniden üretme isteği.
+    """Yeniden üretme isteği: ya hazır bir varyant ya kullanıcının kendi cümlesi.
 
     Prompt YOK ve olmamalı: kaynak üretimden okunuyor. İstemcinin prompt
     gönderebilmesi bunu "yeniden üretme" değil, kaynağa iliştirilmiş gizli bir
     yeni üretim yapardı (spec §4).
+
+    `note` bu kuralı İHLAL ETMİYOR (2026-08-29): isteğin YERİNE değil ÜSTÜNE
+    geçen bir ayar cümlesi. Kaynak prompt yine sunucuda okunuyor ve motor onu
+    aynen kullanıyor; not yalnızca `Steering.directive`e giriyor — dört hazır
+    varyantın yaptığı işin kullanıcı tarafından yazılmış hâli. Uzunluk sınırı
+    bunu koruyor: 200 karakter bir ayar cümlesine yeter, yeni bir isteğe yetmez.
     """
 
-    variant: RetryVariant
+    variant: RetryVariant | None = None
+    note: str | None = Field(default=None, max_length=NOTE_MAX_LENGTH)
+
+    @model_validator(mode="after")
+    def _tam_olarak_biri(self) -> GenerationRetry:
+        """İkisi birden ya da hiçbiri KABUL EDİLMİYOR.
+
+        İki yönlendirme çelişebilir ("daha karanlık" + "daha neşeli olsun") ve o
+        turda hangi kolun işi yaptığı ölçülemezdi. Hiçbiri ise yönlendirmesiz bir
+        tur olurdu — kullanıcı 1 krediyi hiçbir şey için harcardı.
+
+        Boşluktan ibaret not, not SAYILMIYOR: yönlendirme taşımıyor.
+        """
+        note = (self.note or "").strip()
+        if bool(self.variant) == bool(note):
+            raise ValueError("variant veya note'tan tam olarak biri gerekli")
+        # Kırpılmış hâli saklanıyor: aşağı akış `note`u doğrudan isteme koyuyor.
+        object.__setattr__(self, "note", note or None)
+        return self
 
 
 class PlaylistItem(BaseModel):

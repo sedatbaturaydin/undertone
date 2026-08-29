@@ -31,7 +31,14 @@ from dataclasses import dataclass, replace
 from app.schemas.generation import PlaylistItem, RetryVariant
 from app.services.catalog.matching import name_key
 
-__all__ = ["DEFAULT", "RetryVariant", "Steering", "excluded_song_keys", "for_variant"]
+__all__ = [
+    "DEFAULT",
+    "RetryVariant",
+    "Steering",
+    "excluded_song_keys",
+    "for_note",
+    "for_variant",
+]
 
 # Motor sabitleri (`llm_artists.MAX_FAMILIAR_ARTISTS`, `llm_pipeline_v2.
 # MAX_KNOWN_RATIO`) buraya IMPORT EDİLMİYOR, değişmez olarak tekrarlanıyor: iki
@@ -141,6 +148,35 @@ _BY_VARIANT = {
     RetryVariant.energetic: _ENERGETIC,
     RetryVariant.darker: _DARKER,
 }
+
+
+def for_note(note: str) -> Steering:
+    """Kullanıcının kendi cümlesinden yönlendirme.
+
+    **Tanıdıklık kolları DEFAULT'ta kalıyor** — ruh hâli ekseniyle aynı ilke
+    (modül notu): serbest notun ölçülebilir bir karşılığı yok, dolayısıyla
+    yalnızca bir istem yönlendirmesi. Kolları oynatmak, kullanıcıya "daha az
+    gitar olsun" deyip aslında "daha tanıdık" bir liste vermek olurdu.
+
+    **Not modele AYNEN gidiyor**, çevrilmiyor ve yeniden yazılmıyor. İki sebep:
+    çeviri anlamı kaydırma riski taşıyor ("daha az gitar" -> "acoustic"?) ve
+    model Türkçe girdiyi zaten anlıyor — pass 1'in isteği Türkçe gönderme
+    gerekçesiyle aynı.
+
+    Kaynak listenin şarkıları yine havuzdan düşüyor (`with_excluded`, çağıran
+    tarafta): serbest not da bir YENİDEN üretim ve tekrar garantisi varyantlarla
+    aynı şekilde geçerli.
+    """
+    return replace(
+        DEFAULT,
+        directive=(
+            "This is a reinterpretation of the list the user just received. They "
+            "asked for one specific change, in their own words:\n\n"
+            f"{note.strip()}\n\n"
+            "Apply that change. Everything else about the original request still "
+            "holds \u2014 this is an adjustment, not a new request."
+        ),
+    )
 
 
 def for_variant(variant: RetryVariant) -> Steering:

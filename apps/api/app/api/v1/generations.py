@@ -78,6 +78,7 @@ from app.services.generation.steering import (
     DEFAULT,
     Steering,
     excluded_song_keys,
+    for_note,
     for_variant,
 )
 from app.services.generation.taste_profile import build_taste_profile
@@ -764,7 +765,12 @@ async def retry_generation(
         # (GET/DELETE ile aynı ilke).
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
 
-    steering = for_variant(payload.variant)
+    # `GenerationRetry` tam olarak birinin dolu olmasını garanti ediyor.
+    steering = (
+        for_variant(payload.variant)
+        if payload.variant is not None
+        else for_note(payload.note or "")
+    )
     if source.playlist is not None:
         # Kaynak listenin şarkıları havuzdan düşüyor: yeniden üretimin tek sert
         # değişiklik garantisi bu (spec §3.3).

@@ -9,7 +9,7 @@
  * görünüyor hem de seçili değeri vurgulayabiliyor.
  */
 
-import { Modal, Pressable, StyleSheet, Text } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
 import type { FeedbackValue } from '@/lib/types';
@@ -44,18 +44,24 @@ export function TrackFeedbackSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      {/* Karartılmış zemine dokunmak kapatıyor: sayfa altı menülerin beklenen davranışı.
-          `accessibilityRole="button"` KALDIRILDI (2026-08-29): RN Web zemini
-          `<button>` olarak çiziyordu ve içindeki seçenek düğmeleri iç içe
-          `<button>` oluşturuyordu — geçersiz HTML, hydration hatası ve
-          güvenilmez tıklama. Aynı düzeltme `RegenerateSheet`te de var; kapatma
-          erişilebilirliğini "vazgeç" satırı ve `onRequestClose` taşıyor. */}
-      <Pressable
-        style={[styles.backdrop, { backgroundColor: palette.scrim }]}
-        onPress={onClose}
-      >
-        {/* İç kartta dokunuş yukarı sızmasın: kart üstüne basmak menüyü kapatmamalı. */}
-        <Pressable style={styles.sheet} onPress={() => {}}>
+      {/* Karartılmış zemine dokunmak kapatıyor: sayfa altı menülerin beklenen
+          davranışı. Kapatma alanı kartın ÜSTÜNDEKİ boşluk; kartı NE sarıyor NE
+          de altından geçiyor.
+
+          Eski hâli kartı bir `Pressable`la SARIYORDU (`onPress={() => {}}`,
+          "dokunuş sızmasın" hilesi) ve bedeli vardı: RN o sarmalayıcıyı
+          `accessible` bir öğe yapıyor, Android ağacında kart `clickable="true"`
+          çıkıyor ve başlık metinlerini kendi `content-desc`ine yutuyordu.
+          Seçeneklere dokunmak ARA SIRA hiç kaydedilmiyordu — cihazda ölçüldü,
+          `⋯` menüsü arka arkaya iki kez açılmadı. Aynı düzeltme
+          `RegenerateSheet`te de var; gerekçenin tamamı orada.
+
+          `accessibilityRole="button"` YOK: RN Web zemini `<button>` olarak
+          çiziyordu ve içindeki seçenekler iç içe `<button>` oluşturuyordu. */}
+      <View style={[styles.root, { backgroundColor: palette.scrim }]}>
+        <Pressable style={styles.closeArea} onPress={onClose} />
+
+        <View style={styles.sheetWrap}>
           <Card elevated sheet>
             <Text numberOfLines={1} style={[type.body, { color: palette.text }]}>
               {trackName}
@@ -93,15 +99,17 @@ export function TrackFeedbackSheet({
               <Text style={[type.small, { color: palette.textFaint }]}>vazgeç</Text>
             </Pressable>
           </Card>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', padding: space.lg },
-  sheet: { borderRadius: radius.lg },
+  root: { flex: 1 },
+  // Kartın üstünde kalan boşluk: dokununca kapatıyor.
+  closeArea: { flex: 1 },
+  sheetWrap: { padding: space.lg, borderRadius: radius.lg },
   subtitle: { marginBottom: space.md },
   option: {
     flexDirection: 'row',

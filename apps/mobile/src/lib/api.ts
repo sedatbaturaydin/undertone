@@ -11,7 +11,7 @@ import type {
   PlaylistExportResult,
   PlaylistFeedback,
   PlaylistVerdict,
-  RetryVariant,
+  RegenerateChoice,
   SpotifyCallbackInput,
   SpotifyConnectConfig,
   SpotifyStatus,
@@ -93,10 +93,13 @@ export const api = {
    * Prompt GÖNDERİLMİYOR: sunucu kaynaktan okuyor. Bu ÜCRETLİ bir eylem
    * (1 kredi) ve düz üretimle aynı hata yüzeyine sahip — 402 dahil.
    */
-  retryGeneration: (id: string, variant: RetryVariant) =>
+  // Gövde ya `{variant}` ya `{note}` taşıyor, ikisi birden değil: sunucu da
+  // tam olarak birini istiyor. İki yönlendirmeyi birleştirmek ("daha karanlık"
+  // + "daha neşeli olsun") çelişebilir ve hangi kolun işi yaptığı ölçülemezdi.
+  retryGeneration: (id: string, choice: RegenerateChoice) =>
     request<Generation>(`/generations/${id}/retry`, {
       method: 'POST',
-      body: JSON.stringify({ variant }),
+      body: JSON.stringify(choice),
     }),
   getGeneration: (id: string) => request<Generation>(`/generations/${id}`),
   listGenerations: () => request<Generation[]>('/generations'),
