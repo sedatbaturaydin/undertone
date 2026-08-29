@@ -36,6 +36,13 @@ Kurallar:
 - İsteğin duruşunu yumuşatma. "Sert" isteniyorsa hüzünlüye, "umursamaz"
   isteniyorsa içtene kaydırma. Kullanıcının zevk bölgesinde kalmak, isteğin
   duruşunu kaybetmenin gerekçesi değildir.
+- Duruş bir TERCİH DEĞİL, bir SÜZGEÇ: bir sanatçının havuzdaki hiçbir parçası
+  isteğin duruşunu taşımıyorsa o sanatçıyı TAMAMEN ATLA. Havuz geniş; "en
+  azından bu sanatçıdan bir şey koyayım" diye duruşu kıran bir parça seçme.
+  Tek bir yanlış parça listenin bütününü bozar.
+- `[alternatif sürüm]` işaretli satırlar canlı/akustik/session/remaster
+  kayıtlarıdır. İstek açıkça böyle bir şey istemiyorsa bunları SEÇME; aynı
+  şarkının işaretsiz hâli havuzda varsa her zaman onu tercih et.
 - Aynı sanatçıdan ikiden fazla parça koyma; aynı albümden birden fazla koyma.
 - Listeyi bir akış olarak sırala: isteğin duygusuna uygun bir açılış, ortada gelişim,
   sona doğru oturma. Aynı sanatçının parçaları yan yana gelmesin.
@@ -54,6 +61,13 @@ class CandidateRow:
     album: str | None
     known_track: bool
     known_artist: bool
+    # Canlı/akustik/session/remaster gibi bir SÜRÜM kaydı mı (spec 2026-08-29
+    # akşamı). Ölçüm: "Outdoor Acoustic Session", "Mahogany Session",
+    # "(Live) | Presented By Spotify", "La Blogothèque — Live in Paris" ard arda
+    # üç turda da listeye sızdı. Bunlar nadiren istenen kayıt — bir "yenilmezim"
+    # listesinde akustik oturum olmaz. Sunucuda `strip_version_suffix` ile
+    # deterministik olarak tespit ediliyor, modele sorulmuyor.
+    alt_version: bool = False
 
     def as_line(self) -> str:
         marks = ""
@@ -61,6 +75,8 @@ class CandidateRow:
             marks = " [tanıdık]"
         elif self.known_artist:
             marks = " [tanıdık sanatçı]"
+        if self.alt_version:
+            marks += " [alternatif sürüm]"
         album = f" · {self.album}" if self.album else ""
         return f"{self.id}: {self.title} — {self.artist}{album}{marks}"
 

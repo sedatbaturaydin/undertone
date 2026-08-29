@@ -882,3 +882,62 @@ async def test_capa_siniri_farkli_yazimi_da_yakaliyor() -> None:
     )
 
     assert "BOARDS of Canada" not in {i.artist_name for i in result.playlist_items}
+
+
+# --- Alternatif sürüm işareti (spec 2026-08-29 akşamı) ------------------------
+#
+# Ölçüm: "Outdoor Acoustic Session", "Mahogany Session", "(Live) | Presented By
+# Spotify" ard arda üç turda da listeye sızdı. Bir "yenilmezim" listesinde
+# akustik oturum olmaz; küratörün bunu GÖREBİLMESİ gerekiyor.
+
+
+async def test_alternatif_surum_kuratore_isaretli_gidiyor() -> None:
+    picker = FakePicker(["A"])
+    catalog = FakeCatalog(
+        {
+            "A": [
+                _track("A0", "Sarki", "A", album="alb 1"),
+                _track("A1", "Sarki - Outdoor Acoustic Session", "A", album="alb 2"),
+                _track("A2", "Baska (Live)", "A", album="alb 3"),
+            ]
+        }
+    )
+    curator = FakeCurator([])
+
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    isaret = {r.title: r.alt_version for r in curator.rows}
+    assert isaret["Sarki"] is False
+    assert isaret["Sarki - Outdoor Acoustic Session"] is True
+    assert isaret["Baska (Live)"] is True
+
+
+async def test_alternatif_surum_isaret_satirinda_gorunuyor() -> None:
+    """Model satırı okuyor; işaret veri modelinde kalırsa hiçbir şeye yaramaz."""
+    row = CandidateRow(
+        id="c01", title="Sarki - Live", artist="A", album=None,
+        known_track=False, known_artist=False, alt_version=True,
+    )
+    assert "[alternatif sürüm]" in row.as_line()
+
+
+async def test_dolgu_alternatif_surumu_en_sona_itiyor() -> None:
+    """Dolgu deterministik ve ruh hâlinden habersiz: stüdyo kaydı dururken
+    canlı kaydı seçmemeli."""
+    picker = FakePicker(["A", "B"])
+    catalog = FakeCatalog(
+        {
+            "A": [_track("A0", "A Live Kayit (Live)", "A", album="alb 1")],
+            "B": [_track("B0", "B Studyo", "B", album="alb 2")],
+        }
+    )
+    # Kürator düştü: sıra tamamen yedeklerden geliyor.
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["B Studyo"]

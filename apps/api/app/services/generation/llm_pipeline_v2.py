@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, replace
 
 from app.schemas.generation import PlaylistItem
-from app.services.catalog.matching import name_key, normalize
+from app.services.catalog.matching import name_key, normalize, strip_version_suffix
 from app.services.generation.catalog_pool import (
     ArtistTrackCache,
     PoolTrack,
@@ -76,6 +76,16 @@ def _artist_key(item: PoolTrack) -> str:
 def _album_key(item: PoolTrack) -> str | None:
     album = item.track.album_name
     return album.casefold() if album else None
+
+
+def _is_alt_version(item: PoolTrack) -> bool:
+    """Canlı/akustik/session/remaster kaydı mı (spec 2026-08-29 akşamı).
+
+    `strip_version_suffix` başlıktan sürüm ekini atıyor; bir şey atıldıysa bu bir
+    alternatif sürümdür. Adı gerçekten "(Live)" olan parçalar kaybolmuyor — o
+    fonksiyon sonuç boşalırsa özgün başlığı döndürüyor.
+    """
+    return strip_version_suffix(item.track.name) != item.track.name.strip()
 
 
 def _song_key(item: PoolTrack) -> str:
@@ -378,6 +388,7 @@ async def run_llm_pipeline_v2(
             album=item.track.album_name,
             known_track=item.known_track,
             known_artist=item.known_artist,
+            alt_version=_is_alt_version(item),
         )
         for index, item in enumerate(pool_tracks, start=1)
     ]
@@ -399,7 +410,13 @@ async def run_llm_pipeline_v2(
     picked_ids = {item.track.provider_id for item in curated}
     # Yedekler havuz sırasında: sağlayıcının alaka sırası ve pass 1'in sanatçı sırası.
     # Kürator düştüğünde bu sıra listenin kendisi oluyor (spec §9 düşüş yolu).
-    leftovers = [item for item in pool_tracks if item.track.provider_id not in picked_ids]
+    # Yedekler havuz sırasında ama alternatif sürümler EN SONA itiliyor: dolgu
+    # deterministik ve ruh hâlinden habersiz, en azından canlı/akustik bir kaydı
+    # stüdyo kaydı varken seçmesin. `sorted` kararlı, yani havuz sırası korunuyor.
+    leftovers = sorted(
+        (item for item in pool_tracks if item.track.provider_id not in picked_ids),
+        key=_is_alt_version,
+    )
     if curator_failed:
         curated, leftovers = leftovers, []
 
