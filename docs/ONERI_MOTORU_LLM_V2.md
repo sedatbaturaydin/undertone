@@ -14,8 +14,8 @@ havuzu ve LLM'in itaatine güvenmeyen bir deterministik katman.
 |---|---|
 | Motor | `llm_v2` |
 | Model | `gpt-4.1-mini` (pass 1, 2, 3) |
-| Üretim süresi | ~25–30 sn |
-| Maliyet | ~0,3 cent/üretim |
+| Üretim süresi | **18,8 sn** (medyan, 7 istem, 2026-08-29) |
+| Maliyet | **~0,54 cent/üretim** (ölçüldü, üç geçiş dahil) |
 | Test | 1050 geçiyor, `pyright` temiz |
 
 **İlgili belgeler**
@@ -533,31 +533,89 @@ hiçbir şey bana dokunamaz."*
 | İngilizce istemler | 10/23 | ~6 | 0 |
 | Pass 3 denetimi | 4/24 | **~2** | 0 |
 
-### 10.1 Yeni sayaçlar (2026-08-29, henüz canlı ölçülmedi)
+### 10.1 Bu turun canlı ölçümü — 2026-08-29
 
-Yukarıdaki tur tablosu üç LLM geçişiyle kapandı; bu turun eklediği alanlar
-**henüz canlıda ölçülmedi**, yalnızca hat onları üretiyor ve beyaz listeden
-geçiyor.
+`seek`/`avoid`, yayın yılı, kademe kırılımı ve üçlü yargı **canlı ölçüldü**.
+Ölçüm hesabı sıfırlandıktan (73 üretim silindi, kaçınma listesi boş) sonra
+`measure_llm_playlist.py --engine llm_v2` yedi istemi bir turda koştu.
 
-| Alan | Cevapladığı soru |
+**Tabanı farklı, §10'un tablosuyla aynı satıra yazılamaz:** oradaki turlar tek
+bir isteğin tekrarıydı, buradaki yedi ayrı istek. Aşağıdaki sayılar medyan.
+
+| | Medyan | Aralık |
+|---|---|---|
+| Havuz | 117 | 89 – 138 |
+| Çözülen / hedef | **25 / 25** | her turda 25 |
+| Kısa kaldı | **0** | her turda 0 |
+| Tanıdık parça oranı | 0,20 | 0,12 – 0,28 |
+| Tanıdık sanatçı oranı | 0,48 | 0,20 – 0,60 |
+| Tekil sanatçı | 16 | 13 – 21 |
+| Tekil albüm | 25 | her turda 25 |
+| Toplam süre | **18,8 sn** | 14,4 – 21,6 sn |
+| Girdi token | 8.593 (ortalama) | 7.092 – 9.517 |
+
+**Kota merdiveni yedi turun HİÇBİRİNDE gevşemedi** — albüm, sanatçı, tanıdık
+tavanı ve komşuluk bayraklarının hepsi `false`, `kisa_kaldi` her turda 0 ve
+`kurator_dustu` hiç olmadı. Merdivenin ilk basamağı 25 parçayı taşıyor.
+
+**Kademe kırılımı — çapa kaybı sıfır.** Yedi turda 28 çapa istendi, **28'i
+katalogda karşılık buldu (%100)**. Keşifte 121 istekten 117'si tuttu (%96,7);
+kaybın tamamı keşif kademesinde, yani liste **gövdesinden** kaybediyor,
+kullanıcıya olan **bağından** değil. Kırılımın eklenme gerekçesi tam olarak bu
+ayrımdı ve ilk ölçümde işe yaradı.
+
+**Üçlü yargı kullanılıyor.** 175 parçada dağılım: `saglam` 119, `kabul` 43,
+`kirik` 13. Orta basamak parçaların **%25'ini** taşıyor — ikili yargıda bunlar
+ya gereksiz yere düşecek ya da sağlam sayılacaktı, yani üçlüye geçiş boşuna
+değildi. `denetim_dusen` her turda `denetim_kirik`'e eşit: denetim ne bulduysa
+değiştirdi. En yüksek `kirik` "BCNR gibi ama daha sakin ve sıcak" isteğinde
+(7/25) — duruşu en dar tarif eden istek.
+
+**Maliyet arttı, süre düştü.** 7 üretim toplam 60.155 girdi + 8.795 çıktı token.
+`gpt-4.1-mini`'nin 2026-08 fiyatlarıyla (girdi $0,40/M, çıktı $1,60/M) üretim
+başına **~0,54 cent**, yani $5,45/1000 — pass 3 öncesindeki 0,24 cent'in iki
+katından fazlası. Buna karşılık ölçülen süre 18,8 sn: belgede yazan 25-30 sn
+tahmini artık geçerli değil (`GeneratingScreen` eşikleri hâlâ bu yeni süreye
+göre ayarlanmadı).
+
+#### Ölçümün ortaya çıkardığı iki gerçek kusur
+
+**1. İstem, varyantın bastığı kollara ulaşamıyor.** "Hiç bilmediğim şeyler
+keşfetmek istiyorum" isteği `Steering.DEFAULT` ile koştu: çapa tavanı 3, tanıdık
+parça tavanı %35. Sonuç, listenin **1. ve 3. sırasında kullanıcının short_term
+ve medium_term top-track'lerinde 1 numara olan sanatçı** (Swapmeet) oldu.
+`discovery` yeniden üretme varyantı aynı isteği `familiar_artists=0` +
+`max_known_ratio=0,10` ile koşuyor — yani motorun bu isteği doğru cevaplayacak
+kolu VAR, ama ona yalnızca varyant düğmesinden ulaşılıyor, istemden değil.
+Tanıdıklık ekseni istemin kendisinden okunabilmeli.
+
+Karşı ölçüm aynı turda: "Genel müzik zevkime göre 25 şarkı seç" tanıdık sanatçı
+oranını 0,60'a çıkardı — eksenin iki ucu da doğru yerde, sorun onu isteğe
+bağlayan kablonun olmaması.
+
+**2. `_matches_artist` gerçekten parça kaybettiriyor.** Katalogda karşılık
+bulamayan 4 sanatçının tamamı incelendi:
+
+| Ad | Ne oldu |
 |---|---|
-| `capa_sayisi` / `kesif_sayisi` | Havuza gerçekten kaç çapa, kaç keşif gitti |
-| `capa_katalog_basarili` | Çapaların kaçının Spotify'da karşılığı vardı |
-| `kesif_katalog_basarili` | Keşiflerin kaçının karşılığı vardı |
-| `denetim_saglam` / `denetim_kabul` / `denetim_kirik` | Üçlü yargının dağılımı |
+| `Julien Baker` | Spotify 5 parça döndürdü, **hepsinin ilk sanatçısı `boygenius`**; birebir ad karşılaştırması hepsini eledi. Sanatçı katalogda var ve kaybı tamamen eşleştirme katmanının. |
+| `Natalie Mering (Weyes Blood)` | Arama 0 sonuç: parantezli takma ad `artist:"..."` filtresini kırıyor. |
+| `Black Country, New Road (side projects)` | Pass 1 sanatçı adı değil **tarif** yazdı; arama 0 sonuç. |
+| `The Psalters` | Arama 0 sonuç; ad yanlış (katalogdaki karşılığı farklı yazılıyor). |
 
-Kademe kırılımının gerekçesi: toplam `sanatci_dondu` sayacı "kaçı çözüldü"
-diyor ama hangi kademenin kaybolduğunu söylemiyor. Çapa çözülemezse liste
-kullanıcıya olan **bağını** kaybeder, keşif çözülemezse **gövdesi** zayıflar —
-iki farklı iş.
+Yani dördün biri eşleştirme hatası, üçü pass 1'in **ad biçimi** sorunu. İkisi
+ayrı iş: birincisi kanonik `provider_artist_id` çözümlemesiyle, ikincisi pass 1
+şemasına "sanatçının katalogdaki adını yaz, parantez/açıklama ekleme" kuralıyla
+kapanır.
 
-Sayaçlar havuza **gerçekten giden** listeden alınıyor, pass 1'in ham
-çıktısından değil: kaçınma süzgeci ve çapa bütçesi araya giriyor ve ham sayıyı
-loglamak kırılımı yalan yapardı.
+#### Ölçülen ama yorumlanmamış: `dolgu`
 
-Yargı sayaçlarının gerekçesi: `denetim_dusen = 0` iki farklı şey demek
-olabiliyordu — denetim hiç koşmadı, ya da koştu ve her şeyi yerinde buldu.
-Yüksek `denetim_kirik` ise denetimin yeniden kürasyona döndüğünün işareti.
+Küratörün seçtiği parçaların kotaya takılıp yedekle değiştirilme sayısı medyan
+**7/25**, en yüksek turda **16/25** (Clairo). Redlerin tamamı albüm ve sanatçı
+kotasından geliyor (`atilan_tekrar` ve `atilan_tanidik_tavani` her turda 0).
+Yüksek `dolgu` listenin üçte ikisinin küratörün sırasıyla değil deterministik
+katmanın yedek sırasıyla kurulduğu anlamına geliyor — kürasyonun katkısını
+zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
 
 ### Öğrenilenler
 
@@ -575,30 +633,48 @@ Yüksek `denetim_kirik` ise denetimin yeniden kürasyona döndüğünün işaret
 
 ## 11. Açık işler
 
-- **Denetim ve çapa çatışıyor.** Pass 3'e "duruşu taşıyan çapayı koru" kuralı
-  gerekiyor — tek cümlelik değişiklik, ölçülmedi.
-- **Hiçbir liste dinlenmedi.** Yedi tur ölçüm yapıldı, hepsi metin üzerinden.
+Öncelik sırası 2026-08-29 canlı ölçümünden (§10.1) sonra güncellendi.
+
+- **İstem tanıdıklık kollarına ulaşamıyor.** Ölçümde en somut kusur bu: "hiç
+  bilmediğim şeyler keşfetmek istiyorum" isteği varsayılan çapa tavanıyla
+  (3 sanatçı, %35 tanıdık parça) koştu ve listeyi kullanıcının 1 numaralı
+  sanatçısıyla açtı. `discovery` varyantının bastığı kollar (`familiar_artists`,
+  `max_known_ratio`) aynı isteği doğru cevaplıyor ama onlara yalnızca yeniden
+  üretme düğmesinden ulaşılıyor. Pass 1 zaten `seek`/`avoid` üretiyor; oraya
+  tanıdıklık yönelimi de eklenip `Steering`e bağlanabilir.
+- **`_matches_artist` ölçülen parça kaybına yol açıyor.** Artık örnekli:
+  `artist:"Julien Baker"` araması beş parça döndürdü, hepsinin ilk sanatçısı
+  `boygenius` olduğu için birebir ad karşılaştırması hepsini eledi ve sanatçı
+  listeden düştü. `provider_artist_id` üzerinden kanonik çözümleme, arama
+  sonuçlarındaki çoğunluk kimlikten **ek çağrı olmadan** türetilebilir.
+- **Pass 1 katalogda olmayan ad biçimleri yazıyor.** Aynı ölçümde
+  `Natalie Mering (Weyes Blood)`, `Black Country, New Road (side projects)` ve
+  `The Psalters` sıfır sonuç döndürdü — üçü de arama hatası değil **ad biçimi**
+  hatası. Şemaya "sanatçının katalogdaki adını yaz; parantez, takma ad açıklaması
+  ya da tarif ekleme" kuralı gerekiyor. Yukarıdaki maddeden ayrı iş: bu pass 1'in
+  çıktısını, o eşleştirme katmanını düzeltiyor.
+- **Hiçbir liste dinlenmedi.** Sekiz tur ölçüm yapıldı, hepsi metin üzerinden.
   Asıl hakem kulak. Bir sonraki adım: 15–20 playlist, parça düzeyinde
   `great` / `fine` / `wrong` etiketi. Altyapı hazır (`user_feedback` tablosu
   `playlist_item_id` taşıyor); eksik olan `wrong_stance` / `too_random` gibi
   **sebep kodları** — onlar olmadan `down` sinyali hangi katmanın bozduğunu
-  söylemiyor.
-- **Bu turun değişiklikleri ölçülmedi.** `seek`/`avoid`, yayın yılı, kademe
-  kırılımı ve üçlü yargı testlerle sabitlendi ama canlı bir tur koşulmadı;
-  §10'daki tablo bunlardan öncesine ait.
-- **Sanatçı çözümlemesi hâlâ ad üzerinden.** `_matches_artist` casefold dize
-  karşılaştırması yapıyor, dolayısıyla yanlış yazılmış ya da takma adla gelen
-  bir sanatçı sessizce sıfır parça döndürüyor. `provider_artist_id` üzerinden
-  kanonik çözümleme, arama sonuçlarındaki çoğunluk kimlikten **ek çağrı
-  olmadan** türetilebilir — ölçülmedi.
+  söylemiyor. Ölçüm hesabında bu iş için 7 taze liste duruyor.
+- **`dolgu` yüksek ve yorumlanmadı.** Küratörün seçimlerinin medyan 7'si, en
+  kötü turda 16'sı kotaya takılıp yedekle değişti (§10.1). Kürasyonun katkısı
+  bu oranda zayıflıyor. Kotayı gevşetmek yerine küratöre kota kurallarını
+  istemde söylemek denenebilir — ölçülmedi.
+- **Denetim ve çapa çatışıyor.** Pass 3'e "duruşu taşıyan çapayı koru" kuralı
+  gerekiyor — tek cümlelik değişiklik, ölçülmedi. Ölçümde `denetim_kabul`
+  parçaların %25'ini taşıdığı için orta basamak bu kuralın tutunacağı yer.
 - **Per-artist shortlist denenmedi.** Sanatçı başına 10 parçadan 2–4'e inen bir
-  ara aşama havuzu ~136'dan ~50–75'e düşürürdü. Asıl kazancı `seek`/`avoid`
-  vereceği için önce bu turun etkisi ölçülmeli; bayrak arkasında A/B.
+  ara aşama havuzu medyan 117'den ~50–75'e düşürürdü. `seek`/`avoid` etkisi artık
+  ölçüldüğü için engel kalktı; bayrak arkasında A/B.
 - **Ruh hâli ekseni ölçüsüz.** Enerjik/karanlık için veri yok. İleride bir yol
   açılırsa `artist_descriptions` tablosu.
-- **Maliyet arttı.** Girdi token ~4.900 → 8.585; havuz artık denetime de gidiyor.
-- **Gecikme.** ~25–30 sn. `GeneratingScreen`in aşama eşikleri (0-3 / 3-12 / 12+
-  sn) bu yeni sürelere göre ayarlanmadı.
+- **Maliyet.** Ölçülen: üretim başına ~0,54 cent ($5,45/1000), girdi ~8,6k token.
+  Kredi başına maliyet hâlâ önemsiz ama pass 3 öncesine göre iki kattan fazla.
+- **Gecikme.** Ölçülen medyan **18,8 sn** (14,4 – 21,6). `GeneratingScreen`in
+  aşama eşikleri (0-3 / 3-12 / 12+ sn) bu gerçek süreye göre ayarlanmadı.
 
 ---
 
