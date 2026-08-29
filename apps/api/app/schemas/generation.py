@@ -21,9 +21,35 @@ class GenerationStatus(StrEnum):
     failed = "failed"
 
 
+class RetryVariant(StrEnum):
+    """Yeniden üretme seçenekleri (MVP §4.5, spec 2026-08-29).
+
+    Motor kolları `services/generation/steering.py`'de; burada tanımlı olmasının
+    sebebi bunun bir API sözleşmesi olması (istek gövdesi ve `Generation` yanıtı
+    aynı enum'u taşıyor). Şema katmanında durması ayrıca `steering` ile
+    `schemas.generation` arasındaki import döngüsünü de kesiyor.
+    """
+
+    familiar = "familiar"
+    discovery = "discovery"
+    energetic = "energetic"
+    darker = "darker"
+
+
 class GenerationCreate(BaseModel):
     prompt: str = Field(min_length=1, max_length=1000)
     playlist_length: int = Field(default=25, ge=10, le=50)
+
+
+class GenerationRetry(BaseModel):
+    """Yeniden üretme isteği.
+
+    Prompt YOK ve olmamalı: kaynak üretimden okunuyor. İstemcinin prompt
+    gönderebilmesi bunu "yeniden üretme" değil, kaynağa iliştirilmiş gizli bir
+    yeni üretim yapardı (spec §4).
+    """
+
+    variant: RetryVariant
 
 
 class PlaylistItem(BaseModel):
@@ -77,3 +103,10 @@ class Generation(BaseModel):
     parsed_intent: PromptIntent | None = None
     # Faz 1 uyarısı: sahte veri; gerçek metadata/skorlama Faz 3-5'te gelir.
     is_stub: bool = False
+    # Yeniden üretme (spec 2026-08-29 §7). İkisi de `None` = bu normal bir üretim;
+    # 0013 öncesi bütün satırlar böyle okunuyor. `retry_of` kaynak SİLİNİRSE
+    # `None`a düşer (FK `ON DELETE SET NULL`) ama `retry_variant` kalır: "bu bir
+    # yeniden üretimdi" bilgisi kaynağın ömrüne bağlı değil ve MVP §11'in
+    # "yeniden üretme oranı" metriği onu sayıyor.
+    retry_of: str | None = None
+    retry_variant: RetryVariant | None = None

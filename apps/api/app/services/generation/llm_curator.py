@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.llm.usage import LlmUsage
 
 _SYSTEM = """Sen bir playlist küratörüsün. Elinde gerçek parçalardan oluşan bir aday
@@ -85,17 +86,34 @@ def curator_json_schema() -> dict:
 
 
 def build_curator_messages(
-    prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+    prompt: str,
+    plan: str,
+    rows: list[CandidateRow],
+    *,
+    count: int,
+    steering: Steering = DEFAULT,
 ) -> list[dict]:
     """Dinleme geçmişi TEKRAR GÖNDERİLMİYOR (spec §15): zaten pass 1'in sanatçı
-    seçimine yansıdı, ikinci kez göndermek ~1.000 token bedelinde tekrar olurdu."""
+    seçimine yansıdı, ikinci kez göndermek ~1.000 token bedelinde tekrar olurdu.
+
+    Yönlendirme burada da var (spec 2026-08-29 §3.2): enerji/karanlık ekseninin
+    deterministik kolu yok ve havuzdan hangi parçanın seçileceğine BU pass karar
+    veriyor — yalnızca pass 1'e vermek varyantı sanatçı seçimiyle sınırlardı.
+    """
     listing = "\n".join(row.as_line() for row in rows)
     plan_line = f"Playlist yönü: {plan}\n\n" if plan else ""
+    # İsteğin ardına, aday havuzundan ÖNCE: havuz uzun, sona konan yönlendirme
+    # 200 satırlık listenin altında kalırdı.
+    directive = (
+        f"\n\nYENİDEN ÜRETME YÖNLENDİRMESİ:\n{steering.directive}"
+        if steering.directive
+        else ""
+    )
     return [
         {"role": "system", "content": _SYSTEM.format(count=count)},
         {
             "role": "user",
-            "content": f"{plan_line}İsteği: {prompt}\n\nAday havuzu:\n{listing}",
+            "content": f"{plan_line}İsteği: {prompt}{directive}\n\nAday havuzu:\n{listing}",
         },
     ]
 

@@ -56,15 +56,28 @@ from app.api.dependencies import (
 )
 from app.core.ratelimit import SlidingWindowLimiter
 from app.schemas.credits import Bucket
-from app.schemas.generation import Generation, GenerationCreate, GenerationStatus, Playlist
+from app.schemas.generation import (
+    Generation,
+    GenerationCreate,
+    GenerationRetry,
+    GenerationStatus,
+    Playlist,
+    RetryVariant,
+)
 from app.schemas.listening import SnapshotType
 from app.services.catalog.resolver import TrackResolver
 from app.services.credits import IdempotencyKeyConflict, InsufficientCredits
 from app.services.generation.errors import NoListeningData
-from app.services.generation.llm_curator import CurationResult
+from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.pipeline import run as run_pipeline
+from app.services.generation.steering import (
+    DEFAULT,
+    Steering,
+    excluded_song_keys,
+    for_variant,
+)
 from app.services.generation.taste_profile import build_taste_profile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
@@ -91,7 +104,15 @@ class _NoCurator:
     kılmak yerine davranışta güvenli kılıyor (hat kürasyonsuz çalışabiliyor).
     """
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int) -> CurationResult:
+    async def curate(
+        self,
+        prompt: str,
+        plan: str,
+        rows: list[CandidateRow],
+        *,
+        count: int,
+        steering: Steering = DEFAULT,
+    ) -> CurationResult:
         return CurationResult()
 
 # Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
@@ -152,6 +173,12 @@ _LOGGED_METADATA_KEYS = (
     "sanatci_kotasi_gevsedi",
     "tanidik_tavani_gevsedi",
     "komsuluk_gevsedi",
+    # Yeniden üretme (spec 2026-08-29 §3.3). Bunlar loglanmazsa "tekrar süzgeci
+    # gevşedi" sinyali hiçbir yere ulaşmaz ve varyantın gerçekten farklı bir liste
+    # verip vermediği canlıda ölçülemez -- tam olarak bu dosyanın reddettiği
+    # sessiz gevşeme.
+    "dislanan_tekrar",
+    "tekrar_suzgeci_gevsedi",
     "pass1_ms",
     "arama_ms",
     "pass2_ms",
@@ -203,9 +230,13 @@ _PROFILE_SNAPSHOTS = (
 )
 
 
-@router.post("", response_model=Generation, status_code=status.HTTP_201_CREATED)
-async def create_generation(
-    payload: GenerationCreate,
+async def _run_generation(
+    *,
+    prompt: str,
+    playlist_length: int,
+    steering: Steering = DEFAULT,
+    retry_of: str | None = None,
+    retry_variant: RetryVariant | None = None,
     user: CurrentUser,
     generations: GenerationRepoDep,
     interpreter: PromptInterpreterDep,
@@ -221,16 +252,20 @@ async def create_generation(
     matches: CatalogMatchRepoDep,
     credits: CreditServiceDep,
     feedback: FeedbackRepoDep,
-    # `min_length=1`: boş `Idempotency-Key:` başlığı normal bir değer gibi
-    # bağlanırdı -- her zaman boş gönderen bir istemci sonsuza kadar aynı
-    # üretimi "replay" ederdi (kontrolör bulgusu B). `max_length=128`: sütunun
-    # genişliği (`credit_ledger.idempotency_key`, `String(128)`); daha uzunu
-    # sessizce kırpılıp başka bir isteğin anahtarıyla çakışabilirdi. İkisi de
-    # FastAPI/pydantic tarafından otomatik 422'ye çevriliyor.
-    idempotency_key: Annotated[
-        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)
-    ] = None,
+    idempotency_key: str | None,
 ) -> Generation:
+    """`POST /generations` ve `POST /generations/{id}/retry`'ın ORTAK gövdesi.
+
+    Ayrı bir fonksiyon, çünkü yeniden üretim bu gövdenin HER ADIMINA ihtiyaç
+    duyuyor: ucuz korumalar, kredi bloğu, motor seçimi, iade/settle. Kopyalamak
+    kredi mantığının ikinci bir kopyası demek olurdu ve bu dosyanın geçmişi tam
+    olarak bunun neden kabul edilemez olduğunu gösteriyor -- kredi turunda altı
+    gerçek para hatası incelemeden çıkmıştı (spec 2026-08-24), hiçbiri plandan.
+
+    İki ucun tek farkı parametrede: `prompt`, `playlist_length`, `steering` ve
+    yeniden üretim izi. Rate limiter de PAYLAŞILIYOR: yeniden üretim de bir
+    üretim, ayrı bir kova açmak dakikada 5 sınırını sessizce 10'a çıkarırdı.
+    """
     if not _limiter.allow(user.id):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -404,10 +439,10 @@ async def create_generation(
                 )
             if interpreter is None:
                 # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
-                intent = fallback_intent(payload.playlist_length)
+                intent = fallback_intent(playlist_length)
             else:
                 intent = await interpreter.interpret(
-                    payload.prompt, playlist_length=payload.playlist_length
+                    prompt, playlist_length=playlist_length
                 )
 
         catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
@@ -421,9 +456,17 @@ async def create_generation(
                         picker,
                         catalog,
                         curator or _NoCurator(),
-                        prompt=payload.prompt,
+                        prompt=prompt,
                         profile=replace(build_taste_profile(stored), avoided_artists=avoided),
                         cache=artist_cache,
+                        steering=steering,
+                        # 2026-08-29'da eklendi. Öncesinde `target` HİÇ
+                        # geçilmiyordu: `GenerationCreate.playlist_length` 10-50
+                        # arasını kabul ediyor, MVP §6.4 bunu "kısa/uzun" hızlı
+                        # kontrolü olarak sayıyor, ama canlı motor her zaman
+                        # 25 üretiyordu. Sessiz yok sayma -- 40 isteyen kullanıcı
+                        # neden 25 aldığını hiçbir yerde göremiyordu.
+                        target=playlist_length,
                     )
                 else:
                     # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
@@ -433,8 +476,11 @@ async def create_generation(
                         generator,
                         TrackResolver(catalog, matches),
                         catalog,
-                        prompt=payload.prompt,
+                        prompt=prompt,
                         profile=replace(build_taste_profile(stored), avoided_artists=avoided),
+                        # V2 ile aynı düzeltme: bu yol da `playlist_length`i yok
+                        # sayıyordu.
+                        target=playlist_length,
                     )
             except PlaylistGenerationFailed as exc:
                 # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
@@ -498,18 +544,20 @@ async def create_generation(
         generation = Generation(
             id=generation_id,
             status=GenerationStatus.completed,
-            prompt=payload.prompt,
+            prompt=prompt,
             created_at=now,
             completed_at=now,
             playlist=Playlist(
                 # UUID zorunlu: generated_playlists.id bir UUID kolonu. uuid5 deterministik.
                 id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
-                title=payload.prompt[:60],
-                description=f'"{payload.prompt[:80]}" isteğinden üretildi.',
+                title=prompt[:60],
+                description=f'"{prompt[:80]}" isteğinden üretildi.',
                 items=result.playlist_items,
             ),
             parsed_intent=intent,
             is_stub=False,
+            retry_of=retry_of,
+            retry_variant=retry_variant,
         )
         created = await generations.create(user.id, generation)
     except BaseException:
@@ -594,6 +642,135 @@ async def create_generation(
                 spent_from.value,
             )
     return created
+
+
+@router.post("", response_model=Generation, status_code=status.HTTP_201_CREATED)
+async def create_generation(
+    payload: GenerationCreate,
+    user: CurrentUser,
+    generations: GenerationRepoDep,
+    interpreter: PromptInterpreterDep,
+    generator: PlaylistGeneratorDep,
+    picker: ArtistPickerDep,
+    curator: PlaylistCuratorDep,
+    artist_cache: ArtistTrackCacheDep,
+    tokens: SpotifyTokenManagerDep,
+    snapshots: ListeningSnapshotRepoDep,
+    artists_repo: ArtistMetadataRepoDep,
+    settings: SettingsDep,
+    wikidata_lookup: WikidataLookupDep,
+    matches: CatalogMatchRepoDep,
+    credits: CreditServiceDep,
+    feedback: FeedbackRepoDep,
+    # `min_length=1`: boş `Idempotency-Key:` başlığı normal bir değer gibi
+    # bağlanırdı -- her zaman boş gönderen bir istemci sonsuza kadar aynı
+    # üretimi "replay" ederdi (kontrolör bulgusu B). `max_length=128`: sütunun
+    # genişliği (`credit_ledger.idempotency_key`, `String(128)`); daha uzunu
+    # sessizce kırpılıp başka bir isteğin anahtarıyla çakışabilirdi. İkisi de
+    # FastAPI/pydantic tarafından otomatik 422'ye çevriliyor.
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)
+    ] = None,
+) -> Generation:
+    return await _run_generation(
+        prompt=payload.prompt,
+        playlist_length=payload.playlist_length,
+        user=user,
+        generations=generations,
+        interpreter=interpreter,
+        generator=generator,
+        picker=picker,
+        curator=curator,
+        artist_cache=artist_cache,
+        tokens=tokens,
+        snapshots=snapshots,
+        artists_repo=artists_repo,
+        settings=settings,
+        wikidata_lookup=wikidata_lookup,
+        matches=matches,
+        credits=credits,
+        feedback=feedback,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post(
+    "/{generation_id}/retry",
+    response_model=Generation,
+    status_code=status.HTTP_201_CREATED,
+)
+async def retry_generation(
+    generation_id: str,
+    payload: GenerationRetry,
+    user: CurrentUser,
+    generations: GenerationRepoDep,
+    interpreter: PromptInterpreterDep,
+    generator: PlaylistGeneratorDep,
+    picker: ArtistPickerDep,
+    curator: PlaylistCuratorDep,
+    artist_cache: ArtistTrackCacheDep,
+    tokens: SpotifyTokenManagerDep,
+    snapshots: ListeningSnapshotRepoDep,
+    artists_repo: ArtistMetadataRepoDep,
+    settings: SettingsDep,
+    wikidata_lookup: WikidataLookupDep,
+    matches: CatalogMatchRepoDep,
+    credits: CreditServiceDep,
+    feedback: FeedbackRepoDep,
+) -> Generation:
+    """Aynı promptu bir varyantla yeniden üretir (MVP §4.5, spec 2026-08-29).
+
+    YENİ bir üretim yaratıyor, kaynağı DEĞİŞTİRMİYOR: eski liste arşivde kalıyor
+    ve kullanıcı ikisini karşılaştırabiliyor. Yerine yazmak, beğenilmiş bir
+    listeyi geri alınamaz biçimde yok etme riski olurdu.
+
+    `Idempotency-Key` KABUL EDİLMİYOR (`idempotency_key=None`): mobil istemci bu
+    başlığı zaten hiç göndermiyor ve anahtarın yeniden üretimdeki doğru
+    davranışı ("aynı anahtar + farklı varyant" ne demek?) tanımlanmış değil.
+    Tanımsız bir semantiği para yolunda desteklemektense kabul etmemek doğru.
+    """
+    source = await generations.get(user.id, generation_id)
+    if source is None:
+        # Kayıt yok ile başkasının kaydı AYNI 404: varlık sızdırılmaz
+        # (GET/DELETE ile aynı ilke).
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
+
+    steering = for_variant(payload.variant)
+    if source.playlist is not None:
+        # Kaynak listenin şarkıları havuzdan düşüyor: yeniden üretimin tek sert
+        # değişiklik garantisi bu (spec §3.3).
+        steering = steering.with_excluded(excluded_song_keys(source.playlist.items))
+        # Uzunluk kaynaktan devralınıyor; kullanıcı 40'lık bir liste ürettiyse
+        # varyantı 25'e düşürmek sessiz bir sürpriz olurdu. Kırpma şemanın
+        # sınırlarına: eski bir kayıt aralık dışı kalmış olabilir.
+        length = min(50, max(10, len(source.playlist.items)))
+    else:
+        # Playlist'siz üretim (eski/başarısız kayıt): dışlayacak şarkı yok.
+        length = 25
+
+    return await _run_generation(
+        prompt=source.prompt,
+        playlist_length=length,
+        steering=steering,
+        retry_of=source.id,
+        retry_variant=payload.variant,
+        user=user,
+        generations=generations,
+        interpreter=interpreter,
+        generator=generator,
+        picker=picker,
+        curator=curator,
+        artist_cache=artist_cache,
+        tokens=tokens,
+        snapshots=snapshots,
+        artists_repo=artists_repo,
+        settings=settings,
+        wikidata_lookup=wikidata_lookup,
+        matches=matches,
+        credits=credits,
+        feedback=feedback,
+        idempotency_key=None,
+    )
 
 
 @router.get("", response_model=list[Generation])

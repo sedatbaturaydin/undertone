@@ -16,10 +16,19 @@ import { radius, space } from '@/theme/tokens';
 interface CardProps {
   children: React.ReactNode;
   elevated?: boolean;
+  /**
+   * `Modal` içindeki sayfalar için OPAK yüzey (`sheetBg`).
+   *
+   * Koyu temada `surfaceElevated` yarı saydam ve uygulamanın kendi gradyanı
+   * üstünde doğru duruyor; bir modal'ın içindeyse altındaki liste kartın
+   * İÇİNDEN geçiyor ve seçenekler okunamıyor (2026-08-29'da görüldü). Açık
+   * temada fark yok — orada iki token da `#FFFFFF`.
+   */
+  sheet?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Card({ children, elevated = false, style }: CardProps) {
+export function Card({ children, elevated = false, sheet = false, style }: CardProps) {
   const { palette } = useTheme();
 
   return (
@@ -27,7 +36,11 @@ export function Card({ children, elevated = false, style }: CardProps) {
       style={[
         styles.card,
         {
-          backgroundColor: elevated ? palette.surfaceElevated : palette.surface,
+          backgroundColor: sheet
+            ? palette.sheetBg
+            : elevated
+              ? palette.surfaceElevated
+              : palette.surface,
           borderColor: palette.border,
         },
         elevated && {

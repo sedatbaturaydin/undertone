@@ -30,6 +30,7 @@ from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.budget import source_budget
 from app.services.generation.candidates import candidate_config
 from app.services.generation.llm_playlist import SuggestedTrack
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.metadata.errors import MetadataUnavailable
@@ -812,11 +813,15 @@ class _StubPicker:
         self._names = names
         self.called = False
         self.profile: object | None = None
+        # Yeniden üretme testleri buradan okuyor: uç varyantı gerçekten pass 1'e
+        # taşıyor mu (spec 2026-08-29 §6)?
+        self.steering: Steering | None = None
 
-    async def pick(self, prompt: str, profile: object, *, count: int):
+    async def pick(self, prompt: str, profile: object, *, count: int, steering=DEFAULT):
         from app.services.generation.llm_artists import ArtistPick, PickedArtist
 
         self.called = True
+        self.steering = steering
         # Uçtan uca kaçınma testi profili buradan okuyor: uç, geri bildirimi
         # gerçekten pass 1'e taşıyor mu?
         self.profile = profile
@@ -827,11 +832,15 @@ class _StubCurator:
     def __init__(self, selection: list[str]) -> None:
         self._selection = selection
         self.called = False
+        self.steering: Steering | None = None
+        self.rows: list = []
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int):
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT):
         from app.services.generation.llm_curator import CurationResult
 
         self.called = True
+        self.steering = steering
+        self.rows = list(rows)
         return CurationResult(
             selected=[cid for cid in self._selection if cid in {r.id for r in rows}]
         )

@@ -44,16 +44,19 @@ export function TrackFeedbackSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      {/* Karartılmış zemine dokunmak kapatıyor: sayfa altı menülerin beklenen davranışı. */}
+      {/* Karartılmış zemine dokunmak kapatıyor: sayfa altı menülerin beklenen davranışı.
+          `accessibilityRole="button"` KALDIRILDI (2026-08-29): RN Web zemini
+          `<button>` olarak çiziyordu ve içindeki seçenek düğmeleri iç içe
+          `<button>` oluşturuyordu — geçersiz HTML, hydration hatası ve
+          güvenilmez tıklama. Aynı düzeltme `RegenerateSheet`te de var; kapatma
+          erişilebilirliğini "vazgeç" satırı ve `onRequestClose` taşıyor. */}
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Menüyü kapat"
         style={[styles.backdrop, { backgroundColor: palette.scrim }]}
         onPress={onClose}
       >
         {/* İç kartta dokunuş yukarı sızmasın: kart üstüne basmak menüyü kapatmamalı. */}
         <Pressable style={styles.sheet} onPress={() => {}}>
-          <Card elevated>
+          <Card elevated sheet>
             <Text numberOfLines={1} style={[type.body, { color: palette.text }]}>
               {trackName}
             </Text>

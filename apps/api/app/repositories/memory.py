@@ -111,7 +111,17 @@ class InMemoryGenerationRepository:
         return sorted(items, key=lambda g: g.created_at, reverse=True)
 
     async def delete(self, user_id: str, generation_id: str) -> bool:
-        return self._store.get(user_id, {}).pop(generation_id, None) is not None
+        removed = self._store.get(user_id, {}).pop(generation_id, None)
+        if removed is None:
+            return False
+        # SQL tarafında bunu FK yapıyor (`retry_of_id ... ON DELETE SET NULL`,
+        # migration 0013). Elle taklit edilmezse iki depo AYRIŞIR: bellek içi
+        # depo silinmiş bir üretime işaret eden `retry_of` döndürürdü. Geri
+        # bildirim turunda tam bu tür bir ayrışmayı SQL testi yakalamıştı.
+        for key, generation in self._store.get(user_id, {}).items():
+            if generation.retry_of == generation_id:
+                self._store[user_id][key] = generation.model_copy(update={"retry_of": None})
+        return True
 
     def iter_all(self) -> Iterator[tuple[str, Generation]]:
         """(user_id, generation) çiftleri. `InMemoryPlaylistRepository` kullanıyor.

@@ -20,6 +20,19 @@ export interface Palette {
   surface: string;
   /** yükseltilmiş kart */
   surfaceElevated: string;
+  /**
+   * Modal sayfa yüzeyi — **opak olmak zorunda** (2026-08-29'da koyu temada
+   * görüldü).
+   *
+   * `surfaceElevated` koyu temada `rgba(255,255,255,0.07)`: uygulamanın kendi
+   * gradyanı üstünde duran satır içi kartlar için doğru, ama bir `Modal` içinde
+   * altındaki parça listesi kartın İÇİNDEN geçiyor ve seçenekler okunamıyor.
+   * Açık temada sorun görünmüyordu çünkü orada `surfaceElevated` zaten `#FFFFFF`.
+   *
+   * Koyu değer, saydam kartın düz zemin (`bg`) üstündeki bileşkesi: görünüm
+   * korunuyor, saydamlık kalkıyor.
+   */
+  sheetBg: string;
   /** kart/buton kenarı */
   border: string;
   /** birincil metin */
@@ -92,6 +105,7 @@ export const lightPalette: Palette = {
   bg: '#FBFAF9',
   surface: '#FFFFFF',
   surfaceElevated: '#FFFFFF',
+  sheetBg: '#FFFFFF',
   border: '#ECE9E6',
   text: '#1B1A20',
   textMuted: '#6E6A75',
@@ -138,6 +152,7 @@ export const darkPalette: Palette = {
   bg: '#0E0E12',
   surface: 'rgba(255,255,255,0.045)',
   surfaceElevated: 'rgba(255,255,255,0.07)',
+  sheetBg: '#1F1F23',
   border: 'rgba(255,255,255,0.09)',
   text: '#F2F0EE',
   textMuted: '#A7A3AD',

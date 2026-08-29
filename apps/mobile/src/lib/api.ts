@@ -11,6 +11,7 @@ import type {
   PlaylistExportResult,
   PlaylistFeedback,
   PlaylistVerdict,
+  RetryVariant,
   SpotifyCallbackInput,
   SpotifyConnectConfig,
   SpotifyStatus,
@@ -85,6 +86,17 @@ export const api = {
     request<Generation>('/generations', {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+  /**
+   * Aynı promptu bir varyantla yeniden üretir (MVP §4.5).
+   *
+   * Prompt GÖNDERİLMİYOR: sunucu kaynaktan okuyor. Bu ÜCRETLİ bir eylem
+   * (1 kredi) ve düz üretimle aynı hata yüzeyine sahip — 402 dahil.
+   */
+  retryGeneration: (id: string, variant: RetryVariant) =>
+    request<Generation>(`/generations/${id}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ variant }),
     }),
   getGeneration: (id: string) => request<Generation>(`/generations/${id}`),
   listGenerations: () => request<Generation[]>('/generations'),

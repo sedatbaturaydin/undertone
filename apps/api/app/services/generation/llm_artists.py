@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.usage import LlmUsage
 
@@ -41,9 +42,7 @@ cevap verdiğine karar ver.
 Dinleme profilini nasıl kullanacaksın:
 - Profil, kullanıcının zevkini ANLAMAK için bir bağlamdır; kopyalanacak bir sanatçı
   listesi DEĞİLDİR.
-- Kullanıcının profilinde geçen sanatçılardan en fazla {familiar} tanesini seçebilirsin.
-  Onlar listeyi kullanıcıya bağlayan çapalardır; gerisi onun dinlemediği sanatçılar
-  olmalı. Keşif varsayılan, kullanıcı açıkça bildiği şeyleri istemedikçe.
+{familiar_rule}
 - "ÇEKİRDEK" bölümleri kalıcı zevkini, "ŞU ARALIK DİNLEDİKLERİ" ve "SON DİNLEDİĞİ
   PARÇALAR" bölümleri şimdiki ruh hâlini anlatır.
 - "KAÇINILACAK SANATÇILAR" bölümü varsa oradaki hiçbir adı SEÇME. Kullanıcı onlardan
@@ -111,15 +110,44 @@ def artist_json_schema() -> dict:
     }
 
 
-def build_artist_messages(prompt: str, profile: TasteProfile, *, count: int) -> list[dict]:
+def _familiar_rule(limit: int) -> str:
+    """Çapa sanatçı kuralı. Sıfır AYRI cümle: "en fazla 0 tanesini seçebilirsin"
+    hem bozuk Türkçe hem de modele bulanık geliyor — yasak, sayısal bir tavan
+    olarak değil yasak olarak yazılmalı (spec 2026-08-29 §6)."""
+    if limit <= 0:
+        return (
+            "- Kullanıcının profilinde geçen sanatçılardan HİÇBİRİNİ seçme. Profil "
+            "yalnızca\n  zevkini anlamak için; liste tamamen onun dinlemediği adlardan "
+            "kurulmalı."
+        )
+    return (
+        f"- Kullanıcının profilinde geçen sanatçılardan en fazla {limit} tanesini "
+        "seçebilirsin.\n  Onlar listeyi kullanıcıya bağlayan çapalardır; gerisi onun "
+        "dinlemediği sanatçılar\n  olmalı. Keşif varsayılan, kullanıcı açıkça bildiği "
+        "şeyleri istemedikçe."
+    )
+
+
+def build_artist_messages(
+    prompt: str, profile: TasteProfile, *, count: int, steering: Steering = DEFAULT
+) -> list[dict]:
+    # Yönlendirme EN SONA, isteğin ardına: modelin son okuduğu şey olsun.
+    # `taste_profile`in "KAÇINILACAK SANATÇILAR"ı aynı gerekçeyle en sonda.
+    directive = (
+        f"\n\nYENİDEN ÜRETME YÖNLENDİRMESİ:\n{steering.directive}"
+        if steering.directive
+        else ""
+    )
     return [
         {
             "role": "system",
-            "content": _SYSTEM.format(count=count, familiar=MAX_FAMILIAR_ARTISTS),
+            "content": _SYSTEM.format(
+                count=count, familiar_rule=_familiar_rule(steering.familiar_artists)
+            ),
         },
         {
             "role": "user",
-            "content": f"{profile.as_prompt_block()}\n\nİsteği: {prompt}",
+            "content": f"{profile.as_prompt_block()}\n\nİsteği: {prompt}{directive}",
         },
     ]
 

@@ -52,6 +52,7 @@ from app.services.generation.llm_playlist import (
     playlist_json_schema,
     to_suggested_tracks,
 )
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import LLMResponseInvalid, PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
@@ -409,24 +410,35 @@ class OpenAIArtistPicker:
         self._prefer_ipv4 = prefer_ipv4
         self._transport = transport
 
-    def _body(self, prompt: str, profile: TasteProfile, count: int) -> dict:
+    def _body(
+        self, prompt: str, profile: TasteProfile, count: int, steering: Steering
+    ) -> dict:
         return {
             "model": self._model,
-            "messages": build_artist_messages(prompt, profile, count=count),
+            "messages": build_artist_messages(
+                prompt, profile, count=count, steering=steering
+            ),
             "response_format": {
                 "type": "json_schema",
                 "json_schema": artist_json_schema(),
             },
         }
 
-    async def pick(self, prompt: str, profile: TasteProfile, *, count: int) -> ArtistPick:
+    async def pick(
+        self,
+        prompt: str,
+        profile: TasteProfile,
+        *,
+        count: int,
+        steering: Steering = DEFAULT,
+    ) -> ArtistPick:
         started = time.monotonic()
         try:
             payload = await _post_with_single_retry(
                 lambda: _build_client(
                     self._api_key, self._prefer_ipv4, self._transport, ARTIST_TIMEOUT_SECONDS
                 ),
-                self._body(prompt, profile, count),
+                self._body(prompt, profile, count, steering),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
         except (
@@ -475,10 +487,19 @@ class OpenAICurator:
         self._prefer_ipv4 = prefer_ipv4
         self._transport = transport
 
-    def _body(self, prompt: str, plan: str, rows: list[CandidateRow], count: int) -> dict:
+    def _body(
+        self,
+        prompt: str,
+        plan: str,
+        rows: list[CandidateRow],
+        count: int,
+        steering: Steering,
+    ) -> dict:
         return {
             "model": self._model,
-            "messages": build_curator_messages(prompt, plan, rows, count=count),
+            "messages": build_curator_messages(
+                prompt, plan, rows, count=count, steering=steering
+            ),
             "response_format": {
                 "type": "json_schema",
                 "json_schema": curator_json_schema(),
@@ -486,7 +507,13 @@ class OpenAICurator:
         }
 
     async def curate(
-        self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+        self,
+        prompt: str,
+        plan: str,
+        rows: list[CandidateRow],
+        *,
+        count: int,
+        steering: Steering = DEFAULT,
     ) -> CurationResult:
         if not rows:
             return CurationResult()
@@ -496,7 +523,7 @@ class OpenAICurator:
                 lambda: _build_client(
                     self._api_key, self._prefer_ipv4, self._transport, CURATOR_TIMEOUT_SECONDS
                 ),
-                self._body(prompt, plan, rows, count),
+                self._body(prompt, plan, rows, count, steering),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
         except (

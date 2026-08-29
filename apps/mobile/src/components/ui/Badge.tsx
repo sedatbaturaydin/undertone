@@ -18,7 +18,13 @@ export function Badge({ label, tone = 'warn' }: { label: string; tone?: BadgeTon
   const { palette } = useTheme();
 
   if (tone === 'quiet') {
-    return <Text style={[type.micro, { color: palette.textFaint }]}>{label}</Text>;
+    // `textMuted`, `textFaint` DEĞİL (2026-08-29 ölçümü): 11px'te `textFaint`
+    // koyu temada 3,65:1, açık temada 2,52:1 kontrast veriyor — ikisi de WCAG AA
+    // küçük metin eşiğinin (4,5:1) altında. Rozet sessiz bir ton taşıyor ama
+    // DURUM BİLGİSİ veriyor ("Spotify'da bir kopyası var", "daha karanlık olarak
+    // yeniden üretildi"); okunamayan bilgi, sessiz değil yok demektir.
+    // `textMuted` koyu temada 7,78:1, açık temada 5,06:1.
+    return <Text style={[type.micro, { color: palette.textMuted }]}>{label}</Text>;
   }
 
   return (
