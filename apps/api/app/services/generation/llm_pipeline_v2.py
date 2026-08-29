@@ -34,7 +34,7 @@ from app.services.generation.catalog_pool import (
     TrackSearching,
     build_pool,
 )
-from app.services.generation.llm_artists import TARGET_ARTISTS
+from app.services.generation.llm_artists import POOL_ARTISTS, TARGET_ARTISTS
 from app.services.generation.llm_curator import CandidateRow
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
 from app.services.generation.llm_playlist import TARGET_LENGTH
@@ -268,6 +268,63 @@ async def run_llm_pipeline_v2(
         # Süzgeçten SONRA: hepsi kaçınılıyorsa da buraya düşüyor.
         raise PlaylistGenerationFailed("pass 1 hiç sanatçı döndürmedi")
 
+    # --- Çapa sınırı: profilden en fazla `familiar_artists` sanatçı ---------------
+    #
+    # Bu kural istemde ZATEN vardı ("profilinde geçen sanatçılardan en fazla 3"),
+    # ama yalnızca bir cümle olarak. 2026-08-29 ölçümü modelin onu tamamen yok
+    # saydığını gösterdi: 24 sanatçı döndü ve 19 tekil sanatçının 19'u da profilde
+    # çıktı (`tanidik_sanatci_orani: 1.00`). Yani listede SIFIR keşif vardı.
+    #
+    # Kaçınma süzgeciyle aynı ilke: kısıt deterministik olarak da uygulanmalı,
+    # modelin itaatine güvenilmez. Fark, bunun bir yasak değil bir BÜTÇE olması —
+    # çapalar listeyi kullanıcıya bağlıyor, sadece havuzu domine etmemeliler.
+    #
+    # Sıra korunuyor: pass 1'in döndürdüğü sıra alaka sırası, çapalar da o sırada
+    # ilk gelenlerden seçiliyor (modelin en güçlü bulduğu bağlantılar).
+    anchor_budget = max(0, steering.familiar_artists)
+    dropped_familiar = 0
+    anchor_relaxed = False
+    if profile.known_artist_names:
+        kept: list = []
+        spare: list = []
+        used = 0
+        for artist in pick.artists:
+            if normalize(artist.name) not in profile.known_artist_names:
+                kept.append(artist)
+            elif used < anchor_budget:
+                kept.append(artist)
+                used += 1
+            else:
+                spare.append(artist)
+        dropped_familiar = len(spare)
+        # Gevşeme, kota merdiveniyle aynı sözleşme: liste kurulamayacak hâle
+        # gelirse kısıt geri çekilir ve bu LOGLANIR. Kullanıcı krediyi harcadı;
+        # "çok fazla tanıdık sanatçı geldi" ona anlamlı bir hata değil.
+        if len(kept) < MIN_VIABLE_ARTISTS and spare:
+            need = MIN_VIABLE_ARTISTS - len(kept)
+            kept.extend(spare[:need])
+            dropped_familiar = max(0, len(spare) - need)
+            anchor_relaxed = True
+            logger.warning(
+                "çapa sınırı gevşedi: süzgeçten sonra %d sanatçı kalıyordu, alt sınır %d "
+                "(bütçe=%d)",
+                len(kept) - need,
+                MIN_VIABLE_ARTISTS,
+                anchor_budget,
+            )
+        elif dropped_familiar:
+            logger.info(
+                "çapa sınırı: %d tanıdık sanatçı düşürüldü, %d çapa tutuldu",
+                dropped_familiar,
+                used,
+            )
+        pick = replace(pick, artists=kept)
+
+    # Havuz maliyeti sanatçı başına bir Spotify araması; pass 1'den fazla istemek
+    # süzgece pay bırakmak içindi, havuza giren sayı yine sınırlı kalmalı.
+    if len(pick.artists) > POOL_ARTISTS:
+        pick = replace(pick, artists=pick.artists[:POOL_ARTISTS])
+
     pool = await build_pool(
         catalog, [a.name for a in pick.artists], profile.known, cache=cache
     )
@@ -400,6 +457,11 @@ async def run_llm_pipeline_v2(
         # cevaplıyor; tek başına sayaç, gevşemeyi başarı gibi gösterirdi.
         "dislanan_tekrar": dropped_repeats,
         "tekrar_suzgeci_gevsedi": exclusion_relaxed,
+        # Çapa sınırı (spec 2026-08-29). `dusen_tanidik_sanatci` süzgecin gerçekten
+        # ne kadar iş yaptığını, `capa_siniri_gevsedi` de iddianın o turda geçerli
+        # olup olmadığını söylüyor — biri olmadan diğeri yanıltıcı.
+        "dusen_tanidik_sanatci": dropped_familiar,
+        "capa_siniri_gevsedi": anchor_relaxed,
         "tanidik": familiar,
         "tanidik_orani": round(familiar / len(items), 3) if items else 0.0,
         "tanidik_sanatci": familiar_artist,

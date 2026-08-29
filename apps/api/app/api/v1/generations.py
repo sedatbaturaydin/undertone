@@ -179,6 +179,11 @@ _LOGGED_METADATA_KEYS = (
     # sessiz gevşeme.
     "dislanan_tekrar",
     "tekrar_suzgeci_gevsedi",
+    # Çapa sınırı (spec 2026-08-29). Bu iki alan loglanmazsa "listede kaç tanıdık
+    # sanatçı vardı" sorusu yine yalnızca `tanidik_sanatci_orani`dan okunur ve
+    # süzgecin mi yoksa modelin mi iş yaptığı ayırt edilemez.
+    "dusen_tanidik_sanatci",
+    "capa_siniri_gevsedi",
     "pass1_ms",
     "arama_ms",
     "pass2_ms",

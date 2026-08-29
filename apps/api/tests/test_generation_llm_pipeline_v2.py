@@ -7,6 +7,7 @@ girmiyor: havuzdaki her parça sağlayıcıdan geldi.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import pytest
 
@@ -749,3 +750,125 @@ async def test_yonlendirmesiz_cagri_varsayilani_gonderiyor() -> None:
 
     assert picker.steering == DEFAULT
     assert curator.steering == DEFAULT
+
+
+# --- Çapa sınırı (spec 2026-08-29) -------------------------------------------
+#
+# Kural istemde ZATEN vardı ama yalnızca bir cümle olarak ve ölçüm modelin onu
+# tamamen yok saydığını gösterdi (25 parçanın 25'i profilden). Bu blok kuralın
+# artık deterministik olarak uygulandığını sınıyor.
+
+
+def _profile_with_known(names: list[str], **kw) -> TasteProfile:
+    from app.services.catalog.matching import normalize
+
+    return replace(
+        _profile(**kw), known_artist_names=frozenset(normalize(n) for n in names)
+    )
+
+
+async def test_capa_siniri_fazla_tanidik_sanatciyi_dusuruyor(caplog) -> None:
+    """Bütçe 3; pass 1 beş tanıdık döndürürse ikisi havuza hiç girmemeli.
+
+    Yabancı sanatçı sayısı BİLEREK bol (15): süzgeçten sonra `MIN_VIABLE_ARTISTS`
+    altına düşülürse kısıt gevşiyor ve test kolu değil gevşemeyi ölçerdi. Gerçek
+    hatta da bu yüzden pass 1'den fazla isteniyor (`TARGET_ARTISTS`).
+    """
+    tanidik_adlar = [f"T{i}" for i in range(1, 6)]
+    yabanci = [f"Y{i}" for i in range(1, 16)]
+    picker = FakePicker(tanidik_adlar + yabanci)
+    catalog = _catalog_for(dict.fromkeys(tanidik_adlar + yabanci, 2))
+    curator = FakeCurator(None)
+
+    with caplog.at_level(logging.INFO):
+        result = await run_llm_pipeline_v2(
+            picker,
+            catalog,
+            curator,
+            prompt="p",
+            profile=_profile_with_known(tanidik_adlar),
+            target=6,
+        )
+
+    sanatcilar = {i.artist_name for i in result.playlist_items}
+    tanidik = {a for a in sanatcilar if a.startswith("T")}
+    assert len(tanidik) <= DEFAULT.familiar_artists
+    assert result.metadata["dusen_tanidik_sanatci"] == 2
+    assert result.metadata["capa_siniri_gevsedi"] is False
+    assert any("çapa sınırı" in m for m in caplog.messages)
+
+
+async def test_capa_siniri_yabanci_sanatcilara_dokunmuyor() -> None:
+    """Profilde olmayan adlar hiç süzülmemeli: kural bir bütçe, bir yasak değil."""
+    picker = FakePicker(["Y1", "Y2", "Y3", "Y4"])
+    catalog = _catalog_for({f"Y{i}": 2 for i in range(1, 5)})
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile_with_known(["Baska"]), target=4
+    )
+
+    assert result.metadata["dusen_tanidik_sanatci"] == 0
+    # Sayı değil KÜME iddiası: `MAX_PER_ARTIST=2` yüzünden 4 parça 2 sanatçıdan
+    # dolabiliyor, yani "4 tekil sanatçı" beklemek kotayı ölçmek olurdu.
+    assert {i.artist_name for i in result.playlist_items} <= {"Y1", "Y2", "Y3", "Y4"}
+
+
+async def test_capa_siniri_havuzu_acliga_dusurecekse_gevsiyor(caplog) -> None:
+    """Kota merdiveniyle aynı sözleşme: gevşeyebilir ama SESSİZCE gevşeyemez."""
+    # Hepsi tanıdık: bütçe 3'e uyulursa 3 sanatçı kalır, MIN_VIABLE_ARTISTS=12'nin
+    # çok altı.
+    names = [f"T{i}" for i in range(1, 15)]
+    picker = FakePicker(names)
+    catalog = _catalog_for(dict.fromkeys(names, 2))
+    curator = FakeCurator(None)
+
+    with caplog.at_level(logging.WARNING):
+        result = await run_llm_pipeline_v2(
+            picker, catalog, curator, prompt="p", profile=_profile_with_known(names), target=10
+        )
+
+    assert result.metadata["capa_siniri_gevsedi"] is True
+    assert len(result.playlist_items) == 10
+    assert any("çapa sınırı gevşedi" in m for m in caplog.messages)
+
+
+async def test_kesif_varyantinda_hicbir_tanidik_sanatci_gecmiyor() -> None:
+    """`discovery` bütçeyi 0 yapıyor; süzgeç de onu uygulamalı."""
+    yabanci = [f"Y{i}" for i in range(1, 14)]
+    picker = FakePicker(["T1", "T2", *yabanci])
+    catalog = _catalog_for(dict.fromkeys(["T1", "T2", *yabanci], 2))
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        curator,
+        prompt="p",
+        profile=_profile_with_known(["T1", "T2"]),
+        target=4,
+        steering=for_variant(RetryVariant.discovery),
+    )
+
+    assert not {i.artist_name for i in result.playlist_items} & {"T1", "T2"}
+    assert result.metadata["dusen_tanidik_sanatci"] == 2
+
+
+async def test_capa_siniri_farkli_yazimi_da_yakaliyor() -> None:
+    """Eşleşme `normalize` üzerinden: model adı farklı yazarsa süzgeç kaçırmamalı."""
+    yabanci = [f"Y{i}" for i in range(1, 14)]
+    picker = FakePicker(["BOARDS of Canada", *yabanci])
+    catalog = _catalog_for(dict.fromkeys(["BOARDS of Canada", *yabanci], 2))
+    curator = FakeCurator(None)
+
+    result = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        curator,
+        prompt="p",
+        profile=_profile_with_known(["Boards of Canada"]),
+        target=3,
+        steering=for_variant(RetryVariant.discovery),
+    )
+
+    assert "BOARDS of Canada" not in {i.artist_name for i in result.playlist_items}

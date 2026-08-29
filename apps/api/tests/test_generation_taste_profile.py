@@ -13,7 +13,13 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
-from app.services.generation.taste_profile import build_taste_profile
+from app.services.generation.taste_profile import (
+    MAX_CORE_ARTISTS,
+    MAX_CORE_TRACKS,
+    MAX_CURRENT_ARTISTS,
+    MAX_RECENT_TRACKS,
+    build_taste_profile,
+)
 from app.services.music.models import TimeRange
 
 
@@ -137,8 +143,8 @@ def test_section_limits_are_independent() -> None:
         ]
     )
 
-    assert len(profile.core_tracks) == 30
-    assert len(profile.recent_tracks) == 30
+    assert len(profile.core_tracks) == MAX_CORE_TRACKS
+    assert len(profile.recent_tracks) == MAX_RECENT_TRACKS
 
 
 def test_artist_section_limits() -> None:
@@ -149,8 +155,8 @@ def test_artist_section_limits() -> None:
         ]
     )
 
-    assert len(profile.core_artists) == 30
-    assert len(profile.current_artists) == 20
+    assert len(profile.core_artists) == MAX_CORE_ARTISTS
+    assert len(profile.current_artists) == MAX_CURRENT_ARTISTS
 
 
 def test_known_sets_stay_full_when_sections_truncate() -> None:
@@ -160,7 +166,7 @@ def test_known_sets_stay_full_when_sections_truncate() -> None:
 
     profile = build_taste_profile([_tracks_snapshot(items, TimeRange.long_term)])
 
-    assert len(profile.core_tracks) == 30
+    assert len(profile.core_tracks) == MAX_CORE_TRACKS
     assert len(profile.known.track_ids) == 59
 
 

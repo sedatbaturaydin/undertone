@@ -25,7 +25,14 @@ from app.services.llm.usage import LlmUsage
 # Sanatçı başına Spotify aramasından 6-10 gerçek parça dönüyor (ölçüm 2026-08-23),
 # yani 24 sanatçı ~150-240 parçalık havuz demek. 25 parçalık liste `max 2/sanatçı`
 # altında en az 13 tekil sanatçı istiyor; 24 seçim bunun iki katı pay bırakıyor.
-TARGET_ARTISTS = 24
+#
+# 2026-08-29: pass 1'den ARTIK FAZLA isteniyor (36), havuza yine en fazla 24
+# giriyor. Sebep, çapa sınırının deterministik hâle gelmesi: model profilden bol
+# sanatçı döndürürse fazlası düşürülüyor ve süzgece pay bırakılmazsa havuz
+# açlığa düşüp kısıt hemen gevşiyordu. Fazla istemek ucuz — dönen şey sanatçı
+# adı, havuz maliyetini belirleyen Spotify araması sayısı ise değişmiyor.
+TARGET_ARTISTS = 36
+POOL_ARTISTS = 24
 
 # Kullanıcının zaten dinlediği sanatçılardan en fazla kaçı listeye girebilir.
 # Faz 0'da "Clairo sis temalı" isteğinde 25 parçanın 10'u Clairo'ydu (spec §13.1
@@ -120,12 +127,18 @@ def _familiar_rule(limit: int) -> str:
             "yalnızca\n  zevkini anlamak için; liste tamamen onun dinlemediği adlardan "
             "kurulmalı."
         )
+    # Kaçınma kuralının tonuyla aynı ("bir istisna yoktur"): ölçüm o kuralın
+    # tutulduğunu, bunun ise tamamen yok sayıldığını gösterdi (spec 2026-08-29).
+    # Fazlası zaten sunucuda düşürülüyor; istemin bunu bilmesi modele "boşa
+    # seçme" sinyali veriyor.
     return (
-        f"- Kullanıcının profilinde geçen sanatçılardan en fazla {limit} tanesini "
-        "seçebilirsin.\n  Onlar listeyi kullanıcıya bağlayan çapalardır; gerisi onun "
-        "dinlemediği sanatçılar\n  olmalı. Keşif varsayılan, kullanıcı açıkça bildiği "
-        "şeyleri istemedikçe."
-    )
+        f"- Kullanıcının profilinde geçen sanatçılardan EN FAZLA {limit} TANESİNİ "
+        "seçebilirsin.\n  Bu bir tavsiye değil, sert bir bütçe: fazlası sunucuda "
+        "listeden düşürülür.\n  O {limit} ad listeyi kullanıcıya bağlayan çapadır; "
+        "GERİ KALAN HER AD onun hiç\n  dinlemediği bir sanatçı olmalı. Keşif "
+        "varsayılan — kullanıcı açıkça bildiği\n  şeyleri istemedikçe profildeki "
+        "adlara uzanma."
+    ).replace("{limit}", str(limit))
 
 
 def build_artist_messages(
@@ -147,7 +160,19 @@ def build_artist_messages(
         },
         {
             "role": "user",
-            "content": f"{profile.as_prompt_block()}\n\nİsteği: {prompt}{directive}",
+            # İSTEK ÖNCE VE SONRA (spec 2026-08-29). Önceden profil bloğu (~110
+            # satır) baştaydı ve istek en sonda tek satırdı; model bloğu bağlam
+            # değil menü gibi okuyup listeyi profilden dolduruyordu. Profil şimdi
+            # hem küçüldü hem de isteğin ARASINA alındı: modelin okuduğu ilk ve
+            # son şey istek.
+            "content": (
+                f"İSTEK: {prompt}\n\n"
+                "Aşağısı kullanıcının dinleme profili. BAĞLAM olarak oku — zevkini "
+                "anlaman için; seçim yapacağın bir aday listesi DEĞİL.\n\n"
+                f"{profile.as_prompt_block()}\n\n"
+                f"Profil bitti. Şimdi isteğe dön ve seçimini ona göre yap.\n"
+                f"İSTEK: {prompt}{directive}"
+            ),
         },
     ]
 

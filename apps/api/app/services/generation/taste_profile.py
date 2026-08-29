@@ -20,14 +20,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.schemas.listening import Snapshot, SnapshotType
+from app.services.catalog.matching import normalize
 from app.services.generation.familiarity import KnownSet, build_known_set
 from app.services.music.models import TimeRange
 
 # Bölüm limitleri (V2 spec §4). Bağımsız: bir bölümün taşması diğerini kısmıyor.
-MAX_CORE_ARTISTS = 30
-MAX_CURRENT_ARTISTS = 20
-MAX_CORE_TRACKS = 30
-MAX_RECENT_TRACKS = 30
+#
+# 2026-08-29'da KÜÇÜLTÜLDÜ (110 satır -> ~40). Ölçülen sebep: "güneş gözlüklerimle
+# yenilmezim" isteğinde 25 parçanın 25'i profildeki sanatçılardan geldi
+# (`tanidik_sanatci_orani: 1.00`, 19/19 sanatçı profilde). İstem, ~110 satırlık bir
+# profil bloğunun ardına eklenmiş TEK satırlık bir istekti; model bloğu bağlam değil
+# menü gibi okudu. Amaç profili yok saymak değil, kütle üstünlüğünü kaldırmak —
+# zevk sinyali bu boyutta da taşınıyor, sıralama korunduğu için en çok dinlenenler
+# zaten başta.
+MAX_CORE_ARTISTS = 12
+MAX_CURRENT_ARTISTS = 8
+MAX_CORE_TRACKS = 10
+MAX_RECENT_TRACKS = 10
 
 # `long`/`medium` kalıcı zevk, `short` ve `recently_played` (time_range=None) şu an.
 _CORE_RANGES = (TimeRange.long_term, TimeRange.medium_term)
@@ -53,6 +62,17 @@ class TasteProfile:
     # `ArtistPicker` protokolüne dokunmadan hem isteme hem hatta ulaşıyor. Modülün
     # saflığı korunuyor — veriyi ÇAĞIRAN okuyor, burası yalnızca biçimlendiriyor.
     avoided_artists: list[str] = field(default_factory=list)
+    # Profildeki BÜTÜN sanatçı adları, `normalize` edilmiş. Çapa sınırının
+    # deterministik olarak uygulanabilmesi için (spec 2026-08-29).
+    #
+    # **Kesme YOK** — `known` ile aynı gerekçe: `core_artists`/`current_artists`
+    # istem bloğunu küçültmek için kırpılıyor, o kırpılmış listeye bakan bir süzgeç
+    # profilin kuyruğundaki sanatçıları "yeni" sayardı ve tam da ölçmek istediği
+    # şeyi kaçırırdı.
+    #
+    # Ad üzerinden, kimlik üzerinden DEĞİL: pass 1 modelden ad döndürüyor
+    # (`llm_artists.py`), elimizde sağlayıcı kimliği yok.
+    known_artist_names: frozenset[str] = frozenset()
 
     def as_prompt_block(self) -> str:
         sections = (
@@ -98,6 +118,8 @@ def build_taste_profile(snapshots: list[Snapshot]) -> TasteProfile:
     recent_tracks: list[tuple[str, str]] = []
     seen_artists: set[str] = set()
     seen_tracks: set[tuple[str, str]] = set()
+    # Kırpılmadan biriken tam küme; bölüm limitlerinden etkilenmiyor.
+    all_artist_names: set[str] = set()
 
     for snapshot in snapshots:
         is_core = snapshot.time_range in _CORE_RANGES
@@ -108,7 +130,10 @@ def build_taste_profile(snapshots: list[Snapshot]) -> TasteProfile:
                 # `image_url` yazar — `artist_names` YOK. Bu satırlar parça akışına
                 # hiç girmez, yalnızca sanatçı katkısı verir (V1 Bulgu 2).
                 name = item.item_metadata.get("name")
-                if not name or name in seen_artists:
+                if not name:
+                    continue
+                all_artist_names.add(name)
+                if name in seen_artists:
                     continue
                 seen_artists.add(name)
                 (core_artists if is_core else current_artists).append(name)
@@ -116,6 +141,9 @@ def build_taste_profile(snapshots: list[Snapshot]) -> TasteProfile:
 
             title = item.item_metadata.get("name")
             names = item.item_metadata.get("artist_names") or []
+            # Parçaların BÜTÜN sanatçıları sayılıyor, yalnızca ilki değil: kullanıcı
+            # bir düeti dinlediyse iki sanatçıyı da duymuştur.
+            all_artist_names.update(str(n) for n in names if n)
             artist = names[0] if names else None
             if not title or not artist:
                 # `recently_played` sadeleştirilmiş nesne döndürebiliyor.
@@ -144,4 +172,5 @@ def build_taste_profile(snapshots: list[Snapshot]) -> TasteProfile:
         core_tracks=core_tracks[:MAX_CORE_TRACKS],
         recent_tracks=recent_tracks[:MAX_RECENT_TRACKS],
         known=build_known_set(snapshots),
+        known_artist_names=frozenset(normalize(name) for name in all_artist_names),
     )
