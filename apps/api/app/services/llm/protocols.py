@@ -13,6 +13,7 @@ from app.schemas.intent import PromptIntent
 from app.services.generation.llm_artists import ArtistPick
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_playlist import SuggestedTrack
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 
 
@@ -40,8 +41,19 @@ class PlaylistGenerator(Protocol):
 
 
 class ArtistPicker(Protocol):
-    async def pick(self, prompt: str, profile: TasteProfile, *, count: int) -> ArtistPick:
+    async def pick(
+        self,
+        prompt: str,
+        profile: TasteProfile,
+        *,
+        count: int,
+        steering: Steering = DEFAULT,
+    ) -> ArtistPick:
         """V2 pass 1: istek ve profilden SANATÇI listesi üretir.
+
+        `steering` yeniden üretme varyantını taşır (spec 2026-08-29): çapa sanatçı
+        tavanı ve yönlendirme cümlesi. Varsayılanlı — normal üretim yolu ve mevcut
+        sahte nesneler imzayı bilmek zorunda değil.
 
         Parça istemiyor — model parça adı uydurduğu ölçüldü (V2 spec §13.2).
         Başarısızlıkta `PlaylistGenerationFailed` yükseltir: havuz kurulamadan
@@ -52,9 +64,19 @@ class ArtistPicker(Protocol):
 
 class PlaylistCurator(Protocol):
     async def curate(
-        self, prompt: str, plan: str, rows: list[CandidateRow], *, count: int
+        self,
+        prompt: str,
+        plan: str,
+        rows: list[CandidateRow],
+        *,
+        count: int,
+        steering: Steering = DEFAULT,
     ) -> CurationResult:
         """V2 pass 2: gerçek aday havuzundan `count` aday kimliği seçer ve sıralar.
+
+        `steering` burada da gerekli: ruh hâli ekseninin (enerjik/karanlık)
+        deterministik kolu yok, havuzdan hangi parçanın seçileceğine bu pass karar
+        veriyor — yönlendirmeyi yalnızca pass 1'e vermek varyantı yarım bırakırdı.
 
         Kardeşlerinden farkı: hata fırlatmaz, **boş seçim** döner. Kürator bir kalite
         katmanı, bir bağımlılık değil — düştüğünde hat pass 1 sırasıyla devam eder

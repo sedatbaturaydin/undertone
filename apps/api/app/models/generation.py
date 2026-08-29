@@ -50,6 +50,20 @@ class GenerationRequest(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Yeniden üretme (spec 2026-08-29 §7, migration 0013).
+    #
+    # `ON DELETE SET NULL`, CASCADE DEĞİL: kaynak üretim silinince yeniden üretim
+    # ölmemeli — o da kullanıcının gerçek bir playlist'i ve kaynağıyla birlikte
+    # sessizce yok olması veri kaybı olurdu.
+    retry_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("generation_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Kaynak silinse bile KALIYOR: "bu bir yeniden üretimdi" bilgisi kaynağın
+    # ömrüne bağlı değil ve MVP §11'in "yeniden üretme oranı" metriği onu sayıyor.
+    retry_variant: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     playlist: Mapped[GeneratedPlaylist | None] = relationship(
         back_populates="request",
         cascade="all, delete-orphan",
@@ -61,6 +75,11 @@ class GenerationRequest(Base):
         CheckConstraint(
             "status IN ('pending', 'processing', 'completed', 'failed')",
             name="status_valid",
+        ),
+        CheckConstraint(
+            "retry_variant IS NULL OR retry_variant IN "
+            "('familiar', 'discovery', 'energetic', 'darker')",
+            name="retry_variant_valid",
         ),
         # Geçmiş listesi kullanıcı başına en yeniden eskiye okunuyor.
         Index("ix_generation_requests_user_created", "user_id", text("created_at DESC")),

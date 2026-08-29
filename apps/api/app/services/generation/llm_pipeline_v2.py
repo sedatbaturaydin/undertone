@@ -38,6 +38,7 @@ from app.services.generation.llm_artists import TARGET_ARTISTS
 from app.services.generation.llm_curator import CandidateRow
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
 from app.services.generation.llm_playlist import TARGET_LENGTH
+from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.protocols import ArtistPicker, PlaylistCurator
@@ -233,9 +234,10 @@ async def run_llm_pipeline_v2(
     target: int = TARGET_LENGTH,
     artist_count: int = TARGET_ARTISTS,
     cache: ArtistTrackCache | None = None,
+    steering: Steering = DEFAULT,
 ) -> LlmPipelineResult:
     started = time.monotonic()
-    pick = await picker.pick(prompt, profile, count=artist_count)
+    pick = await picker.pick(prompt, profile, count=artist_count, steering=steering)
     pass1_ms = int((time.monotonic() - started) * 1000)
 
     # Kaçınma süzgeci: kural pass 1'in isteminde de var (`taste_profile`in
@@ -283,6 +285,35 @@ async def run_llm_pipeline_v2(
             f"cache={pool.metadata.get('sanatci_cache')})"
         )
 
+    # --- Tekrar süzgeci (spec 2026-08-29 §3.3) ---------------------------------
+    #
+    # Yeniden üretimin TEK sert garantisi: kaynak listenin şarkıları havuzdan
+    # düşüyor, yani liste modelin davranışından bağımsız olarak değişmek zorunda.
+    # Ölçüm bunu gerektiriyor -- farklı promptlar örtüşen sanatçılar üretiyor,
+    # dolayısıyla "daha karanlık" yönlendirmesi tek başına farklı bir liste
+    # garanti etmiyor.
+    #
+    # Gevşeme kota merdiveniyle aynı ilkeye tabi: süzgeç havuzu hedefin altına
+    # düşürecekse TAMAMEN kalkıyor ve bu LOGLANIYOR. Kısa liste vermek ya da
+    # "hepsini dışladım" diye düşmek, krediyi harcamış kullanıcı için anlamsız.
+    pool_tracks = pool.tracks
+    dropped_repeats = 0
+    exclusion_relaxed = False
+    if steering.excluded_songs:
+        fresh = [item for item in pool_tracks if _song_key(item) not in steering.excluded_songs]
+        would_drop = len(pool_tracks) - len(fresh)
+        if would_drop and len(fresh) < target:
+            exclusion_relaxed = True
+            logger.warning(
+                "tekrar süzgeci gevşedi: %d parça dışlanınca havuzda %d kalıyordu, hedef %d",
+                would_drop,
+                len(fresh),
+                target,
+            )
+        elif would_drop:
+            pool_tracks = fresh
+            dropped_repeats = would_drop
+
     # Aday kimlikleri sunucuda üretiliyor; Spotify kimliği modele gitmiyor.
     rows = [
         CandidateRow(
@@ -293,12 +324,12 @@ async def run_llm_pipeline_v2(
             known_track=item.known_track,
             known_artist=item.known_artist,
         )
-        for index, item in enumerate(pool.tracks, start=1)
+        for index, item in enumerate(pool_tracks, start=1)
     ]
-    by_id = {row.id: item for row, item in zip(rows, pool.tracks, strict=True)}
+    by_id = {row.id: item for row, item in zip(rows, pool_tracks, strict=True)}
 
     started = time.monotonic()
-    curation = await curator.curate(prompt, pick.plan, rows, count=target)
+    curation = await curator.curate(prompt, pick.plan, rows, count=target, steering=steering)
     pass2_ms = int((time.monotonic() - started) * 1000)
 
     selection = curation.selected
@@ -307,7 +338,7 @@ async def run_llm_pipeline_v2(
     picked_ids = {item.track.provider_id for item in curated}
     # Yedekler havuz sırasında: sağlayıcının alaka sırası ve pass 1'in sanatçı sırası.
     # Kürator düştüğünde bu sıra listenin kendisi oluyor (spec §9 düşüş yolu).
-    leftovers = [item for item in pool.tracks if item.track.provider_id not in picked_ids]
+    leftovers = [item for item in pool_tracks if item.track.provider_id not in picked_ids]
     if curator_failed:
         curated, leftovers = leftovers, []
 
@@ -316,7 +347,7 @@ async def run_llm_pipeline_v2(
     base = _Limits(
         per_artist=MAX_PER_ARTIST,
         per_album=MAX_PER_ALBUM,
-        max_known=int(target * MAX_KNOWN_RATIO),
+        max_known=int(target * steering.max_known_ratio),
         no_adjacent=True,
     )
     ladder = [
@@ -363,6 +394,12 @@ async def run_llm_pipeline_v2(
         "sanatci_kotasi_gevsedi": step >= 2,
         "tanidik_tavani_gevsedi": step >= 3,
         "komsuluk_gevsedi": _has_adjacent_repeat(ordered),
+        # Yeniden üretme (spec 2026-08-29 §3.3). `dislanan_tekrar` süzgecin havuzdan
+        # GERÇEKTEN düşürdüğü parça sayısı: gevşediğinde 0, çünkü o turda hiçbir şey
+        # düşmedi. İkisi birlikte "tekrar garantisi bu üretimde tuttu mu" sorusunu
+        # cevaplıyor; tek başına sayaç, gevşemeyi başarı gibi gösterirdi.
+        "dislanan_tekrar": dropped_repeats,
+        "tekrar_suzgeci_gevsedi": exclusion_relaxed,
         "tanidik": familiar,
         "tanidik_orani": round(familiar / len(items), 3) if items else 0.0,
         "tanidik_sanatci": familiar_artist,

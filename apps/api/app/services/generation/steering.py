@@ -1,0 +1,147 @@
+"""Yeniden üretme varyantlarının motor kolları (spec 2026-08-29).
+
+Saf: ağ yok, DB yok — `taste_profile.py` ve `llm_artists.py` ile aynı ilke.
+
+**Bu modülün var oluş sebebi bir ölçüm.** Farklı promptların örtüşen sanatçı
+kümeleri ürettiği ölçüldü (hafıza: prompt ağırlığı bulgusu). Yani "daha karanlık"
+düğmesini yalnızca isteme bir cümle ekleyerek uygulasaydık, kullanıcı 1 kredi
+ödeyip neredeyse aynı listeyi geri alırdı. Varyantın bir şey değiştirdiğini
+garanti eden şey istem değil, buradaki kollar.
+
+İki eksen bilinçli olarak FARKLI güçte (spec §3):
+
+- **Tanıdıklık** (`familiar`/`discovery`): motorda gerçek kollar var —
+  `familiar_artists` pass 1'in çapa tavanı, `max_known_ratio` kota merdiveninin
+  `max_known` basamağı. Deterministik; LLM'in itaatine güvenilmiyor.
+- **Ruh hâli** (`energetic`/`darker`): ölçülebilir hiçbir veri YOK. Spotify'ın
+  `energy`/`tempo`/`valence` uçları kapalı (MVP §8.3) ve canlı `llm_v2` yolu
+  sanatçı etiketlerine hiç bakmıyor. Bu iki varyant yalnızca istem
+  yönlendirmesidir ve tanıdıklık kollarına DOKUNMAZ — oynatmak, kullanıcıya
+  "daha enerjik" deyip aslında "daha tanıdık" bir liste vermek olurdu.
+
+Her iki eksenin ortak sert garantisi `excluded_songs`: kaynak listenin şarkıları
+havuzdan düşer, yani liste LLM ne yaparsa yapsın değişmek zorunda.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+
+from app.schemas.generation import PlaylistItem, RetryVariant
+from app.services.catalog.matching import name_key
+
+__all__ = ["DEFAULT", "RetryVariant", "Steering", "excluded_song_keys", "for_variant"]
+
+# Motor sabitleri (`llm_artists.MAX_FAMILIAR_ARTISTS`, `llm_pipeline_v2.
+# MAX_KNOWN_RATIO`) buraya IMPORT EDİLMİYOR, değişmez olarak tekrarlanıyor: iki
+# modül de bu modülden `Steering` alacak, import etmek döngü kurardı. Kaymayı
+# `test_default_bugunku_motor_sabitleriyle_ayni` yakalıyor — sabitlerden biri
+# oynarsa test kırmızıya döner ve buradaki değer de güncellenir.
+_DEFAULT_FAMILIAR_ARTISTS = 3
+_DEFAULT_KNOWN_RATIO = 0.35
+
+
+@dataclass(frozen=True)
+class Steering:
+    """Bir üretim turunun varyant ayarları.
+
+    Donuk: `DEFAULT` modül seviyesinde paylaşılan tek bir nesne, mutasyon bir
+    isteğin ayarını diğerine sızdırırdı.
+    """
+
+    # Pass 1'in "profilde geçen sanatçılardan en fazla kaçını seçebilirsin" tavanı.
+    familiar_artists: int
+    # Kota merdiveninin tanıdık parça tavanı (hedef uzunluğun oranı).
+    max_known_ratio: float
+    # İki LLM pass'ine de giren yönlendirme. Boş = yönlendirme yok.
+    directive: str
+    # Havuzdan düşürülecek şarkı anahtarları (`name_key`).
+    excluded_songs: frozenset[str]
+
+    def with_excluded(self, songs: frozenset[str]) -> Steering:
+        return replace(self, excluded_songs=songs)
+
+
+# Bugünkü motor davranışının birebir aynısı. Normal üretim yolu bu nesneyle
+# çalışıyor, yani varyant kodu eklenmesi o yolu YAPI GEREĞİ değiştirmiyor
+# (test: test_default_bugunku_motor_sabitleriyle_ayni).
+DEFAULT = Steering(
+    familiar_artists=_DEFAULT_FAMILIAR_ARTISTS,
+    max_known_ratio=_DEFAULT_KNOWN_RATIO,
+    directive="",
+    excluded_songs=frozenset(),
+)
+
+
+# Tanıdık: çapa tavanı 3 -> 8 ve tanıdık parça tavanı %35 -> %70. İkisi birlikte
+# gerekli — yalnızca çapa sayısını artırmak, kota merdiveni %35'te tuttuğu için
+# listeye yansımazdı.
+_FAMILIAR = Steering(
+    familiar_artists=8,
+    max_known_ratio=0.70,
+    directive=(
+        "Bu, kullanıcının az önce aldığı listenin DAHA TANIDIK bir yeniden "
+        "yorumu. Onun zaten sevdiği bölgede kal: profilindeki sanatçılara ve "
+        "onların yakın komşularına yaslan, uzak keşifleri bu turda bırak."
+    ),
+    excluded_songs=frozenset(),
+)
+
+# Keşif: çapa tamamen kapalı (0) ve tanıdık tavanı %10'a iniyor. "Hiç
+# duymadıkların" iddiasının karşılığı bu; %35'lik varsayılan tavanla listenin
+# üçte biri tanıdık kalabilirdi.
+_DISCOVERY = Steering(
+    familiar_artists=0,
+    max_known_ratio=0.10,
+    directive=(
+        "Bu, kullanıcının az önce aldığı listenin DAHA KEŞİF ODAKLI bir yeniden "
+        "yorumu. Profilinde geçen sanatçıların hiçbirini seçme; onun zevkini "
+        "anlamak için kullan ama listeyi hiç dinlemediği adlardan kur."
+    ),
+    excluded_songs=frozenset(),
+)
+
+# Ruh hâli ekseni: tanıdıklık kolları DEFAULT'ta bırakılıyor (modül notu).
+_ENERGETIC = Steering(
+    familiar_artists=_DEFAULT_FAMILIAR_ARTISTS,
+    max_known_ratio=_DEFAULT_KNOWN_RATIO,
+    directive=(
+        "Bu, kullanıcının az önce aldığı listenin DAHA ENERJİK bir yeniden "
+        "yorumu. Aynı isteğin daha canlı, temposu ve sürükleyiciliği yüksek "
+        "tarafını seç; durgun ve ağır parçalardan uzak dur."
+    ),
+    excluded_songs=frozenset(),
+)
+
+_DARKER = Steering(
+    familiar_artists=_DEFAULT_FAMILIAR_ARTISTS,
+    max_known_ratio=_DEFAULT_KNOWN_RATIO,
+    directive=(
+        "Bu, kullanıcının az önce aldığı listenin DAHA KARANLIK bir yeniden "
+        "yorumu. Aynı isteğin daha loş, ağır ve gölgeli tarafını seç; parlak ve "
+        "neşeli tonlardan uzak dur."
+    ),
+    excluded_songs=frozenset(),
+)
+
+_BY_VARIANT = {
+    RetryVariant.familiar: _FAMILIAR,
+    RetryVariant.discovery: _DISCOVERY,
+    RetryVariant.energetic: _ENERGETIC,
+    RetryVariant.darker: _DARKER,
+}
+
+
+def for_variant(variant: RetryVariant) -> Steering:
+    return _BY_VARIANT[variant]
+
+
+def excluded_song_keys(items: Iterable[PlaylistItem]) -> frozenset[str]:
+    """Kaynak listenin şarkı anahtarları.
+
+    `provider_track_id` DEĞİL `name_key`: kimlik üzerinden süzmek "Night Shift"i
+    düşürüp "Night Shift - Live"ın geri gelmesine izin verirdi — kullanıcı için
+    bu aynı şarkıdır (spec §3.3). `name_key` sürüm eklerini atıyor.
+    """
+    return frozenset(name_key(item.artist_name, item.track_name) for item in items)

@@ -37,7 +37,13 @@ from app.models import (
 from app.repositories.protocols import AccountRow, LedgerEntry
 from app.schemas.credits import Bucket
 from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
-from app.schemas.generation import Generation, GenerationStatus, Playlist, PlaylistItem
+from app.schemas.generation import (
+    Generation,
+    GenerationStatus,
+    Playlist,
+    PlaylistItem,
+    RetryVariant,
+)
 from app.schemas.integration import ProviderConnection
 from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
@@ -103,6 +109,10 @@ def _to_schema(row: GenerationRequest) -> Generation:
         # değişkenlik olmadığı için gereksiz; sabit `False` bellek içi deponun
         # döndürdüğüyle aynı (bkz. tests/test_repositories.py davranış eşitliği testi).
         is_stub=False,
+        retry_of=str(row.retry_of_id) if row.retry_of_id is not None else None,
+        retry_variant=(
+            RetryVariant(row.retry_variant) if row.retry_variant is not None else None
+        ),
     )
 
 
@@ -150,6 +160,14 @@ class SqlGenerationRepository:
             parsed_intent_json=(
                 generation.parsed_intent.model_dump(mode="json")
                 if generation.parsed_intent is not None
+                else None
+            ),
+            retry_of_id=(
+                _to_uuid(generation.retry_of) if generation.retry_of is not None else None
+            ),
+            retry_variant=(
+                generation.retry_variant.value
+                if generation.retry_variant is not None
                 else None
             ),
         )

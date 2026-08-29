@@ -14,7 +14,9 @@ from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
+from app.services.catalog.matching import name_key
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
+from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
 from app.services.generation.taste_profile import TasteProfile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.usage import LlmUsage
@@ -55,9 +57,11 @@ class FakePicker:
             usage=LlmUsage(prompt_tokens=1000, completion_tokens=150),
         )
         self.requested_count: int | None = None
+        self.steering = None
 
-    async def pick(self, prompt, profile, *, count):
+    async def pick(self, prompt, profile, *, count, steering=DEFAULT):
         self.requested_count = count
+        self.steering = steering
         return self._pick
 
 
@@ -76,10 +80,12 @@ class FakeCurator:
         self._selection = selection
         self.rows: list[CandidateRow] = []
         self.plan: str | None = None
+        self.steering = None
 
-    async def curate(self, prompt, plan, rows, *, count):
+    async def curate(self, prompt, plan, rows, *, count, steering=DEFAULT):
         self.rows = rows
         self.plan = plan
+        self.steering = steering
         if self._selection is None:
             return CurationResult()
         return CurationResult(
@@ -560,3 +566,186 @@ async def test_thin_pick_without_filtering_stays_quiet(caplog) -> None:
         )
 
     assert not any("alt sınır" in message for message in caplog.messages)
+
+
+# --- Yeniden üretme yönlendirmesi (spec 2026-08-29 §3) -----------------------
+#
+# Bu blok varyantların hatta GERÇEKTEN bir şey değiştirdiğini gösteriyor. İstem
+# metnini sınamıyor: ölçüm, farklı promptların örtüşen sanatçılar ürettiğini
+# söylüyor (prompt ağırlığı bulgusu), yani istem tek başına bir garanti değil.
+
+
+async def test_dislanan_sarkilar_havuzdan_dusuyor() -> None:
+    """Yeniden üretimin tek SERT garantisi: kaynak listenin şarkıları geri gelmez."""
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 4, "B": 4})
+    curator = FakeCurator(None)  # kürator düştü: havuz sırası listenin kendisi
+
+    steering = DEFAULT.with_excluded(frozenset({name_key("A", "A 0"), name_key("A", "A 1")}))
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=4, steering=steering
+    )
+
+    assert "A 0" not in {i.track_name for i in result.playlist_items}
+    assert "A 1" not in {i.track_name for i in result.playlist_items}
+    assert result.metadata["tekrar_suzgeci_gevsedi"] is False
+    assert result.metadata["dislanan_tekrar"] == 2
+
+
+async def test_dislama_surum_ekini_yok_sayiyor() -> None:
+    """"Night Shift" düşürüldüyse "Night Shift - Live" de düşmeli.
+
+    `provider_id` üzerinden süzmek bunu kaçırırdı: `catalog/dedup.py` canlı sürümü
+    bilinçli olarak AYRI bir aday tutuyor.
+    """
+    picker = FakePicker(["A"])
+    catalog = FakeCatalog(
+        {
+            "A": [
+                _track("A0", "Night Shift", "A", album="alb 1"),
+                _track("A1", "Night Shift - Live", "A", album="alb 2"),
+                _track("A2", "Baska", "A", album="alb 3"),
+            ]
+        }
+    )
+    curator = FakeCurator(None)
+
+    steering = DEFAULT.with_excluded(frozenset({name_key("A", "Night Shift")}))
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1, steering=steering
+    )
+
+    assert [i.track_name for i in result.playlist_items] == ["Baska"]
+
+
+async def test_dislama_havuzu_acliga_dusurecekse_gevsiyor(caplog) -> None:
+    """Kota merdiveniyle aynı ilke: kısıt gevşeyebilir ama SESSİZCE gevşeyemez.
+
+    Kullanıcı krediyi harcadı; "hepsini dışladım, liste kuramadım" ona anlamlı bir
+    hata değil. Kısa liste vermek yerine tekrar süzgeci kalkıyor ve bu görünür.
+    """
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 3})
+    curator = FakeCurator(None)
+
+    # Havuzdaki üç parçanın hepsi dışlanıyor: süzgeç uygulanırsa havuz boşalır.
+    steering = DEFAULT.with_excluded(
+        frozenset({name_key("A", f"A {i}") for i in range(3)})
+    )
+    with caplog.at_level(logging.WARNING):
+        result = await run_llm_pipeline_v2(
+            picker, catalog, curator, prompt="p", profile=_profile(), target=3, steering=steering
+        )
+
+    assert len(result.playlist_items) == 3
+    assert result.metadata["tekrar_suzgeci_gevsedi"] is True
+    assert any("tekrar süzgeci" in message for message in caplog.messages)
+
+
+async def test_dislama_hedefi_karsilayabiliyorsa_gevsemiyor() -> None:
+    """Gevşeme eşiği hedef uzunluk: tam yetecek kadar taze parça varsa süzgeç kalır."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 4})
+    curator = FakeCurator(None)
+
+    steering = DEFAULT.with_excluded(frozenset({name_key("A", "A 0")}))
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=3, steering=steering
+    )
+
+    assert result.metadata["tekrar_suzgeci_gevsedi"] is False
+    assert "A 0" not in {i.track_name for i in result.playlist_items}
+
+
+async def test_kesif_varyanti_tanidik_tavanini_gercekten_sikistiriyor() -> None:
+    """`max_known_ratio` deterministik kol: LLM'e sorulmuyor, merdivende uygulanıyor.
+
+    Varsayılan tavan (%35 * 4 = 1) ile keşif tavanı (%10 * 4 = 0) farklı listeler
+    üretmeli — aksi hâlde "daha keşif odaklı" düğmesi bir iddia, bir davranış değil.
+    """
+    # Tanıdık olmayan sanatçı sayısı BİLEREK bol: `MAX_PER_ARTIST=2` altında iki
+    # sanatçı 4 parçalık hedefi dolduramaz ve merdiven tanıdık tavanına hiç
+    # gelmeden gevşerdi — test o zaman kolu değil kotayı ölçerdi.
+    picker = FakePicker(["A", "B", "C", "D"])
+    catalog = _catalog_for({"A": 4, "B": 2, "C": 2, "D": 2})
+    known = KnownSet(track_ids=frozenset({"A0", "A1", "A2", "A3"}))
+    # Kürator dört tanıdık parçanın hepsini istiyor.
+    curator = FakeCurator(["c01", "c02", "c03", "c04"])
+
+    kesif = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        curator,
+        prompt="p",
+        profile=_profile(known),
+        target=4,
+        steering=for_variant(RetryVariant.discovery),
+    )
+
+    assert kesif.metadata["tanidik"] == 0
+    assert kesif.metadata["tanidik_tavani_gevsedi"] is False
+
+    # Aynı kurgu varsayılan tavanla tanıdık parça GEÇİRİYOR: fark kolun kendisinden
+    # geliyor, kurgunun bir yan etkisinden değil.
+    varsayilan = await run_llm_pipeline_v2(
+        FakePicker(["A", "B", "C", "D"]),
+        catalog,
+        FakeCurator(["c01", "c02", "c03", "c04"]),
+        prompt="p",
+        profile=_profile(known),
+        target=4,
+    )
+    assert int(varsayilan.metadata["tanidik"]) > 0  # type: ignore[call-overload]
+
+
+async def test_tanidik_varyanti_tavani_gevsetiyor() -> None:
+    picker = FakePicker(["A", "B"])
+    catalog = _catalog_for({"A": 4, "B": 4})
+    known = KnownSet(track_ids=frozenset({"A0", "A1", "A2", "A3"}))
+    curator = FakeCurator(["c01", "c02", "c03", "c04"])
+
+    tanidik = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        curator,
+        prompt="p",
+        profile=_profile(known),
+        target=4,
+        steering=for_variant(RetryVariant.familiar),
+    )
+
+    # %70 * 4 = 2; varsayılan %35 tavanı 1'de kesiyordu.
+    assert int(tanidik.metadata["tanidik"]) >= 2  # type: ignore[call-overload]
+
+
+async def test_yonlendirme_iki_llm_passine_de_ulasiyor() -> None:
+    """Ruh hâli ekseninin TEK yolu bu: kol yok, istem var (spec §3.2).
+
+    Yalnızca pass 1'e vermek yetmez — pass 2 havuzdan hangi parçanın seçileceğine
+    karar veriyor ve enerji/karanlık asıl orada görünür hâle geliyor.
+    """
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    steering = for_variant(RetryVariant.darker)
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1, steering=steering
+    )
+
+    assert picker.steering is steering
+    assert curator.steering is steering
+
+
+async def test_yonlendirmesiz_cagri_varsayilani_gonderiyor() -> None:
+    """Normal üretim yolu değişmedi: `steering` verilmezse DEFAULT gidiyor."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    assert picker.steering == DEFAULT
+    assert curator.steering == DEFAULT

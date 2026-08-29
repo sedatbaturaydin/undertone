@@ -351,6 +351,22 @@ def _fresh_generation_limiter() -> None:
     generations_module._limiter = SlidingWindowLimiter(limit=5, window_seconds=60.0)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_artist_track_cache() -> None:
+    """Sanatçı parça cache'i de süreç ömürlü (`dependencies._artist_track_cache`).
+
+    `_fresh_generation_limiter` ile AYNI sınıf hata: sıfırlanmazsa bir testin
+    katalog sahtesinden gelen parçalar başka bir testin havuzuna sızıyor ve
+    kırılan test sıraya bağlı oluyor. 2026-08-29'da yeniden üretme testleri
+    eklenince canlı olarak görüldü — o zamana kadar bütün V2 testleri aynı
+    katalog sahtesini kullandığı için sızıntı görünmüyordu.
+    """
+    from app.api import dependencies
+    from app.services.generation.catalog_pool import ArtistTrackCache
+
+    dependencies._artist_track_cache = ArtistTrackCache()
+
+
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 
