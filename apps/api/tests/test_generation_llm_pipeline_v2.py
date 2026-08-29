@@ -14,7 +14,7 @@ import pytest
 from app.services.catalog.matching import name_key
 from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
-from app.services.generation.llm_artists import ArtistPick, PickedArtist
+from app.services.generation.llm_artists import ArtistPick, ArtistTier, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_pipeline_v2 import MAX_PER_ARTIST, run_llm_pipeline_v2
 from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
@@ -37,7 +37,14 @@ def _profile(
     )
 
 
-def _track(pid: str, name: str, artist: str, *, album: str = "Bir Album") -> ProviderTrack:
+def _track(
+    pid: str,
+    name: str,
+    artist: str,
+    *,
+    album: str = "Bir Album",
+    release_date: str | None = None,
+) -> ProviderTrack:
     return ProviderTrack(
         provider_id=pid,
         name=name,
@@ -47,6 +54,7 @@ def _track(pid: str, name: str, artist: str, *, album: str = "Bir Album") -> Pro
         album_type="album",
         duration_ms=200_000,
         album_image_url=f"https://i/{pid}",
+        release_date=release_date,
     )
 
 
@@ -83,7 +91,7 @@ class FakeCurator:
         self.plan: str | None = None
         self.steering = None
 
-    async def curate(self, prompt, plan, rows, *, count, steering=DEFAULT, artist_reasons=None):
+    async def curate(self, prompt, plan, rows, *, count, steering=DEFAULT, artist_guidance=None):
         self.rows = rows
         self.plan = plan
         self.steering = steering
@@ -1080,3 +1088,138 @@ async def test_denetimin_koydugu_parca_kotalardan_geciyor() -> None:
 
     a_sayisi = sum(1 for i in result.playlist_items if i.artist_name == "A")
     assert a_sayisi <= MAX_PER_ARTIST
+
+
+async def test_release_year_reaches_the_curator() -> None:
+    """Yıl havuzdan küratöre taşınmalı: `release_date` Spotify aramasında zaten
+    vardı, eksik olan onu aday satırına koymaktı."""
+    curator = FakeCurator(["c01"])
+
+    await run_llm_pipeline_v2(
+        FakePicker(["A"]),
+        FakeCatalog({"A": [_track("a1", "At Home", "A", release_date="2019-06-07")]}),
+        curator,
+        prompt="p",
+        profile=_profile(),
+        target=1,
+    )
+
+    assert curator.rows[0].year == "2019"
+
+
+async def test_missing_release_date_leaves_year_empty() -> None:
+    """`albums/{id}/tracks` yolundan gelen parçalarda `release_date` boş kalıyor
+    (bilinen sınır). O durumda satır yılsız kalmalı, uydurulmamalı."""
+    curator = FakeCurator(["c01"])
+
+    await run_llm_pipeline_v2(
+        FakePicker(["A"]),
+        FakeCatalog({"A": [_track("a1", "At Home", "A")]}),
+        curator,
+        prompt="p",
+        profile=_profile(),
+        target=1,
+    )
+
+    assert curator.rows[0].year is None
+
+
+async def test_malformed_release_date_is_dropped() -> None:
+    """Sağlayıcı 'YYYY', 'YYYY-MM' veya 'YYYY-MM-DD' döndürüyor; bunun dışındaki
+    bir şey modele olgu diye gitmemeli."""
+    curator = FakeCurator(["c01"])
+
+    await run_llm_pipeline_v2(
+        FakePicker(["A"]),
+        FakeCatalog({"A": [_track("a1", "At Home", "A", release_date="bilinmiyor")]}),
+        curator,
+        prompt="p",
+        profile=_profile(),
+        target=1,
+    )
+
+    assert curator.rows[0].year is None
+
+
+async def test_metadata_breaks_catalog_success_down_by_tier() -> None:
+    """Katalog kaybı kademeye göre ölçülmeli: çapa çözülemezse liste kullanıcıya
+    olan bağını kaybeder, keşif çözülemezse listenin gövdesi zayıflar. Tek bir
+    "kaçı döndü" sayacı ikisini ayırt etmiyor."""
+    picker = FakePicker([])
+    picker._pick = ArtistPick(
+        artists=[
+            PickedArtist(name="A", tier=ArtistTier.anchor),
+            PickedArtist(name="B", tier=ArtistTier.anchor),
+            PickedArtist(name="C", tier=ArtistTier.discovery),
+        ],
+        plan="yol",
+        usage=LlmUsage(),
+    )
+    catalog = FakeCatalog(
+        {
+            "A": [_track("a1", "A1", "A")],
+            "B": [],
+            "C": [_track("c1", "C1", "C")],
+        }
+    )
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, FakeCurator(["c01"]), prompt="p", profile=_profile(), target=1
+    )
+
+    assert result.metadata["capa_sayisi"] == 2
+    assert result.metadata["kesif_sayisi"] == 1
+    assert result.metadata["capa_katalog_basarili"] == 1
+    assert result.metadata["kesif_katalog_basarili"] == 1
+
+
+async def test_tier_counts_reflect_the_anchor_budget_filter() -> None:
+    """Sayaçlar havuza GERÇEKTEN giden listeden alınmalı: çapa süzgeci ve kaçınma
+    süzgeci pass 1'in çıktısını inceltiyor, ham sayıyı loglamak kırılımı yalan
+    yapardı."""
+    picker = FakePicker([])
+    picker._pick = ArtistPick(
+        artists=[
+            PickedArtist(name="Ethel Cain", tier=ArtistTier.anchor),
+            PickedArtist(name="C", tier=ArtistTier.discovery),
+        ],
+        plan="yol",
+        usage=LlmUsage(),
+    )
+    catalog = FakeCatalog({"C": [_track("c1", "C1", "C")]})
+
+    result = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        FakeCurator(["c01"]),
+        prompt="p",
+        profile=_profile(avoided=["Ethel Cain"]),
+        target=1,
+    )
+
+    assert result.metadata["capa_sayisi"] == 0
+    assert result.metadata["kesif_sayisi"] == 1
+
+
+async def test_audit_verdict_counts_reach_metadata() -> None:
+    """Sıfır düşme iki farklı şey demek olabiliyordu: denetim hiç koşmadı, ya da
+    koştu ve her şeyi yerinde buldu. Üç sayaç ikisini ayırıyor."""
+    from app.services.generation.llm_audit import AuditResult
+
+    class _Auditor:
+        async def audit(self, prompt, plan, selected, alternatives, *, steering=DEFAULT):
+            return AuditResult(drops=[], strong_fit=2, acceptable=1, breaks=0)
+
+    result = await run_llm_pipeline_v2(
+        FakePicker(["A"]),
+        _catalog_for({"A": 3}),
+        FakeCurator(["c01", "c02", "c03"]),
+        prompt="p",
+        profile=_profile(),
+        target=3,
+        auditor=_Auditor(),
+    )
+
+    assert result.metadata["denetim_saglam"] == 2
+    assert result.metadata["denetim_kabul"] == 1
+    assert result.metadata["denetim_kirik"] == 0

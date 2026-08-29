@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.llm_artists import (
     TARGET_ARTISTS,
+    ArtistTier,
     artist_json_schema,
     build_artist_messages,
     to_artist_pick,
@@ -88,6 +89,15 @@ def test_system_prompt_caps_familiar_artists() -> None:
     assert "not a quota" in system
 
 
+def test_system_prompt_asks_for_seek_and_avoid() -> None:
+    """Pozitif yön kadar NEGATİF yönlendirme de gerekli: bir sanatçı aynı anda
+    hem prompta çok uygun hem de promptu bozan şarkılara sahip olabilir."""
+    system = _system()
+
+    assert "seek" in system
+    assert "avoid" in system
+
+
 def test_schema_is_strict_and_wants_names_only() -> None:
     schema = artist_json_schema()
 
@@ -97,14 +107,26 @@ def test_schema_is_strict_and_wants_names_only() -> None:
     # her turda birine savruluyordu (üç tur ölçüldü).
     assert set(props) == {"anchors", "discoveries", "plan"}
     for alan in ("anchors", "discoveries"):
-        assert props[alan]["items"]["properties"]["name"]["type"] == "string"
-        assert props[alan]["items"]["properties"]["reason"]["type"] == "string"
+        item = props[alan]["items"]
+        assert item["properties"]["name"]["type"] == "string"
+        # `reason` tek yönlüydü: küratöre yalnızca "bu sanatçı neden uygun"
+        # diyordu. `avoid` ikinci soruyu cevaplıyor -- "bu sanatçının hangi
+        # tarafını SEÇMEMELİYİM". Duruş sanatçıda değil şarkıda yaşıyor ve aynı
+        # sanatçının isteği bozan parçası da var.
+        assert item["properties"]["seek"]["type"] == "array"
+        assert item["properties"]["avoid"]["type"] == "array"
+        assert item["properties"]["seek"]["items"]["type"] == "string"
+        assert set(item["required"]) == {"name", "seek", "avoid"}
 
 
 def test_parses_well_formed_response() -> None:
     raw = {
-        "anchors": [{"name": "Slow Pulp", "reason": "sert gitar"}],
-        "discoveries": [{"name": "Snail Mail", "reason": "umursamaz vokal"}],
+        "anchors": [
+            {"name": "Slow Pulp", "seek": ["sert gitar"], "avoid": ["yumusak"]}
+        ],
+        "discoveries": [
+            {"name": "Snail Mail", "seek": ["umursamaz vokal"], "avoid": []}
+        ],
         "plan": "hazy",
     }
 
@@ -113,8 +135,37 @@ def test_parses_well_formed_response() -> None:
     # Çapalar ÖNDE: havuz sırası küratör düştüğünde listenin kendisi oluyor,
     # o durumda kullanıcının tanıdığı adların öne gelmesi doğru.
     assert [a.name for a in pick.artists] == ["Slow Pulp", "Snail Mail"]
-    assert pick.artists[0].reason == "sert gitar"
+    assert pick.artists[0].guidance.seek == ["sert gitar"]
+    assert pick.artists[0].guidance.avoid == ["yumusak"]
     assert pick.plan == "hazy"
+
+
+def test_guidance_entries_are_trimmed_and_blanks_dropped() -> None:
+    """Boş ifade küratöre giden satırı kirletir: `seek: hazy, , ` gibi bir
+    satır bilgi taşımıyor ama token harcıyor."""
+    raw = {
+        "anchors": [],
+        "discoveries": [
+            {"name": "Alvvays", "seek": ["  hazy  ", "", "   "], "avoid": ["x", 3]}
+        ],
+        "plan": "",
+    }
+
+    guidance = to_artist_pick(raw).artists[0].guidance
+
+    assert guidance.seek == ["hazy"]
+    assert guidance.avoid == ["x"]
+
+
+def test_missing_guidance_fields_yield_empty_lists() -> None:
+    """Bozuk öğe turu düşürmez (`_parse_artists` ilkesi): sanatçı adı sağlamsa
+    yönlendirme olmadan da havuza girer."""
+    raw = {"anchors": [], "discoveries": [{"name": "Big Thief"}], "plan": ""}
+
+    guidance = to_artist_pick(raw).artists[0].guidance
+
+    assert guidance.seek == []
+    assert guidance.avoid == []
 
 
 def test_deduplicates_artists_case_insensitively() -> None:
@@ -122,8 +173,8 @@ def test_deduplicates_artists_case_insensitively() -> None:
     # Tekilleştirme İKİ LİSTE ARASINDA da çalışmalı: aynı ad iki kez gelirse
     # havuz kurulurken iki kez aranırdı.
     raw = {
-        "anchors": [{"name": "Slow Pulp", "reason": ""}],
-        "discoveries": [{"name": "slow pulp", "reason": ""}],
+        "anchors": [{"name": "Slow Pulp", "seek": [], "avoid": []}],
+        "discoveries": [{"name": "slow pulp", "seek": [], "avoid": []}],
         "plan": "",
     }
 
@@ -133,7 +184,7 @@ def test_deduplicates_artists_case_insensitively() -> None:
 def test_drops_blank_and_malformed_entries() -> None:
     raw = {
         "anchors": [{"name": ""}, {"name": "  "}, "hayir"],
-        "discoveries": [{"yok": 1}, {"name": "Alvvays", "reason": ""}],
+        "discoveries": [{"yok": 1}, {"name": "Alvvays", "seek": [], "avoid": []}],
         "plan": "x",
     }
 
@@ -149,7 +200,7 @@ def test_malformed_payload_yields_empty_pick() -> None:
 def test_strips_surrounding_whitespace() -> None:
     raw = {
         "anchors": [],
-        "discoveries": [{"name": "  Big Thief ", "reason": "  "}],
+        "discoveries": [{"name": "  Big Thief ", "seek": [], "avoid": []}],
         "plan": "  yol  ",
     }
 
@@ -157,3 +208,35 @@ def test_strips_surrounding_whitespace() -> None:
 
     assert pick.artists[0].name == "Big Thief"
     assert pick.plan == "yol"
+
+
+def test_tier_records_which_list_the_artist_came_from() -> None:
+    """İki liste tek sıralı listede birleşiyor ve kademe ETİKETİ kayboluyordu.
+    Kademe olmadan "çapaların kaçı katalogda bulundu" ölçülemiyor — oysa çapa
+    kaybı ile keşif kaybı farklı işler."""
+    raw = {
+        "anchors": [{"name": "Slow Pulp", "seek": [], "avoid": []}],
+        "discoveries": [{"name": "Snail Mail", "seek": [], "avoid": []}],
+        "plan": "",
+    }
+
+    pick = to_artist_pick(raw)
+
+    assert pick.artists[0].tier is ArtistTier.anchor
+    assert pick.artists[1].tier is ArtistTier.discovery
+
+
+def test_duplicate_across_lists_keeps_the_anchor_tier() -> None:
+    """Aynı ad iki listede birden gelirse çapa kazanır: tekilleştirme çapaları
+    ÖNDE tuttuğu için ilk görülen o, ve kullanıcının profilinde geçmesi daha
+    güçlü bir olgu."""
+    raw = {
+        "anchors": [{"name": "Slow Pulp", "seek": [], "avoid": []}],
+        "discoveries": [{"name": "slow pulp", "seek": [], "avoid": []}],
+        "plan": "",
+    }
+
+    artists = to_artist_pick(raw).artists
+
+    assert len(artists) == 1
+    assert artists[0].tier is ArtistTier.anchor

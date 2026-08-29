@@ -34,6 +34,7 @@ import httpx
 
 from app.schemas.intent import PromptIntent
 from app.services.generation.llm_artists import (
+    ArtistGuidance,
     ArtistPick,
     artist_json_schema,
     build_artist_messages,
@@ -500,13 +501,13 @@ class OpenAICurator:
         rows: list[CandidateRow],
         count: int,
         steering: Steering,
-        artist_reasons: dict[str, str] | None,
+        artist_guidance: dict[str, ArtistGuidance] | None,
     ) -> dict:
         return {
             "model": self._model,
             "messages": build_curator_messages(
                 prompt, plan, rows, count=count, steering=steering,
-                artist_reasons=artist_reasons,
+                artist_guidance=artist_guidance,
             ),
             "response_format": {
                 "type": "json_schema",
@@ -522,7 +523,7 @@ class OpenAICurator:
         *,
         count: int,
         steering: Steering = DEFAULT,
-        artist_reasons: dict[str, str] | None = None,
+        artist_guidance: dict[str, ArtistGuidance] | None = None,
     ) -> CurationResult:
         if not rows:
             return CurationResult()
@@ -532,7 +533,7 @@ class OpenAICurator:
                 lambda: _build_client(
                     self._api_key, self._prefer_ipv4, self._transport, CURATOR_TIMEOUT_SECONDS
                 ),
-                self._body(prompt, plan, rows, count, steering, artist_reasons),
+                self._body(prompt, plan, rows, count, steering, artist_guidance),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
         except (
@@ -636,9 +637,13 @@ class OpenAIAuditor:
         )
         usage = payload.get("usage") or {}
         logger.info(
-            "llm duruş denetimi: model=%s seçili=%d düşen=%d girdi=%s çıktı=%s süre=%.1fsn",
+            "llm duruş denetimi: model=%s seçili=%d sağlam=%d kabul=%d kırık=%d "
+            "düşen=%d girdi=%s çıktı=%s süre=%.1fsn",
             self._model,
             len(selected),
+            result.strong_fit,
+            result.acceptable,
+            result.breaks,
             len(result.drops),
             usage.get("prompt_tokens"),
             usage.get("completion_tokens"),

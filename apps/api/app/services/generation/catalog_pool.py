@@ -136,6 +136,12 @@ class PoolTrack:
 class Pool:
     tracks: list[PoolTrack]
     metadata: dict[str, object]
+    # Katalogta EN AZ BİR parça döndüren sanatçıların casefold adları.
+    # `metadata["sanatci_dondu"]` toplamı veriyor, bu küme kimlerin döndüğünü:
+    # çağıran kademe kırılımını (çapa/keşif) ancak adlarla hesaplayabiliyor.
+    # Metadata sözlüğüne konmuyor — o sözlük üretim kaydına yazılıyor ve
+    # sanatçı listesi orada teşhis değil gürültü olurdu.
+    resolved: frozenset[str] = frozenset()
 
 
 def _matches_artist(track: ProviderTrack, wanted: str) -> bool:
@@ -171,6 +177,7 @@ async def build_pool(
     if not artists:
         return Pool(
             tracks=[],
+            resolved=frozenset(),
             metadata={
                 "sanatci_istenen": 0,
                 "sanatci_dondu": 0,
@@ -234,13 +241,15 @@ async def build_pool(
 
     collected: dict[str, ProviderTrack] = {}
     failures: dict[str, int] = {}
+    resolved: set[str] = set()
     returned = 0
-    for tracks in results:
+    for name, tracks in zip(artists, results, strict=True):
         if isinstance(tracks, str):
             failures[tracks] = failures.get(tracks, 0) + 1
             continue
         if tracks:
             returned += 1
+            resolved.add(name.casefold())
         for track in tracks:
             # Birinci kademe: birebir aynı Spotify kaydı.
             collected.setdefault(track.provider_id, track)
@@ -265,6 +274,7 @@ async def build_pool(
 
     return Pool(
         tracks=pool,
+        resolved=frozenset(resolved),
         metadata={
             "sanatci_istenen": len(artists),
             "sanatci_dondu": returned,

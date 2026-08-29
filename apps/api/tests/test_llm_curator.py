@@ -6,6 +6,7 @@ olmayan kimlik atılıyor.
 
 from __future__ import annotations
 
+from app.services.generation.llm_artists import ArtistGuidance
 from app.services.generation.llm_curator import (
     CandidateRow,
     build_curator_messages,
@@ -115,3 +116,105 @@ def test_malformed_payload_yields_empty_selection() -> None:
     assert to_selection({}, allowed={"c01"}) == []
     assert to_selection({"selected": "hayir"}, allowed={"c01"}) == []
     assert to_selection({"selected": [1, None, {}]}, allowed={"c01"}) == []
+
+
+def _body(**kw) -> str:
+    rows = kw.pop("rows", None) or [_row("c01", "At Home", "Slow Pulp")]
+    kw.setdefault("count", 25)
+    messages = build_curator_messages("sisli", kw.pop("plan", ""), rows, **kw)
+    return " ".join(str(m["content"]) for m in messages)
+
+
+def test_messages_carry_artist_seek_and_avoid() -> None:
+    """Küratörün istemi duruşu bir SÜZGEÇ olarak kullanmasını istiyor ("uymayan
+    sanatçıyı tamamen atla"). Neyi eleyeceğini söylemeden süzgeç uygulatmak,
+    modelden bilmediği bir kararı istemek olurdu."""
+    body = _body(
+        artist_guidance={
+            "Slow Pulp": ArtistGuidance(
+                seek=["hazy", "restrained"], avoid=["anthemic", "bright"]
+            )
+        }
+    )
+
+    assert "Slow Pulp" in body
+    assert "seek: hazy, restrained" in body
+    assert "avoid: anthemic, bright" in body
+
+
+def test_guidance_line_omits_empty_avoid() -> None:
+    """`avoid` boş kalabilir ("bu sanatçının yanlış tarafı yok"); boş bir
+    `avoid:` etiketi basmak token harcar ve modele anlamsız bir alan gösterir."""
+    body = _body(
+        artist_guidance={"Slow Pulp": ArtistGuidance(seek=["hazy"], avoid=[])}
+    )
+
+    assert "seek: hazy" in body
+    assert "avoid:" not in body
+
+
+def test_guidance_block_absent_when_no_guidance() -> None:
+    assert "Artist guidance" not in _body()
+
+
+def test_system_prompt_tells_curator_to_use_avoid() -> None:
+    system = str(
+        build_curator_messages("p", "", [_row("c01", "t", "a")], count=25)[0]["content"]
+    ).casefold()
+
+    assert "seek" in system
+    assert "avoid" in system
+
+
+def test_candidate_line_carries_release_year() -> None:
+    """Yıl era-özgü isteklerde ("90'ların sonunda çıkmış gibi") modelin tahmin
+    ettiği değil BİLDİĞİMİZ bir olgu. `ProviderTrack.release_date` zaten Spotify
+    aramasından geliyordu ve hattın hiçbir yerinde kullanılmıyordu."""
+    row = CandidateRow(
+        id="c07",
+        title="Modern Girl",
+        artist="Sleater-Kinney",
+        album="The Woods",
+        known_track=False,
+        known_artist=False,
+        year="2005",
+    )
+
+    assert row.as_line() == (
+        "c07: Modern Girl \u2014 Sleater-Kinney \u00b7 The Woods \u00b7 2005"
+    )
+
+
+def test_candidate_line_without_year_is_unchanged() -> None:
+    """Yıl bilinmiyorsa satır eskisi gibi kalır: uydurulmuş bir yıl, olmayan
+    yıldan kötü."""
+    assert _row("c01", "Pristine", "Snail Mail").as_line().endswith("Bir Album")
+
+
+def test_candidate_line_carries_year_without_album() -> None:
+    row = CandidateRow(
+        id="c03",
+        title="Bobby",
+        artist="Alex G",
+        album=None,
+        known_track=False,
+        known_artist=False,
+        year="2014",
+    )
+
+    assert row.as_line() == "c03: Bobby \u2014 Alex G \u00b7 2014"
+
+
+def test_marks_come_after_year() -> None:
+    """İşaretler satırın SONUNDA kalmalı: model onları tarayarak okuyor."""
+    row = CandidateRow(
+        id="c04",
+        title="Tempest",
+        artist="Ethel Cain",
+        album="Preacher's Daughter",
+        known_track=True,
+        known_artist=False,
+        year="2022",
+    )
+
+    assert row.as_line().endswith("2022 [known]")

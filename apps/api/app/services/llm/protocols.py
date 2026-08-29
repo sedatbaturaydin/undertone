@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.schemas.intent import PromptIntent
-from app.services.generation.llm_artists import ArtistPick
+from app.services.generation.llm_artists import ArtistGuidance, ArtistPick
 from app.services.generation.llm_audit import AuditResult
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_playlist import SuggestedTrack
@@ -72,7 +72,7 @@ class PlaylistCurator(Protocol):
         *,
         count: int,
         steering: Steering = DEFAULT,
-        artist_reasons: dict[str, str] | None = None,
+        artist_guidance: dict[str, ArtistGuidance] | None = None,
     ) -> CurationResult:
         """V2 pass 2: gerçek aday havuzundan `count` aday kimliği seçer ve sıralar.
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import (
     TARGET_ARTISTS,
+    ArtistGuidance,
     build_artist_messages,
 )
 from app.services.generation.llm_audit import build_audit_messages
@@ -45,21 +46,27 @@ PROMPT = "Güneş gözlüklerimle yenilmezim, hiçbir şey bana dokunamaz. Öyle
 ROWS = [
     CandidateRow(
         id="c01", title="Modern Girl", artist="Sleater-Kinney", album="The Woods",
-        known_track=False, known_artist=True,
+        known_track=False, known_artist=True, year="2005",
     ),
     CandidateRow(
         id="c02", title="Night Shift", artist="Lucy Dacus", album="Historian",
-        known_track=True, known_artist=True,
+        known_track=True, known_artist=True, year="2018",
     ),
     CandidateRow(
         id="c03", title="Night Shift - Live", artist="Lucy Dacus", album="Live Session",
-        known_track=True, known_artist=True, alt_version=True,
+        known_track=True, known_artist=True, alt_version=True, year="2019",
     ),
 ]
 
-REASONS = {
-    "Sleater-Kinney": "sert gitar, umursamaz vokal",
-    "Lucy Dacus": "soğukkanlı anlatım",
+GUIDANCE = {
+    "Sleater-Kinney": ArtistGuidance(
+        seek=["hard guitars", "detached vocal"],
+        avoid=["tender", "acoustic"],
+    ),
+    "Lucy Dacus": ArtistGuidance(
+        seek=["cool narration"],
+        avoid=["confessional", "slow-burning"],
+    ),
 }
 
 
@@ -110,7 +117,7 @@ def main() -> None:
 
     curator_msgs = build_curator_messages(
         PROMPT, "soğuk ve sert bir akış", ROWS,
-        count=TARGET_LENGTH, artist_reasons=REASONS,
+        count=TARGET_LENGTH, artist_guidance=GUIDANCE,
     )
     w("\n---\n\n## Pass 2 — kürasyon")
     block("Sistem", "", str(curator_msgs[0]["content"]))

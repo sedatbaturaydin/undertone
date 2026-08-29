@@ -34,7 +34,7 @@ from app.services.generation.catalog_pool import (
     TrackSearching,
     build_pool,
 )
-from app.services.generation.llm_artists import TARGET_ARTISTS
+from app.services.generation.llm_artists import TARGET_ARTISTS, ArtistTier
 from app.services.generation.llm_curator import CandidateRow
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
 from app.services.generation.llm_playlist import TARGET_LENGTH
@@ -86,6 +86,21 @@ def _is_alt_version(item: PoolTrack) -> bool:
     fonksiyon sonuç boşalırsa özgün başlığı döndürüyor.
     """
     return strip_version_suffix(item.track.name) != item.track.name.strip()
+
+
+def _release_year(item: PoolTrack) -> str | None:
+    """`release_date` -> dört haneli yıl.
+
+    Sağlayıcı 'YYYY', 'YYYY-MM' veya 'YYYY-MM-DD' döndürüyor (bkz.
+    `ProviderTrack.release_date`); bunun dışında bir şey gelirse modele olgu diye
+    GİTMİYOR. Uydurulmuş bir yıl, olmayan yıldan kötü: model onu doğru sanıp era
+    kararını ona dayandırır.
+
+    `albums/{id}/tracks` yolundan gelen parçalarda alan boş kalıyor (bilinen
+    sınır, V1 spec §6) — o durumda aday satırı yılsız kalır.
+    """
+    raw = (item.track.release_date or "").strip()
+    return raw[:4] if raw[:4].isdigit() else None
 
 
 def _song_key(item: PoolTrack) -> str:
@@ -337,6 +352,23 @@ async def run_llm_pipeline_v2(
     pool = await build_pool(
         catalog, [a.name for a in pick.artists], profile.known, cache=cache
     )
+
+    # --- Kademe kırılımı (girdi dokümanı §15) ----------------------------------
+    #
+    # Katalog kaybı KADEMEYE göre ölçülüyor. Toplam `sanatci_dondu` sayacı
+    # "kaçı çözüldü" diyor ama hangisinin çözülemediğini söylemiyor, oysa iki
+    # kayıp farklı işler: çapa çözülemezse liste kullanıcıya olan bağını
+    # kaybeder, keşif çözülemezse listenin gövdesi zayıflar.
+    #
+    # Sayaçlar havuza GERÇEKTEN giden listeden alınıyor, pass 1'in ham
+    # çıktısından değil: kaçınma süzgeci ve çapa bütçesi araya giriyor ve ham
+    # sayıyı loglamak kırılımı yalan yapardı.
+    tiers = {tier: 0 for tier in ArtistTier}
+    catalog_hits = {tier: 0 for tier in ArtistTier}
+    for artist in pick.artists:
+        tiers[artist.tier] += 1
+        if artist.name.casefold() in pool.resolved:
+            catalog_hits[artist.tier] += 1
     if not pool.tracks:
         # Sebep kırılımı mesaja giriyor: "havuz boş" tek başına teşhis edilemez.
         # Canlı vaka (2026-08-23): art arda koşan ölçüm turları Spotify'ın kayan
@@ -390,18 +422,26 @@ async def run_llm_pipeline_v2(
             known_track=item.known_track,
             known_artist=item.known_artist,
             alt_version=_is_alt_version(item),
+            year=_release_year(item),
         )
         for index, item in enumerate(pool_tracks, start=1)
     ]
     by_id = {row.id: item for row, item in zip(rows, pool_tracks, strict=True)}
 
     started = time.monotonic()
-    # Gerekçeler pass 1'den pass 2'ye taşınıyor (spec 2026-08-29 akşamı): küratör
+    # Yönlendirme pass 1'den pass 2'ye taşınıyor (spec 2026-08-29 akşamı): küratör
     # bir sanatçının NEDEN havuzda olduğunu bilmezse aynı sanatçının isteğe uymayan
-    # parçasını seçebiliyor. Duruş sanatçıda değil şarkıda yaşıyor.
-    reasons = {a.name: a.reason for a in pick.artists if a.reason}
+    # parçasını seçebiliyor. Duruş sanatçıda değil şarkıda yaşıyor. `avoid` tarafı
+    # küratörün istemindeki SÜZGEÇ kuralını uygulanabilir kılıyor: neyi eleyeceğini
+    # söylemeden "uymayan sanatçıyı atla" demek, modelden bilmediği bir kararı
+    # istemekti.
+    guidance = {
+        a.name: a.guidance
+        for a in pick.artists
+        if a.guidance.seek or a.guidance.avoid
+    }
     curation = await curator.curate(
-        prompt, pick.plan, rows, count=target, steering=steering, artist_reasons=reasons
+        prompt, pick.plan, rows, count=target, steering=steering, artist_guidance=guidance
     )
     pass2_ms = int((time.monotonic() - started) * 1000)
     usage = pick.usage + curation.usage
@@ -420,6 +460,7 @@ async def run_llm_pipeline_v2(
     # yapmak boşa para.
     audit_dropped = 0
     audit_ms = 0
+    audit_counts = (0, 0, 0)
     if auditor is not None and not curator_failed:
         selected_ids = set(selection)
         alternatives = [row for row in rows if row.id not in selected_ids]
@@ -433,6 +474,7 @@ async def run_llm_pipeline_v2(
         )
         audit_ms = int((time.monotonic() - started) * 1000)
         usage = usage + audit.usage
+        audit_counts = (audit.strong_fit, audit.acceptable, audit.breaks)
         if audit.drops:
             # Sıra KORUNUYOR: yedek düşen adayın yuvasına giriyor, listenin sonuna
             # değil — küratörün kurduğu akış denetimden sağ çıkmalı (`_select`in
@@ -537,11 +579,26 @@ async def run_llm_pipeline_v2(
         "tanidik_sanatci_orani": round(familiar_artist / len(items), 3) if items else 0.0,
         "tekil_sanatci": len({_artist_key(item) for item in ordered}),
         "tekil_album": len({_album_key(item) for item in ordered if _album_key(item)}),
+        # Kademe kırılımı (girdi dokümanı §15). `capa_sayisi` + `kesif_sayisi`
+        # havuza giden sanatçı sayısını verir; `*_katalog_basarili` onların kaçının
+        # Spotify'da karşılığı olduğunu. İkisi birlikte "hangi kademe kayboldu"
+        # sorusunu cevaplıyor — tek başına `sanatci_dondu` cevaplamıyordu.
+        "capa_sayisi": tiers[ArtistTier.anchor],
+        "kesif_sayisi": tiers[ArtistTier.discovery],
+        "capa_katalog_basarili": catalog_hits[ArtistTier.anchor],
+        "kesif_katalog_basarili": catalog_hits[ArtistTier.discovery],
         "pass1_ms": pass1_ms,
         "pass2_ms": pass2_ms,
         # Duruş denetimi (spec 2026-08-29 akşamı). `denetim_dusen` sıfırsa denetim
         # ya hiç koşmadı ya da hiçbir şey bulmadı; `denetim_ms` ikisini ayırıyor.
         "denetim_dusen": audit_dropped,
+        # Yargı kırılımı (girdi dokümanı §23). Üçlü yargıya geçişin ölçülebilir
+        # tarafı: `denetim_kabul` orta basamağın ne sıklıkta kullanıldığını
+        # gösteriyor. Yüksek `denetim_kirik` denetimin yeniden kürasyona
+        # döndüğünün işareti — kalibrasyonun izlediği sinyal o.
+        "denetim_saglam": audit_counts[0],
+        "denetim_kabul": audit_counts[1],
+        "denetim_kirik": audit_counts[2],
         "denetim_ms": audit_ms,
         # Üretim başına token (girdi dokümanı §21). Maliyet burada hesaplanmıyor:
         # fiyat tablosu kodda eskir, hesap fiyatın yaşadığı yerde yapılır.

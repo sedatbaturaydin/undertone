@@ -23,45 +23,88 @@ def _row(cid: str, title: str = "Sarki", artist: str = "A") -> CandidateRow:
     )
 
 
-def test_schema_wants_id_and_replacement() -> None:
+def _verdicts(*entries: tuple[str, str, str]) -> dict:
+    """(`id`, `fit`, `replacement`) üçlülerinden ham yanıt."""
+    return {
+        "verdicts": [
+            {"id": cid, "fit": fit, "replacement": rep} for cid, fit, rep in entries
+        ]
+    }
+
+
+def test_schema_wants_a_verdict_per_track() -> None:
+    """Şema artık YALNIZ düşenleri değil, her parça için bir yargı istiyor:
+    modelin muhafazakâr davranmasını istemle yalvararak ("be sparing") elde
+    etmeye çalışmak dört turda da tutmadı. Üçlü enum aynı işi şemada yapıyor."""
     schema = audit_json_schema()
 
     assert schema["strict"] is True
-    item = schema["schema"]["properties"]["drops"]["items"]
-    assert set(item["required"]) == {"id", "replacement"}
+    assert set(schema["schema"]["properties"]) == {"verdicts"}
+    item = schema["schema"]["properties"]["verdicts"]["items"]
+    assert set(item["required"]) == {"id", "fit", "replacement"}
+    assert item["properties"]["fit"]["enum"] == [
+        "strong_fit",
+        "acceptable",
+        "breaks_stance",
+    ]
 
 
-def test_secilenler_ve_yedekler_ayri_bolumlerde() -> None:
-    """Tek liste hâlinde göndermek modelden "hangisi seçiliydi" bilgisini
-    çıkarmasını isterdi; ayrı başlıklar bunu bedavaya yapıyor."""
-    messages = build_audit_messages(
-        "p", "yol", [_row("c01")], [_row("c02"), _row("c03")]
+def test_only_breaks_stance_is_dropped() -> None:
+    """`acceptable` bilinçli olarak DOKUNULMAZ: ikili bir yargı modeli
+    "mükemmel değilse değiştir"e itiyordu ve denetim yeniden kürasyona
+    dönüşüyordu (ilk turda 25 parçanın 11'i)."""
+    raw = _verdicts(
+        ("c01", "strong_fit", ""),
+        ("c02", "acceptable", ""),
+        ("c03", "breaks_stance", "c09"),
     )
-    body = str(messages[1]["content"])
 
-    assert "Selected tracks" in body
-    assert "Alternatives" in body
-    assert body.index("Selected tracks") < body.index("Alternatives")
+    result = to_audit_result(raw, selected={"c01", "c02", "c03"}, available={"c09"})
 
-
-def test_istek_denetim_metninde_geciyor() -> None:
-    body = str(build_audit_messages("gece yürüyüşü", "", [_row("c01")], [])[1]["content"])
-
-    assert "gece yürüyüşü" in body
+    assert [(d.drop, d.replacement) for d in result.drops] == [("c03", "c09")]
 
 
-def test_gecerli_dusme_ve_yedek_kabul_ediliyor() -> None:
-    raw = {"drops": [{"id": "c01", "replacement": "c09"}]}
+def test_replacement_on_a_passing_verdict_is_ignored() -> None:
+    """Model "uyuyor" deyip yine de yedek yazarsa yedek YOK SAYILIYOR: yargı
+    ile eylem çeliştiğinde yargı kazanır, aksi hâlde enum hiçbir şey kısıtlamaz."""
+    raw = _verdicts(("c01", "strong_fit", "c09"))
 
-    result = to_audit_result(raw, selected={"c01", "c02"}, available={"c09"})
-
-    assert [(d.drop, d.replacement) for d in result.drops] == [("c01", "c09")]
+    assert to_audit_result(raw, selected={"c01"}, available={"c09"}).drops == []
 
 
-def test_secilmemis_aday_dusurulemez() -> None:
-    """Model seçimde olmayan bir kimliği "düşüremez": o kimlik listede zaten yok
+def test_verdict_counts_are_reported() -> None:
+    """Üç sayaç metadata'ya gidiyor (girdi dokümanı §23): denetimin ne kadar iş
+    yaptığı yalnızca `denetim_dusen` ile ölçülemiyordu — sıfır düşme "denetim
+    hiç koşmadı" ile "her şey yerindeydi"yi ayırt etmiyor."""
+    raw = _verdicts(
+        ("c01", "strong_fit", ""),
+        ("c02", "acceptable", ""),
+        ("c03", "acceptable", ""),
+        ("c04", "breaks_stance", ""),
+    )
+
+    result = to_audit_result(
+        raw, selected={"c01", "c02", "c03", "c04"}, available=set()
+    )
+
+    assert (result.strong_fit, result.acceptable, result.breaks) == (1, 2, 1)
+
+
+def test_unknown_fit_value_is_ignored() -> None:
+    """Enum dışı bir değer bir yargı DEĞİL: parçayı düşürmek de saymak da
+    yanlış olurdu."""
+    raw = _verdicts(("c01", "harika", "c09"))
+
+    result = to_audit_result(raw, selected={"c01"}, available={"c09"})
+
+    assert result.drops == []
+    assert (result.strong_fit, result.acceptable, result.breaks) == (0, 0, 0)
+
+
+def test_secilmemis_aday_yargilanamaz() -> None:
+    """Model seçimde olmayan bir kimliği yargılayamaz: o kimlik listede zaten yok
     ve kabul etmek sessiz bir hata olurdu."""
-    raw = {"drops": [{"id": "c77", "replacement": "c09"}]}
+    raw = _verdicts(("c77", "breaks_stance", "c09"))
 
     assert to_audit_result(raw, selected={"c01"}, available={"c09"}).drops == []
 
@@ -69,7 +112,7 @@ def test_secilmemis_aday_dusurulemez() -> None:
 def test_zaten_secili_olan_yedek_reddediliyor() -> None:
     """Aksi hâlde aynı parça listeye iki kez girerdi. Parça yine düşüyor ama
     yuvayı sunucunun deterministik dolgusu dolduruyor."""
-    raw = {"drops": [{"id": "c01", "replacement": "c02"}]}
+    raw = _verdicts(("c01", "breaks_stance", "c02"))
 
     result = to_audit_result(raw, selected={"c01", "c02"}, available={"c09"})
 
@@ -77,7 +120,7 @@ def test_zaten_secili_olan_yedek_reddediliyor() -> None:
 
 
 def test_havuzda_olmayan_yedek_reddediliyor() -> None:
-    raw = {"drops": [{"id": "c01", "replacement": "uydurma"}]}
+    raw = _verdicts(("c01", "breaks_stance", "uydurma"))
 
     result = to_audit_result(raw, selected={"c01"}, available={"c09"})
 
@@ -85,15 +128,19 @@ def test_havuzda_olmayan_yedek_reddediliyor() -> None:
 
 
 def test_ayni_yedek_iki_kez_kullanilamaz() -> None:
-    raw = {"drops": [{"id": "c01", "replacement": "c09"}, {"id": "c02", "replacement": "c09"}]}
+    raw = _verdicts(
+        ("c01", "breaks_stance", "c09"), ("c02", "breaks_stance", "c09")
+    )
 
     result = to_audit_result(raw, selected={"c01", "c02"}, available={"c09"})
 
     assert [(d.drop, d.replacement) for d in result.drops] == [("c01", "c09"), ("c02", "")]
 
 
-def test_ayni_aday_iki_kez_dusurulemez() -> None:
-    raw = {"drops": [{"id": "c01", "replacement": "c09"}, {"id": "c01", "replacement": "c10"}]}
+def test_ayni_aday_iki_kez_yargilanamaz() -> None:
+    raw = _verdicts(
+        ("c01", "breaks_stance", "c09"), ("c01", "breaks_stance", "c10")
+    )
 
     result = to_audit_result(raw, selected={"c01"}, available={"c09", "c10"})
 
@@ -102,21 +149,40 @@ def test_ayni_aday_iki_kez_dusurulemez() -> None:
 
 def test_bos_yedek_gecerli() -> None:
     """"Uygun yedek yok" meşru bir cevap: parça atılıyor, yuvayı dolgu dolduruyor."""
-    raw = {"drops": [{"id": "c01", "replacement": ""}]}
+    raw = _verdicts(("c01", "breaks_stance", ""))
 
     result = to_audit_result(raw, selected={"c01"}, available={"c09"})
 
     assert [(d.drop, d.replacement) for d in result.drops] == [("c01", "")]
 
 
-def test_bos_denetim_gecerli_cevap() -> None:
-    """Hiçbir şey duruşu bozmuyorsa boş liste BEKLENEN sonuç, hata değil."""
-    assert to_audit_result({"drops": []}, selected={"c01"}, available=set()).drops == []
+def test_hicbir_sey_kirilmadiysa_dusme_yok() -> None:
+    """Hiçbir şey duruşu bozmuyorsa boş `drops` BEKLENEN sonuç, hata değil."""
+    raw = _verdicts(("c01", "strong_fit", ""))
+
+    assert to_audit_result(raw, selected={"c01"}, available=set()).drops == []
 
 
 def test_bozuk_yanit_turu_dusurmuyor() -> None:
-    for raw in ({"drops": "hayir"}, {}, {"drops": [None, 5, {"yok": 1}]}):
+    for raw in ({"verdicts": "hayir"}, {}, {"verdicts": [None, 5, {"yok": 1}]}):
         assert to_audit_result(raw, selected={"c01"}, available={"c09"}).drops == []
+
+
+def test_denetim_istemi_uc_yargiyi_tanitiyor() -> None:
+    system = str(build_audit_messages("p", "", [_row("c01")], [])[0]["content"])
+
+    assert "strong_fit" in system
+    assert "acceptable" in system
+    assert "breaks_stance" in system
+
+
+def test_denetim_istemi_her_parca_icin_yargi_istiyor() -> None:
+    """"Tek tek geç" kuralının şemadaki karşılığı: her seçili parça için bir
+    satır. Yalnız hataları listelemek modelin taramayı atlamasına izin veriyordu."""
+    system = str(build_audit_messages("p", "", [_row("c01")], [])[0]["content"]).casefold()
+
+    assert "every" in system or "each" in system
+
 
 
 def test_denetim_istemi_alternatif_surumu_yasakliyor() -> None:
