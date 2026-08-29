@@ -15,6 +15,7 @@ from app.services.generation.steering import (
     DEFAULT,
     RetryVariant,
     excluded_song_keys,
+    for_note,
     for_variant,
 )
 
@@ -108,3 +109,28 @@ def test_with_excluded_yeni_nesne_donduruyor() -> None:
     assert base.excluded_songs == frozenset()
     assert with_songs.excluded_songs == frozenset({"name:a|b"})
     assert with_songs.directive == base.directive
+
+
+def test_serbest_not_yonlendirmeye_giriyor() -> None:
+    """Kullanıcının cümlesi modele AYNEN gidiyor: yeniden yazmak ("daha az
+    gitar" -> "less guitar-driven") anlamı kaydırma riski taşır ve model Türkçe
+    girdiyi zaten anlıyor (pass 1 isteminin gerekçesiyle aynı)."""
+    steering = for_note("daha az gitar olsun")
+
+    assert "daha az gitar olsun" in steering.directive
+
+
+def test_serbest_not_tanidiklik_kollarina_dokunmuyor() -> None:
+    """Ruh hâli ekseniyle aynı ilke (`steering.py` modül notu): serbest notun
+    ölçülebilir bir karşılığı yok, yalnızca istem yönlendirmesi. Tanıdıklık
+    kollarını oynatmak, kullanıcıya "daha az gitar" deyip aslında "daha tanıdık"
+    bir liste vermek olurdu."""
+    steering = for_note("daha az gitar olsun")
+
+    assert steering.familiar_artists == DEFAULT.familiar_artists
+    assert steering.max_known_ratio == DEFAULT.max_known_ratio
+
+
+def test_serbest_not_kirpiliyor() -> None:
+    assert "  boşluklu  " not in for_note("  boşluklu  ").directive
+    assert "boşluklu" in for_note("  boşluklu  ").directive

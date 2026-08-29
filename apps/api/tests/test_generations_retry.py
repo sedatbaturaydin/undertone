@@ -291,3 +291,104 @@ def test_playlist_length_canli_motora_ulasiyor(
     # Havuz 36, kota merdiveni gevşeyerek 30'a çıkabiliyor; iddia "istenen uzunluk
     # motora ulaştı", "her zaman tam sayı döner" değil.
     assert len(uzun["playlist"]["items"]) > len(kisa["playlist"]["items"])
+
+
+def _retry_body(
+    client: TestClient, auth_headers: dict[str, str], generation_id: str, body: dict
+):
+    return client.post(
+        f"/api/v1/generations/{generation_id}/retry", headers=auth_headers, json=body
+    )
+
+
+def test_serbest_not_kabul_ediliyor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kullanıcının kendi cümlesi de bir yeniden üretme yönlendirmesi.
+
+    Kaynak PROMPT yine sunucuda okunuyor (`GenerationRetry` notu): not, isteğin
+    YERİNE değil ÜSTÜNE geçiyor — bu yüzden §4'ün "gizli yeni üretim" yasağını
+    ihlal etmiyor.
+    """
+    picker, curator = _v2_ready(monkeypatch)
+    kaynak = _create(client, auth_headers, prompt="gece yururken dinlemelik")
+
+    response = _retry_body(
+        client, auth_headers, kaynak["id"], {"note": "daha az gitar olsun"}
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["prompt"] == "gece yururken dinlemelik"
+
+
+def test_serbest_not_iki_llm_passine_de_ulasiyor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Notun tek işi istem yönlendirmesi olduğu için İKİ pass'e de ulaşmalı:
+    yalnızca pass 1'e verilse etki sanatçı seçimiyle sınırlı kalırdı (varyantların
+    gerekçesiyle aynı)."""
+    picker, curator = _v2_ready(monkeypatch)
+    kaynak = _create(client, auth_headers)
+
+    _retry_body(client, auth_headers, kaynak["id"], {"note": "daha az gitar olsun"})
+
+    assert picker.steering is not None
+    assert curator.steering is not None
+    assert "daha az gitar olsun" in picker.steering.directive
+    assert "daha az gitar olsun" in curator.steering.directive
+
+
+def test_varyant_ve_not_birlikte_reddediliyor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """İki yönlendirme çelişebilir ("daha karanlık" + "daha neşeli olsun") ve
+    hangi kolun işi yaptığı ölçülemezdi."""
+    _v2_ready(monkeypatch)
+    kaynak = _create(client, auth_headers)
+
+    response = _retry_body(
+        client,
+        auth_headers,
+        kaynak["id"],
+        {"variant": "darker", "note": "daha neşeli olsun"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_bos_govde_reddediliyor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _v2_ready(monkeypatch)
+    kaynak = _create(client, auth_headers)
+
+    assert _retry_body(client, auth_headers, kaynak["id"], {}).status_code == 422
+
+
+def test_bos_not_reddediliyor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    spotify_ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boşluktan ibaret bir not yönlendirme taşımıyor: kabul etmek kullanıcıya
+    1 kredi karşılığında varyantsız bir tur satmak olurdu."""
+    _v2_ready(monkeypatch)
+    kaynak = _create(client, auth_headers)
+
+    assert (
+        _retry_body(client, auth_headers, kaynak["id"], {"note": "   "}).status_code
+        == 422
+    )

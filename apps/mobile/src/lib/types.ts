@@ -194,3 +194,12 @@ export interface PlaylistFeedback {
   /** Anahtar `position` (JSON nesne anahtarı olduğu için string). */
   items: Record<string, FeedbackValue>;
 }
+
+/**
+ * Yeniden üretme seçimi: ya hazır bir varyant ya kullanıcının kendi cümlesi.
+ *
+ * Ayrık birleşim (`|`), iki opsiyonel alan taşıyan tek bir nesne DEĞİL: "ikisi
+ * birden" ya da "hiçbiri" durumları tipte temsil edilemesin. Sunucu da aynı
+ * kuralı uyguluyor.
+ */
+export type RegenerateChoice = { variant: RetryVariant } | { note: string };

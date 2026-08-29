@@ -41,6 +41,7 @@ import type {
   PlaylistExportResult,
   PlaylistFeedback,
   PlaylistVerdict,
+  RegenerateChoice,
   RetryVariant,
 } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -185,7 +186,7 @@ export default function ResultScreen() {
   // kalır. Bu ÜCRETLİ bir eylem (1 kredi) -- ana ekrandaki üretimle birebir aynı
   // akış, bu yüzden hata ve bakiye yönetimi de aynı olmalı (bkz. src/app/index.tsx).
   const regenerate = useMutation({
-    mutationFn: (variant: RetryVariant) => api.retryGeneration(id as string, variant),
+    mutationFn: (choice: RegenerateChoice) => api.retryGeneration(id as string, choice),
     onSuccess: (gen: Generation) => {
       void queryClient.invalidateQueries({ queryKey: userKey(userId, 'generations') });
       // Kredi düştü: ana ekranın bakiyesi bayat kalmasın -- kullanıcı geri
@@ -402,11 +403,11 @@ export default function ResultScreen() {
       <RegenerateSheet
         visible={regenerateOpen}
         onClose={() => setRegenerateOpen(false)}
-        onSelect={(variant) => {
+        onSelect={(choice) => {
           // Önce kapat: `regenerate.isPending` "Üretiliyor" ekranını açıyor ve
           // üstünde açık kalmış bir modal onu örterdi.
           setRegenerateOpen(false);
-          regenerate.mutate(variant);
+          regenerate.mutate(choice);
         }}
       />
 
