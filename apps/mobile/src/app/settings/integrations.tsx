@@ -294,7 +294,11 @@ export default function IntegrationsScreen() {
 
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-            <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
+            {/* Bölüm başlığı (serif), alt başlık DEĞİL: `Spotify`/`hesap`/`görünüm`
+                ile aynı seviyede ve kendi alt başlıklarını (`en çok dinlediğin…`)
+                taşıyor. Önceden alt başlıklarla AYNI stildeydi, yani üç anlam
+                katmanı iki stile sıkışıyordu (2026-08-29, cihazda fark edildi). */}
+            <Text style={[type.sectionTitle, styles.section, { color: palette.text }]}>
               dinleme verilerin
             </Text>
             <Text style={[type.small, { color: palette.textMuted }]}>
@@ -319,7 +323,7 @@ export default function IntegrationsScreen() {
             {overview.data && overview.data.top_artists.length > 0 && (
               <>
                 <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
-                  En çok dinlediğin sanatçılar
+                  en çok dinlediğin sanatçılar
                 </Text>
                 {overview.data.top_artists.slice(0, 5).map((a) => (
                   <Text key={a.provider_artist_id} style={[type.small, { color: palette.text }]}>
@@ -332,7 +336,7 @@ export default function IntegrationsScreen() {
             {overview.data && overview.data.top_tracks.length > 0 && (
               <>
                 <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
-                  En çok dinlediğin şarkılar
+                  en çok dinlediğin şarkılar
                 </Text>
                 {overview.data.top_tracks.slice(0, 5).map((t) => (
                   <Text key={t.provider_track_id} style={[type.small, { color: palette.text }]}>
@@ -351,7 +355,7 @@ export default function IntegrationsScreen() {
             {overview.data && overview.data.enrichment.total > 0 && (
               <>
                 <Text style={[type.bodyL, styles.subheading, { color: palette.text }]}>
-                  Zevk profilin
+                  zevk profilin
                 </Text>
                 {overview.data.taste_tags.length > 0 ? (
                   <Text style={[type.small, { color: palette.text }]}>
