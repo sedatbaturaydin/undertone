@@ -69,6 +69,7 @@ from app.schemas.listening import SnapshotType
 from app.services.catalog.resolver import TrackResolver
 from app.services.credits import IdempotencyKeyConflict, InsufficientCredits
 from app.services.generation.errors import NoListeningData
+from app.services.generation.llm_artists import ArtistGuidance
 from app.services.generation.llm_curator import CandidateRow, CurationResult
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
@@ -113,7 +114,7 @@ class _NoCurator:
         *,
         count: int,
         steering: Steering = DEFAULT,
-        artist_reasons: dict[str, str] | None = None,
+        artist_guidance: dict[str, ArtistGuidance] | None = None,
     ) -> CurationResult:
         return CurationResult()
 
@@ -186,9 +187,21 @@ _LOGGED_METADATA_KEYS = (
     # süzgecin mi yoksa modelin mi iş yaptığı ayırt edilemez.
     "dusen_tanidik_sanatci",
     "capa_siniri_gevsedi",
+    # Kademe kırılımı (2026-08-29). Toplam `sanatci_dondu` "kaçı çözüldü" diyor
+    # ama hangi KADEMENİN kaybolduğunu söylemiyor: çapa çözülemezse liste
+    # kullanıcıya olan bağını kaybeder, keşif çözülemezse gövdesi zayıflar.
+    "capa_sayisi",
+    "kesif_sayisi",
+    "capa_katalog_basarili",
+    "kesif_katalog_basarili",
     # Duruş denetimi (pass 3). `denetim_dusen` sıfırsa denetim ya hiç koşmadı ya
-    # da hiçbir şey bulmadı; `denetim_ms` ikisini ayırıyor.
+    # da hiçbir şey bulmadı; `denetim_ms` ikisini ayırıyor. Üçlü yargı sayaçları
+    # orta basamağın ne sıklıkta kullanıldığını gösteriyor — yüksek
+    # `denetim_kirik` denetimin yeniden kürasyona döndüğünün işareti.
     "denetim_dusen",
+    "denetim_saglam",
+    "denetim_kabul",
+    "denetim_kirik",
     "denetim_ms",
     "pass1_ms",
     "arama_ms",

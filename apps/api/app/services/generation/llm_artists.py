@@ -16,7 +16,8 @@ inşa gereği imkânsız.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
@@ -100,22 +101,74 @@ Selection criteria:
 Format:
 - `anchors` + `discoveries` together must total {count} artists.
 - Write the artist name exactly as it is spelled on Spotify.
-- For each artist, write in `reason` WHICH side of the request it answers, in at most
-  one short phrase (e.g. "hard guitars, indifferent vocal"). The curator step reads
-  this and picks the song accordingly — so describe the QUALITY BEING SOUGHT, not the
-  artist.
+- For each artist give TWO short lists of qualities, 2-4 entries each, each entry at
+  most a few words:
+  - `seek`: the qualities that make a track by this artist the right answer to the
+    request (e.g. "hard guitars", "detached vocal").
+  - `avoid`: the qualities that would make a track by this artist the WRONG answer,
+    even though the artist itself fits (e.g. "tender", "acoustic", "anthemic").
+  Describe the QUALITIES, not the artist. Most artists have both sides; the curator
+  step reads these lists and picks the track that carries `seek` and not `avoid`.
+  If an artist genuinely has no wrong side for this request, leave `avoid` empty.
 - Write the playlist's direction in `plan` as one sentence (the curator step reads it).
 - Return only the requested JSON."""
+
+
+class ArtistTier(StrEnum):
+    """Sanatçının hangi listeden geldiği.
+
+    Pass 1 iki AYRI liste döndürüyor ama `to_artist_pick` bunları tek sıralı
+    listede birleştiriyor (havuz sırası küratör düştüğünde listenin kendisi
+    oluyor). Birleşme kademe etiketini siliyordu ve onunla birlikte şu soruyu:
+    "katalogda çözülemeyen sanatçılar çapa mıydı keşif mi?"
+
+    İki kayıp farklı işler. Çapa çözülemezse liste kullanıcıya olan bağını
+    kaybeder; keşif çözülemezse listenin gövdesi zayıflar. Tek bir
+    `sanatci_dondu` sayacı ikisini ayırt etmiyor.
+
+    Kademe modelin BEYANI değil, hangi alana yazdığının kaydı: `anchors`
+    listesindeki bir ad tanım gereği çapa. `familiarity.py`'nin ilkesiyle
+    çelişmiyor — burada ölçülen bir nitelik değil, girdinin yapısı.
+    """
+
+    anchor = "anchor"
+    discovery = "discovery"
+
+
+@dataclass(frozen=True)
+class ArtistGuidance:
+    """Bir sanatçının isteğe göre ARANAN ve KAÇINILAN tarafı.
+
+    Tek yönlü `reason` alanının yerini aldı (2026-08-29). Gerekçe: `reason`
+    küratöre yalnızca "bu sanatçı neden uygun" diyordu, oysa küratörün istemi
+    duruşu bir SÜZGEÇ olarak kullanmasını istiyor ("uymayan sanatçıyı tamamen
+    atla"). Neyi eleyeceğini söylemeden süzgeç uygulatmak, modelden bilmediği
+    bir kararı istemekti — aynı sanatçının hem isteğe uyan hem onu bozan
+    parçaları havuzda yan yana duruyor.
+
+    Liste, cümle değil: kısa nitelik ifadeleri modelin şemaya sığdırdığı, küratör
+    satırında da ucuz duran biçim. Serbest cümle hem token harcıyor hem de
+    "şu parçayı seç" gibi bir talimata dönüşmeye açık — oysa parça seçimi pass
+    2'nin işi.
+    """
+
+    seek: list[str] = field(default_factory=list)
+    avoid: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class PickedArtist:
     name: str
-    # Bu sanatçının isteğin hangi tarafına cevap verdiği (spec 2026-08-29 akşamı).
-    # Pass 2'ye taşınıyor: küratör havuzdan şarkı seçerken sanatçının neden orada
-    # olduğunu bilmezse, aynı sanatçının isteğe UYMAYAN parçasını seçebiliyor —
-    # duruş sanatçıda değil şarkıda yaşıyor.
-    reason: str = ""
+    # Bu sanatçının isteğin hangi tarafına cevap verdiği ve hangi tarafından
+    # kaçınılması gerektiği (spec 2026-08-29 akşamı). Pass 2'ye taşınıyor:
+    # küratör havuzdan şarkı seçerken sanatçının neden orada olduğunu bilmezse,
+    # aynı sanatçının isteğe UYMAYAN parçasını seçebiliyor — duruş sanatçıda
+    # değil şarkıda yaşıyor.
+    guidance: ArtistGuidance = field(default_factory=ArtistGuidance)
+    # Hangi listeden geldiği (bkz. `ArtistTier`). Varsayılan keşif: kademe
+    # bilgisi olmayan bir sanatçıyı çapa saymak, kullanıcıya olan bağı
+    # olduğundan güçlü gösterirdi.
+    tier: ArtistTier = ArtistTier.discovery
 
 
 @dataclass(frozen=True)
@@ -136,10 +189,15 @@ def _artist_array() -> dict:
         "items": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["name", "reason"],
+            "required": ["name", "seek", "avoid"],
             "properties": {
                 "name": {"type": "string"},
-                "reason": {"type": "string"},
+                # İki liste de ZORUNLU. `strict` şemada zaten her alan zorunlu,
+                # ama `avoid` boş kalabilsin diye opsiyonel yapmak modelin onu
+                # tamamen atlamasına yol açardı: boş DİZİ, alanın yokluğundan
+                # farklı bir cevap — "bu sanatçının yanlış tarafı yok" demek.
+                "seek": {"type": "array", "items": {"type": "string"}},
+                "avoid": {"type": "array", "items": {"type": "string"}},
             },
         },
     }
@@ -244,11 +302,16 @@ def to_artist_pick(raw: dict) -> ArtistPick:
 
     Bozuk öğe atılır, tur çökmez: 23 sağlam sanatçı 0 sanatçıdan iyidir.
     Tekilleştirme casefold ve İKİ LİSTE ARASINDA da çalışıyor: model aynı adı hem
-    çapa hem keşif olarak yazarsa havuz kurulurken iki kez aranırdı.
+    çapa hem keşif olarak yazarsa havuz kurulurken iki kez aranırdı. Çakışmada
+    ÇAPA kazanıyor — çapalar önde olduğu için ilk görülen o, ve adın kullanıcının
+    profilinde geçmesi keşif beyanından daha güçlü bir olgu.
     """
-    anchors = _parse_artists(raw.get("anchors") if isinstance(raw, dict) else None)
+    anchors = _parse_artists(
+        raw.get("anchors") if isinstance(raw, dict) else None, ArtistTier.anchor
+    )
     discoveries = _parse_artists(
-        raw.get("discoveries") if isinstance(raw, dict) else None
+        raw.get("discoveries") if isinstance(raw, dict) else None,
+        ArtistTier.discovery,
     )
     plan = raw.get("plan") if isinstance(raw, dict) else None
 
@@ -264,7 +327,7 @@ def to_artist_pick(raw: dict) -> ArtistPick:
     return ArtistPick(artists=artists, plan=str(plan or "").strip())
 
 
-def _parse_artists(entries: object) -> list[PickedArtist]:
+def _parse_artists(entries: object, tier: ArtistTier) -> list[PickedArtist]:
     if not isinstance(entries, list):
         return []
     out: list[PickedArtist] = []
@@ -275,6 +338,28 @@ def _parse_artists(entries: object) -> list[PickedArtist]:
         if not name:
             continue
         out.append(
-            PickedArtist(name=name, reason=str(entry.get("reason") or "").strip())
+            PickedArtist(
+                name=name,
+                guidance=ArtistGuidance(
+                    seek=_phrases(entry.get("seek")),
+                    avoid=_phrases(entry.get("avoid")),
+                ),
+                tier=tier,
+            )
         )
     return out
+
+
+def _phrases(raw: object) -> list[str]:
+    """Nitelik listesi: boşlar atılır, kenar boşlukları kırpılır.
+
+    Boş ifade küratöre giden satırı kirletiyor (`seek: hazy, , `) ve token
+    harcıyor; bilgi taşımadığı için düşürmek bedava.
+    """
+    if not isinstance(raw, list):
+        return []
+    return [
+        text
+        for value in raw
+        if isinstance(value, str) and (text := value.strip())
+    ]

@@ -1,6 +1,5 @@
-# LLM İstemleri — birebir döküm
-
-> **Bu dosya elle düzenlenmez.** `apps/api/scripts/dump_prompts.py`
+yazildi: C:\Users\sedat\source\repos\undertone\docs\ISTEMLER.md  (74 satir)
+ps/api/scripts/dump_prompts.py`
 > tarafından koddan üretilir. İstem değişince yeniden koşun:
 > 
 > ```
@@ -79,10 +78,15 @@ Selection criteria:
 Format:
 - `anchors` + `discoveries` together must total 24 artists.
 - Write the artist name exactly as it is spelled on Spotify.
-- For each artist, write in `reason` WHICH side of the request it answers, in at most
-  one short phrase (e.g. "hard guitars, indifferent vocal"). The curator step reads
-  this and picks the song accordingly — so describe the QUALITY BEING SOUGHT, not the
-  artist.
+- For each artist give TWO short lists of qualities, 2-4 entries each, each entry at
+  most a few words:
+  - `seek`: the qualities that make a track by this artist the right answer to the
+    request (e.g. "hard guitars", "detached vocal").
+  - `avoid`: the qualities that would make a track by this artist the WRONG answer,
+    even though the artist itself fits (e.g. "tender", "acoustic", "anthemic").
+  Describe the QUALITIES, not the artist. Most artists have both sides; the curator
+  step reads these lists and picks the track that carries `seek` and not `avoid`.
+  If an artist genuinely has no wrong side for this request, leave `avoid` empty.
 - Write the playlist's direction in `plan` as one sentence (the curator step reads it).
 - Return only the requested JSON.
 ```
@@ -136,10 +140,12 @@ Rules:
 - On each line, `[known]` means the user has already listened to that track and
   `[known artist]` means they know the artist. Known tracks are anchors that tie the
   list to the user; they must not be the majority.
-- Before the pool you are given an "artist reasons" list: which side of the request
-  each artist answers. Not every track by an artist carries that reason — pick the
-  track that DOES. The request's stance lives in the song, not in the artist; the
-  same artist can have a hard track and a fragile one.
+- Before the pool you are given an "artist guidance" list. For each artist it names
+  the qualities to `seek` — what makes a track by them the right answer — and the
+  qualities to `avoid` — what makes a track by them the wrong answer even though the
+  artist itself fits. Pick the track that carries `seek` and none of `avoid`. The
+  request's stance lives in the song, not in the artist; the same artist can have a
+  hard track and a fragile one.
 - Do not soften the request's stance. If "hard" was asked for, do not drift to
   sorrowful; if "indifferent", do not turn it tender. Staying inside the user's taste
   zone is not a reason to lose the stance.
@@ -169,14 +175,14 @@ Playlist direction: soğuk ve sert bir akış
 
 Request: Güneş gözlüklerimle yenilmezim, hiçbir şey bana dokunamaz. Öyle bir playlist.
 
-Artist reasons (which side of the request they answer):
-- Sleater-Kinney: sert gitar, umursamaz vokal
-- Lucy Dacus: soğukkanlı anlatım
+Artist guidance (which qualities to seek in each artist, and which to avoid):
+- Sleater-Kinney — seek: hard guitars, detached vocal | avoid: tender, acoustic
+- Lucy Dacus — seek: cool narration | avoid: confessional, slow-burning
 
 Candidate pool:
-c01: Modern Girl — Sleater-Kinney · The Woods [known artist]
-c02: Night Shift — Lucy Dacus · Historian [known]
-c03: Night Shift - Live — Lucy Dacus · Live Session [known] [alt version]
+c01: Modern Girl — Sleater-Kinney · The Woods · 2005 [known artist]
+c02: Night Shift — Lucy Dacus · Historian · 2018 [known]
+c03: Night Shift - Live — Lucy Dacus · Live Session · 2019 [known] [alt version]
 ```
 
 ---
@@ -187,12 +193,23 @@ c03: Night Shift - Live — Lucy Dacus · Live Session [known] [alt version]
 
 ```text
 You are auditing a playlist that was just assembled for a specific
-request. Your only job is to find the tracks that BREAK the request's stance and
-replace them.
+request. You judge each selected track against the request's STANCE and replace
+only the ones that break it.
 
 A request usually describes a STANCE rather than a genre: cool, indifferent,
 hard-edged, fragile, uneasy, euphoric. A track that is good on its own but carries
 the wrong stance is a mistake — one wrong track spoils the whole list.
+
+Return one verdict for EVERY selected track, in the order they were given. The
+verdict is one of three values:
+- `strong_fit`: this recording clearly carries the requested stance.
+- `acceptable`: it does not carry the stance strongly, but it does not break it
+  either. LEAVE IT ALONE. This is the default for anything you are unsure about.
+- `breaks_stance`: this recording actively contradicts the request.
+
+Only `breaks_stance` tracks are replaced. `acceptable` is not a soft rejection —
+a playlist where every track is a peak does not exist, and rewriting a track that
+merely is not perfect turns an audit into a re-curation.
 
 How to judge:
 - Go through the selected tracks ONE BY ONE. For each, ask: does this specific
@@ -200,28 +217,27 @@ How to judge:
 - Judge the TRACK, not the artist. The same artist can have a track that fits and
   one that does not.
 - Do not soften. If the request asked for "hard" or "indifferent", a sorrowful or
-  tender track is wrong even if the user would probably like it.
+  tender track breaks the stance even if the user would probably like it.
 - Being a good fit for the user's taste is NOT a defence. The stance decides.
-- Be conservative in the other direction too: if a track genuinely carries the
-  stance, leave it alone. Do not rewrite the playlist.
+- A track marked `[alt version]` is a live/acoustic/session/remaster recording.
+  Unless the request asked for such a thing, that alone is `breaks_stance`.
 
-For every track you reject, pick a replacement from the alternatives list:
+For every `breaks_stance` track, pick a replacement from the alternatives list:
 - The replacement must carry the stance.
-- Do NOT pick a line marked `[alt version]`. Those are live/acoustic/session/
-  remaster/featuring recordings and are almost never the intended take. This rule
-  applies to your replacements exactly as it applied to the original selection —
-  do not reintroduce what the previous step correctly avoided.
-- If a selected track is marked `[alt version]`, that alone is reason to reject it
-  and swap in the unmarked recording when one exists.
+- Do NOT pick a line marked `[alt version]`. Those are almost never the intended
+  take. This rule applies to your replacements exactly as it applied to the
+  original selection — do not reintroduce what the previous step correctly avoided.
 - Do not pick the same replacement twice.
-- If no alternative fits, return an empty string as the replacement; the slot will
-  be filled by the server.
+- If no alternative fits, return an empty string; the slot will be filled by the
+  server.
 
-Be sparing. Replacing a third of the list means you are re-curating, not auditing.
-If you find yourself rejecting many tracks, keep only the clearest mistakes.
+For `strong_fit` and `acceptable` tracks, return an empty string as the
+replacement.
 
-Return only the requested JSON. If nothing breaks the stance, return an empty
-`drops` list — that is a valid and expected answer.
+Be sparing. If most of the list reads as `breaks_stance`, you are re-curating
+rather than auditing — keep that verdict for the clearest mistakes.
+
+Return only the requested JSON.
 ```
 
 ### Kullanıcı
@@ -234,11 +250,11 @@ Playlist direction: soğuk ve sert bir akış
 Request: Güneş gözlüklerimle yenilmezim, hiçbir şey bana dokunamaz. Öyle bir playlist.
 
 Selected tracks (audit these):
-c01: Modern Girl — Sleater-Kinney · The Woods [known artist]
+c01: Modern Girl — Sleater-Kinney · The Woods · 2005 [known artist]
 
 Alternatives (replacements must come from here):
-c02: Night Shift — Lucy Dacus · Historian [known]
-c03: Night Shift - Live — Lucy Dacus · Live Session [known] [alt version]
+c02: Night Shift — Lucy Dacus · Historian · 2018 [known]
+c03: Night Shift - Live — Lucy Dacus · Live Session · 2019 [known] [alt version]
 ```
 
 ---

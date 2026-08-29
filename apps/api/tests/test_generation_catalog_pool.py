@@ -350,3 +350,28 @@ async def test_rewriting_a_key_moves_it_to_the_back() -> None:
 
     assert cache.get("A") is not None
     assert cache.get("B") is None
+
+
+async def test_pool_reports_which_artists_returned_tracks() -> None:
+    """Katalogta bulunan sanatçılar kimlerdi: toplam sayaç ("kaçı döndü") hangi
+    KADEMENİN kaybettiğini söylemiyor. Çapa kaybı ile keşif kaybı farklı işler."""
+    catalog = FakeCatalog(
+        {
+            "A": [_track("a1", "At Home", "A")],
+            "B": [],
+        }
+    )
+
+    pool = await build_pool(catalog, ["A", "B"], KnownSet())
+
+    assert pool.resolved == frozenset({"a"})
+
+
+async def test_resolved_set_is_case_folded() -> None:
+    """Eşleştirme casefold: hat sanatçı adını LLM'in yazdığı gibi tutuyor, havuz
+    ise sağlayıcının döndürdüğü gibi."""
+    catalog = FakeCatalog({"Slow Pulp": [_track("s1", "At Home", "Slow Pulp")]})
+
+    pool = await build_pool(catalog, ["Slow Pulp"], KnownSet())
+
+    assert pool.resolved == frozenset({"slow pulp"})

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.services.generation.llm_artists import ArtistGuidance
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.llm.usage import LlmUsage
 
@@ -29,10 +30,12 @@ Rules:
 - On each line, `[known]` means the user has already listened to that track and
   `[known artist]` means they know the artist. Known tracks are anchors that tie the
   list to the user; they must not be the majority.
-- Before the pool you are given an "artist reasons" list: which side of the request
-  each artist answers. Not every track by an artist carries that reason — pick the
-  track that DOES. The request's stance lives in the song, not in the artist; the
-  same artist can have a hard track and a fragile one.
+- Before the pool you are given an "artist guidance" list. For each artist it names
+  the qualities to `seek` — what makes a track by them the right answer — and the
+  qualities to `avoid` — what makes a track by them the wrong answer even though the
+  artist itself fits. Pick the track that carries `seek` and none of `avoid`. The
+  request's stance lives in the song, not in the artist; the same artist can have a
+  hard track and a fragile one.
 - Do not soften the request's stance. If "hard" was asked for, do not drift to
   sorrowful; if "indifferent", do not turn it tender. Staying inside the user's taste
   zone is not a reason to lose the stance.
@@ -70,6 +73,14 @@ class CandidateRow:
     # listesinde akustik oturum olmaz. Sunucuda `strip_version_suffix` ile
     # deterministik olarak tespit ediliyor, modele sorulmuyor.
     alt_version: bool = False
+    # Yayın yılı, dört hane (2026-08-29). Modelin tahmin ettiği değil BİLDİĞİMİZ
+    # bir olgu: `ProviderTrack.release_date` Spotify aramasında zaten geliyordu ve
+    # hattın hiçbir yerinde tüketicisi yoktu. Era-özgü isteklerde ("90'ların
+    # sonunda çıkmış gibi hissettiren ama bugünkü zevkime uyan") küratörün
+    # elindeki tek doğrulanabilir bağlam bu — geri kalan her şeyi sanatçı adından
+    # ve albüm başlığından tahmin etmek zorunda. Bilinmiyorsa `None`; uydurulmuş
+    # bir yıl, olmayan yıldan kötü.
+    year: str | None = None
 
     def as_line(self) -> str:
         marks = ""
@@ -80,7 +91,10 @@ class CandidateRow:
         if self.alt_version:
             marks += " [alt version]"
         album = f" · {self.album}" if self.album else ""
-        return f"{self.id}: {self.title} — {self.artist}{album}{marks}"
+        # Yıl albümden SONRA, işaretlerden ÖNCE: işaretler satırın sonunda
+        # kalmalı, model onları tarayarak okuyor.
+        year = f" · {self.year}" if self.year else ""
+        return f"{self.id}: {self.title} — {self.artist}{album}{year}{marks}"
 
 
 @dataclass(frozen=True)
@@ -111,19 +125,35 @@ def curator_json_schema() -> dict:
     }
 
 
-def _reason_lines(reasons: dict[str, str] | None) -> str:
-    """Sanatçı -> gerekçe listesi.
+def _guidance_lines(guidance: dict[str, ArtistGuidance] | None) -> str:
+    """Sanatçı -> aranan/kaçınılan nitelikler.
 
-    Satır başına DEĞİL, havuzdan önce TEK BİR liste olarak veriliyor: gerekçeyi
-    136 aday satırının her birine yapıştırmak aynı metni onlarca kez tekrarlar
-    ve token'ı boşa harcar. 24 satırlık bir sözlük aynı bilgiyi taşıyor.
+    Satır başına DEĞİL, havuzdan önce TEK BİR liste olarak veriliyor: yönlendirmeyi
+    136 aday satırının her birine yapıştırmak aynı metni onlarca kez tekrarlar ve
+    token'ı boşa harcar. 24 satırlık bir sözlük aynı bilgiyi taşıyor.
+
+    `avoid` boşsa etiket hiç basılmıyor: boş bir `avoid:` hem token harcar hem de
+    modele doldurulmamış bir alan varmış izlenimi verir. Boş DİZİ zaten "bu
+    sanatçının bu istek için yanlış tarafı yok" demek (bkz. `ArtistGuidance`).
     """
-    if not reasons:
+    if not guidance:
         return ""
-    lines = "\n".join(f"- {artist}: {why}" for artist, why in reasons.items() if why)
+    lines: list[str] = []
+    for artist, entry in guidance.items():
+        parts: list[str] = []
+        if entry.seek:
+            parts.append("seek: " + ", ".join(entry.seek))
+        if entry.avoid:
+            parts.append("avoid: " + ", ".join(entry.avoid))
+        if parts:
+            lines.append("- " + artist + " \u2014 " + " | ".join(parts))
     if not lines:
         return ""
-    return f"Artist reasons (which side of the request they answer):\n{lines}\n\n"
+    body = "\n".join(lines)
+    return (
+        "Artist guidance (which qualities to seek in each artist, and which to "
+        "avoid):\n" + body + "\n\n"
+    )
 
 
 def build_curator_messages(
@@ -133,7 +163,7 @@ def build_curator_messages(
     *,
     count: int,
     steering: Steering = DEFAULT,
-    artist_reasons: dict[str, str] | None = None,
+    artist_guidance: dict[str, ArtistGuidance] | None = None,
 ) -> list[dict]:
     """Dinleme geçmişi TEKRAR GÖNDERİLMİYOR (spec §15): zaten pass 1'in sanatçı
     seçimine yansıdı, ikinci kez göndermek ~1.000 token bedelinde tekrar olurdu.
@@ -157,7 +187,7 @@ def build_curator_messages(
             "role": "user",
             "content": (
                 f"{plan_line}Request: {prompt}{directive}\n\n"
-                f"{_reason_lines(artist_reasons)}"
+                f"{_guidance_lines(artist_guidance)}"
                 f"Candidate pool:\n{listing}"
             ),
         },

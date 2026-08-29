@@ -835,7 +835,7 @@ class _StubCurator:
         self.steering: Steering | None = None
         self.rows: list = []
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT, artist_reasons=None):
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT, artist_guidance=None):
         from app.services.generation.llm_curator import CurationResult
 
         self.called = True
@@ -969,3 +969,24 @@ def test_generation_carries_the_users_avoided_artists_into_pass_one(
 
     assert picker.profile is not None
     assert picker.profile.avoided_artists == ["Slow Pulp"]  # type: ignore[attr-defined]
+
+
+def test_tier_and_verdict_fields_survive_the_whitelist() -> None:
+    """Hat bir ölçüm alanı üretip beyaz listeye eklenmezse SESSİZCE düşer ve alan
+    hiçbir yere ulaşmaz — tam olarak bu dosyanın reddettiği sessiz kayıp.
+
+    Kademe kırılımı ve üçlü yargı sayaçları bu turun eklediği alanlar; hepsi
+    sayısal, beyaz listenin gizlilik amacı korunuyor."""
+    from app.api.v1.generations import _loggable_metadata
+
+    metadata: dict[str, object] = {
+        "capa_sayisi": 5,
+        "kesif_sayisi": 19,
+        "capa_katalog_basarili": 4,
+        "kesif_katalog_basarili": 17,
+        "denetim_saglam": 18,
+        "denetim_kabul": 5,
+        "denetim_kirik": 2,
+    }
+
+    assert _loggable_metadata(metadata) == metadata
