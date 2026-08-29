@@ -12,7 +12,8 @@ dinlenebilir. Silmek için uygulamadaki geçmişten sil ya da
     PYTHONPATH=. .venv/Scripts/python.exe scripts/measure_llm_playlist.py <user_id>
 
 `--dry-run` verilirse LLM'e çıkılmaz, yalnızca profil boyutu yazdırılır.
-`--engine llm_v2` V2 hattını koşar (sanatçı seçimi + katalog havuzu + kürasyon).
+`--engine llm_v2` V2 hattını koşar (sanatçı seçimi + katalog havuzu + kürasyon
++ duruş denetimi) -- endpoint'in kurduğu üç geçişin hepsi.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.taste_profile import build_taste_profile
 from app.services.llm.openai import (
     OpenAIArtistPicker,
+    OpenAIAuditor,
     OpenAICurator,
     OpenAIPlaylistGenerator,
 )
@@ -147,6 +149,14 @@ async def main() -> None:
         curator = OpenAICurator(
             settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
         )
+        # Pass 3, endpoint'teki gibi (`generations.py`). Bu satır 2026-08-29'a
+        # kadar YOKTU: script `auditor` geçmediği için duruş denetimi ölçüm
+        # turlarında hiç koşmuyordu ve bu dosyanın "endpoint'in LLM dalıyla AYNI
+        # kabloları kurar" iddiası sessizce yanlıştı. Denetimin ölçülmediği bir
+        # tur, denetimi değerlendiremez.
+        auditor = OpenAIAuditor(
+            settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
+        )
         print(f"motor: {engine}")
         # Endpoint'te süreç ömürlü (dependencies.py); burada tur ömürlü. Turlar
         # arası tekrar eden sanatçılar ikinci kez aranmıyor.
@@ -163,6 +173,7 @@ async def main() -> None:
                     prompt=prompt,
                     profile=profile,
                     cache=artist_cache,
+                    auditor=auditor,
                 )
             else:
                 result = await run_llm_pipeline(
@@ -212,6 +223,20 @@ async def main() -> None:
         "tanidik_sanatci_orani",
         "tekil_sanatci",
         "tekil_album",
+        # Kademe kirilimi (2026-08-29): capa/kesif kaci istendi, kaci katalogda
+        # bulundu. Toplam `sanatci_dondu` hangi kademenin kayboldugunu
+        # soylemiyordu.
+        "capa_sayisi",
+        "capa_katalog_basarili",
+        "kesif_sayisi",
+        "kesif_katalog_basarili",
+        # Uclu yargi (2026-08-29): `denetim_kirik` yuksekse denetim yeniden
+        # kurasyona donmus demektir; `denetim_kabul` orta basamagin ne siklikta
+        # kullanildigini gosteriyor.
+        "denetim_saglam",
+        "denetim_kabul",
+        "denetim_kirik",
+        "denetim_dusen",
         "uretim_ms",
         "cozumleme_ms",
         "dolgu",
@@ -219,6 +244,7 @@ async def main() -> None:
         "arama_ms",
         "sanatci_cache",
         "pass2_ms",
+        "denetim_ms",
         "toplam_ms",
     )
     print("prompt".ljust(8) + "".join(k.rjust(23) for k in keys))
