@@ -155,7 +155,33 @@ Kredi maliyeti sayfada görünür: **"her seçenek 1 kredi"**. Bugünkü "yenile
 düğmesi bunu hiç söylemiyordu; dört seçenek ücretin görünmemesini daha da kötü
 yapardı.
 
-## 9. Kapsam dışı (bilinçli)
+## 9. Canlı ölçüm (2026-08-29, ölçüm hesabı, 2 kredi)
+
+Aynı kaynak üretim (`39eeeaf3`, prompt: "julian casablancas gibi hissediyorum…")
+iki varyantla yeniden üretildi. Gerçek OpenAI + Spotify + dev Supabase.
+
+| | keşif | tanıdık |
+|---|---|---|
+| tanıdık parça | 0 (%0) | 5 (%20) |
+| **tanıdık sanatçı** | **1 (%4)** | **21 (%84)** |
+| dışlanan tekrar | 6 | 11 |
+| tekrar süzgeci gevşedi | hayır | hayır |
+| kısa kaldı | 0 | 0 |
+| kota gevşemesi | hiçbiri | hiçbiri |
+
+**Sonuçlar:**
+
+1. **Tanıdıklık ekseni gerçek ve iki yönlü.** %4'e karşı %84 tanıdık sanatçı oranı,
+   aynı prompt ve aynı profille. Kollar çalışıyor.
+2. **Tekrar garantisi tuttu:** keşif turunda kaynak listeyle **0 ortak parça**
+   (25/25 yeni), süzgeç hiç gevşemeden.
+3. **§2'deki tehdit doğrulandı:** 25 parçalık keşif listesinde kaynakla **5 ortak
+   sanatçı** vardı. Yani yalnızca istem yönlendirmesine güvenilseydi liste
+   büyük ölçüde tekrar ederdi — parça düzeyindeki deterministik süzgeç
+   süs değil, özelliğin işe yaramasının sebebi.
+4. Süre 14,8 sn (medyan üretim 9,7 sn; havuz bu turda daha büyük kuruldu).
+
+## 10. Kapsam dışı (bilinçli)
 
 - **Enerjik/karanlık için deterministik tavan.** Ölçüm verisi yok (§3.2).
 - **Yeniden üretimi kaynağa bağlı gösterme** (arşivde ağaç görünümü). Rozet var,

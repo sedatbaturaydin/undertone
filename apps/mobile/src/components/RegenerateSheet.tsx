@@ -40,15 +40,20 @@ export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetP
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      {/* Zeminde `accessibilityRole="button"` YOK (2026-08-29'da web'de görüldü):
+          RN Web onu `<button>` olarak çiziyor ve seçenekler de `<button>` olduğu
+          için iç içe düğmeler oluşuyor. Bu geçersiz HTML; tarayıcı hydration
+          hatası veriyor ve tıklamalar güvenilmez hale geliyor (menü bir açılıp
+          bir açılmıyordu). Kapatma erişilebilirliği kayb olmadı: aşağıdaki
+          "vazgeç" satırı gerçek bir düğme ve `onRequestClose` geri tuşunu/ESC'i
+          zaten karşılıyor. */}
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Menüyü kapat"
         style={[styles.backdrop, { backgroundColor: palette.scrim }]}
         onPress={onClose}
       >
         {/* İç kartta dokunuş yukarı sızmasın. */}
         <Pressable style={styles.sheet} onPress={() => {}}>
-          <Card elevated>
+          <Card elevated sheet>
             <Text style={[type.body, { color: palette.text }]}>nasıl yeniden üretelim?</Text>
             <Text style={[type.small, styles.subtitle, { color: palette.textMuted }]}>
               aynı istek, farklı bir yorum — her seçenek 1 kredi
@@ -64,7 +69,11 @@ export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetP
               >
                 <View style={styles.optionText}>
                   <Text style={[type.body, { color: palette.text }]}>{option.label}</Text>
-                  <Text style={[type.micro, { color: palette.textFaint }]}>{option.hint}</Text>
+                  {/* `textMuted`: ipucu seçeneğin NE YAPTIĞINI söylüyor ve her
+                      seçenek 1 krediye mal oluyor — okunamayan bir ipucu
+                      kullanıcıyı yanlış seçime iter. `textFaint` 11px'te AA
+                      eşiğinin altında kalıyor (bkz. Badge.tsx notu). */}
+                  <Text style={[type.micro, { color: palette.textMuted }]}>{option.hint}</Text>
                 </View>
               </Pressable>
             ))}
