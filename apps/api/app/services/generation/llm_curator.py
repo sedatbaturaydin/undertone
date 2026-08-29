@@ -28,6 +28,14 @@ Kurallar:
 - Her satırda `[tanıdık]` işareti kullanıcının o parçayı zaten dinlediğini,
   `[tanıdık sanatçı]` sanatçısını bildiğini gösterir. Tanıdık parçalar listeyi
   kullanıcıya bağlayan çapalardır; listenin çoğunluğu olmamalı.
+- Havuzdan ÖNCE "sanatçı gerekçeleri" listesi verilir: her sanatçının isteğin
+  hangi tarafına cevap verdiği. Bir sanatçının havuzdaki her parçası o gerekçeyi
+  taşımaz — gerekçeyi TAŞIYAN parçayı seç. İsteğin duruşu sanatçıda değil
+  şarkıda yaşıyor; aynı sanatçının sert bir parçası da kırılgan bir parçası da
+  olabilir.
+- İsteğin duruşunu yumuşatma. "Sert" isteniyorsa hüzünlüye, "umursamaz"
+  isteniyorsa içtene kaydırma. Kullanıcının zevk bölgesinde kalmak, isteğin
+  duruşunu kaybetmenin gerekçesi değildir.
 - Aynı sanatçıdan ikiden fazla parça koyma; aynı albümden birden fazla koyma.
 - Listeyi bir akış olarak sırala: isteğin duygusuna uygun bir açılış, ortada gelişim,
   sona doğru oturma. Aynı sanatçının parçaları yan yana gelmesin.
@@ -85,6 +93,21 @@ def curator_json_schema() -> dict:
     }
 
 
+def _reason_lines(reasons: dict[str, str] | None) -> str:
+    """Sanatçı -> gerekçe listesi.
+
+    Satır başına DEĞİL, havuzdan önce TEK BİR liste olarak veriliyor: gerekçeyi
+    136 aday satırının her birine yapıştırmak aynı metni onlarca kez tekrarlar
+    ve token'ı boşa harcar. 24 satırlık bir sözlük aynı bilgiyi taşıyor.
+    """
+    if not reasons:
+        return ""
+    lines = "\n".join(f"- {artist}: {why}" for artist, why in reasons.items() if why)
+    if not lines:
+        return ""
+    return f"Sanatçı gerekçeleri (isteğin hangi tarafına cevap veriyorlar):\n{lines}\n\n"
+
+
 def build_curator_messages(
     prompt: str,
     plan: str,
@@ -92,6 +115,7 @@ def build_curator_messages(
     *,
     count: int,
     steering: Steering = DEFAULT,
+    artist_reasons: dict[str, str] | None = None,
 ) -> list[dict]:
     """Dinleme geçmişi TEKRAR GÖNDERİLMİYOR (spec §15): zaten pass 1'in sanatçı
     seçimine yansıdı, ikinci kez göndermek ~1.000 token bedelinde tekrar olurdu.
@@ -113,7 +137,11 @@ def build_curator_messages(
         {"role": "system", "content": _SYSTEM.format(count=count)},
         {
             "role": "user",
-            "content": f"{plan_line}İsteği: {prompt}{directive}\n\nAday havuzu:\n{listing}",
+            "content": (
+                f"{plan_line}İsteği: {prompt}{directive}\n\n"
+                f"{_reason_lines(artist_reasons)}"
+                f"Aday havuzu:\n{listing}"
+            ),
         },
     ]
 

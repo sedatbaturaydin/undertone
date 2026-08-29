@@ -494,11 +494,13 @@ class OpenAICurator:
         rows: list[CandidateRow],
         count: int,
         steering: Steering,
+        artist_reasons: dict[str, str] | None,
     ) -> dict:
         return {
             "model": self._model,
             "messages": build_curator_messages(
-                prompt, plan, rows, count=count, steering=steering
+                prompt, plan, rows, count=count, steering=steering,
+                artist_reasons=artist_reasons,
             ),
             "response_format": {
                 "type": "json_schema",
@@ -514,6 +516,7 @@ class OpenAICurator:
         *,
         count: int,
         steering: Steering = DEFAULT,
+        artist_reasons: dict[str, str] | None = None,
     ) -> CurationResult:
         if not rows:
             return CurationResult()
@@ -523,7 +526,7 @@ class OpenAICurator:
                 lambda: _build_client(
                     self._api_key, self._prefer_ipv4, self._transport, CURATOR_TIMEOUT_SECONDS
                 ),
-                self._body(prompt, plan, rows, count, steering),
+                self._body(prompt, plan, rows, count, steering, artist_reasons),
             )
             raw = json.loads(payload["choices"][0]["message"]["content"])
         except (

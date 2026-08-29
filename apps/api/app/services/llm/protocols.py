@@ -71,6 +71,7 @@ class PlaylistCurator(Protocol):
         *,
         count: int,
         steering: Steering = DEFAULT,
+        artist_reasons: dict[str, str] | None = None,
     ) -> CurationResult:
         """V2 pass 2: gerçek aday havuzundan `count` aday kimliği seçer ve sıralar.
 

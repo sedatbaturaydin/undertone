@@ -19,27 +19,39 @@ from app.services.generation.steering import (
 )
 
 
-def test_default_bugunku_motor_sabitleriyle_ayni() -> None:
-    """Varsayılan yönlendirme motorun bugünkü davranışını DEĞİŞTİRMEMELİ.
+def test_varsayilanda_capa_siniri_YOK() -> None:
+    """Normal üretimde profil sanatçısı sayısı sınırlanmıyor (2026-08-29 akşamı).
 
-    Sabitler kayarsa bu test kırılır: normal üretim yolunun regresyona uğramadığı
-    iddiası buna dayanıyor (spec §6).
+    Sayısal tavan yanlış bir teşhise dayanıyordu: şikâyet "hep bildiğim isimler
+    çıkıyor" değil "liste prompta uymuyor"du. Kullanıcının dinlediği sanatçılar
+    bazı istekler için tam doğru cevap; onları eleyen bir varsayılan isteğe
+    uymayı zorlaştırıyor.
     """
-    assert DEFAULT.familiar_artists == MAX_FAMILIAR_ARTISTS
+    assert DEFAULT.familiar_artists is None
     assert DEFAULT.max_known_ratio == MAX_KNOWN_RATIO
     assert DEFAULT.directive == ""
     assert DEFAULT.excluded_songs == frozenset()
 
 
-def test_tanidik_varyanti_iki_kolu_da_yukseltiyor() -> None:
+def test_motorun_capa_sabiti_hala_duruyor() -> None:
+    """`MAX_FAMILIAR_ARTISTS` istem metninde artık kullanılmıyor ama kaldırılmadı;
+    sayısal bir bütçe gerekirse başvurulacak referans o. Sıfıra düşerse burada
+    görünsün."""
+    assert MAX_FAMILIAR_ARTISTS > 0
+
+
+def test_tanidik_varyanti_sinir_DEGIL_yonelim() -> None:
+    """"Daha tanıdık" bir kısıtlama değil: işi yönlendirme cümlesi ve yükseltilmiş
+    tanıdık parça tavanı yapıyor."""
     steering = for_variant(RetryVariant.familiar)
-    assert steering.familiar_artists > DEFAULT.familiar_artists
+    assert steering.familiar_artists is None
     assert steering.max_known_ratio > DEFAULT.max_known_ratio
 
 
-def test_kesif_varyanti_iki_kolu_da_dusuruyor() -> None:
+def test_kesif_varyanti_tek_deterministik_capa_kisiti() -> None:
+    """Çapa sınırı yalnızca kullanıcı AÇIKÇA keşif istediğinde devreye giriyor."""
     steering = for_variant(RetryVariant.discovery)
-    assert steering.familiar_artists < DEFAULT.familiar_artists
+    assert steering.familiar_artists == 0
     assert steering.max_known_ratio < DEFAULT.max_known_ratio
 
 
@@ -57,7 +69,7 @@ def test_ruh_hali_varyantlari_tanidiklik_kollarina_DOKUNMUYOR(variant: RetryVari
     olurdu — kullanıcı daha enerjik değil, sadece daha tanıdık bir liste alırdı.
     """
     steering = for_variant(variant)
-    assert steering.familiar_artists == DEFAULT.familiar_artists
+    assert steering.familiar_artists is DEFAULT.familiar_artists
     assert steering.max_known_ratio == DEFAULT.max_known_ratio
 
 

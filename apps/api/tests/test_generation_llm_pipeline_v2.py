@@ -83,7 +83,7 @@ class FakeCurator:
         self.plan: str | None = None
         self.steering = None
 
-    async def curate(self, prompt, plan, rows, *, count, steering=DEFAULT):
+    async def curate(self, prompt, plan, rows, *, count, steering=DEFAULT, artist_reasons=None):
         self.rows = rows
         self.plan = plan
         self.steering = steering
@@ -770,10 +770,13 @@ def _profile_with_known(names: list[str], **kw) -> TasteProfile:
 async def test_capa_siniri_fazla_tanidik_sanatciyi_dusuruyor(caplog) -> None:
     """Bütçe 3; pass 1 beş tanıdık döndürürse ikisi havuza hiç girmemeli.
 
+    Bütçe AÇIKÇA veriliyor: varsayılanda çapa sınırı YOK (2026-08-29 akşamı geri
+    alındı), süzgeç yalnızca `discovery` gibi bütçe veren yönlendirmelerde çalışıyor.
+
     Yabancı sanatçı sayısı BİLEREK bol (15): süzgeçten sonra `MIN_VIABLE_ARTISTS`
-    altına düşülürse kısıt gevşiyor ve test kolu değil gevşemeyi ölçerdi. Gerçek
-    hatta da bu yüzden pass 1'den fazla isteniyor (`TARGET_ARTISTS`).
+    altına düşülürse kısıt gevşiyor ve test kolu değil gevşemeyi ölçerdi.
     """
+    butce = replace(DEFAULT, familiar_artists=3)
     tanidik_adlar = [f"T{i}" for i in range(1, 6)]
     yabanci = [f"Y{i}" for i in range(1, 16)]
     picker = FakePicker(tanidik_adlar + yabanci)
@@ -788,11 +791,12 @@ async def test_capa_siniri_fazla_tanidik_sanatciyi_dusuruyor(caplog) -> None:
             prompt="p",
             profile=_profile_with_known(tanidik_adlar),
             target=6,
+            steering=butce,
         )
 
     sanatcilar = {i.artist_name for i in result.playlist_items}
     tanidik = {a for a in sanatcilar if a.startswith("T")}
-    assert len(tanidik) <= DEFAULT.familiar_artists
+    assert len(tanidik) <= 3
     assert result.metadata["dusen_tanidik_sanatci"] == 2
     assert result.metadata["capa_siniri_gevsedi"] is False
     assert any("çapa sınırı" in m for m in caplog.messages)
@@ -825,7 +829,13 @@ async def test_capa_siniri_havuzu_acliga_dusurecekse_gevsiyor(caplog) -> None:
 
     with caplog.at_level(logging.WARNING):
         result = await run_llm_pipeline_v2(
-            picker, catalog, curator, prompt="p", profile=_profile_with_known(names), target=10
+            picker,
+            catalog,
+            curator,
+            prompt="p",
+            profile=_profile_with_known(names),
+            target=10,
+            steering=replace(DEFAULT, familiar_artists=3),
         )
 
     assert result.metadata["capa_siniri_gevsedi"] is True

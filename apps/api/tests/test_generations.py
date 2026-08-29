@@ -835,7 +835,7 @@ class _StubCurator:
         self.steering: Steering | None = None
         self.rows: list = []
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT):
+    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT, artist_reasons=None):
         from app.services.generation.llm_curator import CurationResult
 
         self.called = True

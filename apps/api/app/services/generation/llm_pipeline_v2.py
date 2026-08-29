@@ -34,7 +34,7 @@ from app.services.generation.catalog_pool import (
     TrackSearching,
     build_pool,
 )
-from app.services.generation.llm_artists import POOL_ARTISTS, TARGET_ARTISTS
+from app.services.generation.llm_artists import TARGET_ARTISTS
 from app.services.generation.llm_curator import CandidateRow
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
 from app.services.generation.llm_playlist import TARGET_LENGTH
@@ -281,10 +281,13 @@ async def run_llm_pipeline_v2(
     #
     # Sıra korunuyor: pass 1'in döndürdüğü sıra alaka sırası, çapalar da o sırada
     # ilk gelenlerden seçiliyor (modelin en güçlü bulduğu bağlantılar).
-    anchor_budget = max(0, steering.familiar_artists)
+    # `familiar_artists is None` = sınır yok (varsayılan). Süzgeç yalnızca
+    # kullanıcı AÇIKÇA keşif istediğinde (`discovery` varyantı) devreye giriyor;
+    # normal üretimde profil sanatçıları prompta uyduğu sürece serbest.
+    anchor_budget = steering.familiar_artists
     dropped_familiar = 0
     anchor_relaxed = False
-    if profile.known_artist_names:
+    if anchor_budget is not None and profile.known_artist_names:
         kept: list = []
         spare: list = []
         used = 0
@@ -319,11 +322,6 @@ async def run_llm_pipeline_v2(
                 used,
             )
         pick = replace(pick, artists=kept)
-
-    # Havuz maliyeti sanatçı başına bir Spotify araması; pass 1'den fazla istemek
-    # süzgece pay bırakmak içindi, havuza giren sayı yine sınırlı kalmalı.
-    if len(pick.artists) > POOL_ARTISTS:
-        pick = replace(pick, artists=pick.artists[:POOL_ARTISTS])
 
     pool = await build_pool(
         catalog, [a.name for a in pick.artists], profile.known, cache=cache
@@ -386,7 +384,13 @@ async def run_llm_pipeline_v2(
     by_id = {row.id: item for row, item in zip(rows, pool_tracks, strict=True)}
 
     started = time.monotonic()
-    curation = await curator.curate(prompt, pick.plan, rows, count=target, steering=steering)
+    # Gerekçeler pass 1'den pass 2'ye taşınıyor (spec 2026-08-29 akşamı): küratör
+    # bir sanatçının NEDEN havuzda olduğunu bilmezse aynı sanatçının isteğe uymayan
+    # parçasını seçebiliyor. Duruş sanatçıda değil şarkıda yaşıyor.
+    reasons = {a.name: a.reason for a in pick.artists if a.reason}
+    curation = await curator.curate(
+        prompt, pick.plan, rows, count=target, steering=steering, artist_reasons=reasons
+    )
     pass2_ms = int((time.monotonic() - started) * 1000)
 
     selection = curation.selected

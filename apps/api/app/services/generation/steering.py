@@ -38,7 +38,14 @@ __all__ = ["DEFAULT", "RetryVariant", "Steering", "excluded_song_keys", "for_var
 # modül de bu modülden `Steering` alacak, import etmek döngü kurardı. Kaymayı
 # `test_default_bugunku_motor_sabitleriyle_ayni` yakalıyor — sabitlerden biri
 # oynarsa test kırmızıya döner ve buradaki değer de güncellenir.
-_DEFAULT_FAMILIAR_ARTISTS = 3
+# `None` = çapa sınırı YOK (2026-08-29 akşamı geri alındı).
+#
+# Kısaca geri alma gerekçesi: sınır yanlış bir teşhise dayanıyordu. Şikâyet
+# "hep bildiğim isimler çıkıyor" değil, "liste prompta uymuyor"du. Kullanıcının
+# profilindeki sanatçılar (BCNR, Strokes, Geese, Interpol) bazı istekler için
+# TAM DOĞRU cevap; onları "tanıdık" diye elemek isteğe uymayı kolaylaştırmıyor,
+# zorlaştırıyor. Sınır yalnızca kullanıcı AÇIKÇA keşif istediğinde anlamlı.
+_DEFAULT_FAMILIAR_ARTISTS = None
 _DEFAULT_KNOWN_RATIO = 0.35
 
 
@@ -50,8 +57,9 @@ class Steering:
     isteğin ayarını diğerine sızdırırdı.
     """
 
-    # Pass 1'in "profilde geçen sanatçılardan en fazla kaçını seçebilirsin" tavanı.
-    familiar_artists: int
+    # Pass 1'in çapa tavanı: profildeki sanatçılardan en fazla kaçı seçilebilir.
+    # `None` = sınır yok, profil sanatçıları prompta uyduğu sürece serbest.
+    familiar_artists: int | None
     # Kota merdiveninin tanıdık parça tavanı (hedef uzunluğun oranı).
     max_known_ratio: float
     # İki LLM pass'ine de giren yönlendirme. Boş = yönlendirme yok.
@@ -78,7 +86,9 @@ DEFAULT = Steering(
 # gerekli — yalnızca çapa sayısını artırmak, kota merdiveni %35'te tuttuğu için
 # listeye yansımazdı.
 _FAMILIAR = Steering(
-    familiar_artists=8,
+    # Sınır DEĞİL: "daha tanıdık" bir kısıtlama değil bir yönelim. İşi yönlendirme
+    # cümlesi ve yükseltilmiş tanıdık parça tavanı yapıyor.
+    familiar_artists=None,
     max_known_ratio=0.70,
     directive=(
         "Bu, kullanıcının az önce aldığı listenin DAHA TANIDIK bir yeniden "

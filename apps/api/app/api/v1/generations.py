@@ -112,6 +112,7 @@ class _NoCurator:
         *,
         count: int,
         steering: Steering = DEFAULT,
+        artist_reasons: dict[str, str] | None = None,
     ) -> CurationResult:
         return CurationResult()
 
