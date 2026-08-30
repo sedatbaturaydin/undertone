@@ -162,6 +162,21 @@ class ArtistMetadataRepository(Protocol):
         """
         ...
 
+    async def raw_genres_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[str]]:
+        """Sağlayıcı sanatçı id'sinden HAM Wikidata türlerine.
+
+        `tags_by_provider_id` ile aynı join, farklı kolon — `confidence_by_provider_id`
+        ile aynı gerekçeyle ayrı metot. Fark anlamsal: o metot EŞLENMİŞ ontoloji
+        etiketini veriyor (`grindcore` -> `metal`), bu metot kaynaktaki tür adını.
+        Aylık rapor spesifik adı gösteriyor; eşlenmiş etiket ekranda künt kalırdı
+        (spec 2026-08-30 §6).
+
+        Metadata'sı yazılmamış id'ler sonuçta yer almaz.
+        """
+        ...
+
     async def artists_matching_tags(
         self, provider: str, tags: list[str], *, limit: int
     ) -> list[CachedArtist]:
