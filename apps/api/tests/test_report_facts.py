@@ -185,3 +185,32 @@ def test_iz_ilk_yirmiye_bakiyor() -> None:
 def test_veri_yokken_iz_bos_dize() -> None:
     """Boş iz saklanan izle asla eşleşmemeli; `""` bunu açıkça söylüyor."""
     assert period_fingerprint(None) == ""
+
+
+def test_ruh_hali_listesi_TUR_etiketlerini_almiyor() -> None:
+    """`tags_json` yalnızca ruh hâli taşımıyor: Wikidata türlerinden eşlenmiş
+    ontoloji etiketleri de orada (`indie_rock`, `art_rock`).
+
+    Canlı ölçümde (2026-08-30) `indie_rock` "ruh hâli" başlığı altında 15 sanatçıyla
+    üçüncü sırada çıktı — tür, ruh hâli olarak sunuluyordu. Ruh hâli listesi
+    ontolojinin mood+energy boyutlarıyla sınırlı (`describable_tags`); o küme
+    zaten "LLM'in betimleyebileceği şey" olarak tanımlı.
+    """
+    artists = _artists("Duster")
+    facts = build_report_facts(
+        artists,
+        None,
+        genres_by_id={},
+        tags_by_id={"a-Duster": [_tag("melancholic"), _tag("indie_rock"), _tag("mellow")]},
+    )
+
+    assert [t.value for t in facts.mood_tags] == ["melancholic", "mellow"]
+
+
+def test_tur_listesi_ontolojiyle_sinirli_DEGIL() -> None:
+    """Tür tarafında süzgeç YOK: Spotify ve Wikidata'nın spesifik adları raporun
+    istediği şey (`bedroom pop`), ontolojinin künt karşılığı değil."""
+    artists = _artists("Duster", genres={"Duster": ["bedroom pop"]})
+    facts = build_report_facts(artists, None, genres_by_id={}, tags_by_id={})
+
+    assert [t.value for t in facts.genre_tags] == ["bedroom pop"]

@@ -11,6 +11,7 @@ import hashlib
 
 from app.schemas.listening import Snapshot
 from app.schemas.report import ReportArtist, ReportFacts, ReportTag, ReportTrack
+from app.services.metadata.describe import describable_tags
 from app.services.metadata.models import Tag
 
 # Ekranda gösterilen sanatçı/şarkı sayısı.
@@ -104,6 +105,17 @@ def build_report_facts(
         for genre in genres_by_id.get(artist_id, []):
             add(genre_ids, genre_sources, genre, artist_id, _WIKIDATA)
         for tag in tags_by_id.get(artist_id, []):
+            # Ruh hâli listesi ontolojinin mood+energy boyutlarıyla SINIRLI.
+            # `tags_json` yalnızca ruh hâli taşımıyor: Wikidata türlerinden
+            # eşlenmiş etiketler de orada. Canlı ölçümde (2026-08-30) `indie_rock`
+            # "ruh hâli" başlığı altında 15 sanatçıyla üçüncü sırada çıktı — tür,
+            # ruh hâli olarak sunuluyordu. `describable_tags` zaten "LLM'in
+            # betimleyebileceği şey" olarak tanımlı küme, doğru süzgeç o.
+            #
+            # Tür tarafında böyle bir süzgeç YOK ve olmamalı: oranın istediği şey
+            # spesifik ad (`bedroom pop`), ontolojinin künt karşılığı değil.
+            if tag.value not in describable_tags():
+                continue
             add(mood_ids, mood_sources, tag.value, artist_id, _LLM)
 
     top_artists = [
