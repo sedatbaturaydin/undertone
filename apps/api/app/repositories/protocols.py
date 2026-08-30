@@ -21,6 +21,7 @@ from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdic
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.schemas.report import ListeningReport
 from app.services.catalog.models import CatalogMatch
 from app.services.metadata.models import (
     ArtistMetadata,
@@ -493,4 +494,27 @@ class FeedbackRepository(Protocol):
         İstem bloğuna yazıldığı için normalize anahtar değil okunabilir ad dönüyor
         (spec §3.3).
         """
+        ...
+
+
+@dataclass(frozen=True)
+class StoredReport:
+    """Saklanan rapor ve dayandığı pencerenin izi (spec 2026-08-30 §5).
+
+    İz raporun İÇİNDE değil YANINDA: `ListeningReport` kullanıcıya giden gövde
+    ve iz onun bir parçası değil — istemcinin görmesi gereken bir şey değil,
+    sunucunun yeniden üretim kararı.
+    """
+
+    fingerprint: str
+    report: ListeningReport
+
+
+class ListeningReportRepository(Protocol):
+    async def get(self, user_id: str) -> StoredReport | None:
+        """Kullanıcının saklanan raporu; hiç üretilmediyse None."""
+        ...
+
+    async def save(self, user_id: str, fingerprint: str, report: ListeningReport) -> None:
+        """Raporu yazar ya da ÜZERİNE yazar — kullanıcı başına tek satır (§5)."""
         ...

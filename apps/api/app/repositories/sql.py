@@ -24,6 +24,7 @@ from app.models import (
     GeneratedPlaylist,
     GeneratedPlaylistItem,
     GenerationRequest,
+    ListeningReportRow,
     ListeningSnapshot,
     ListeningSnapshotItem,
     StreamingConnection,
@@ -34,7 +35,7 @@ from app.models import (
 from app.models import (
     ArtistMetadata as ArtistMetadataRow,
 )
-from app.repositories.protocols import AccountRow, LedgerEntry
+from app.repositories.protocols import AccountRow, LedgerEntry, StoredReport
 from app.schemas.credits import Bucket
 from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
 from app.schemas.generation import (
@@ -47,6 +48,7 @@ from app.schemas.generation import (
 from app.schemas.integration import ProviderConnection
 from app.schemas.intent import PromptIntent
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
+from app.schemas.report import ListeningReport
 from app.services.catalog.models import CatalogMatch, CatalogMatchMethod
 from app.services.metadata.describe import merge_stored_llm_tags
 from app.services.metadata.models import (
@@ -1434,3 +1436,43 @@ def _to_catalog_match(row: CatalogTrackMatch) -> CatalogMatch:
         track_name=row.track_name,
         artist_name=row.artist_name,
     )
+
+
+class SqlListeningReportRepository:
+    """Aylık rapor deposu (spec 2026-08-30 §5). Kullanıcı başına tek satır."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get(self, user_id: str) -> StoredReport | None:
+        row = await self.session.get(ListeningReportRow, uuid.UUID(user_id))
+        if row is None:
+            return None
+        return StoredReport(
+            fingerprint=row.period_fingerprint,
+            report=ListeningReport.model_validate(row.payload_json),
+        )
+
+    async def save(self, user_id: str, fingerprint: str, report: ListeningReport) -> None:
+        # Upsert: kullanıcı başına tek satır. `ON CONFLICT` olmadan iki eşzamanlı
+        # istek ikinci satırı yazmaya çalışıp PK ihlaliyle düşerdi -- ve bu yol
+        # kullanıcının ekranı, hata görmesi için hiçbir sebep yok.
+        statement = insert(ListeningReportRow).values(
+            user_id=uuid.UUID(user_id),
+            period_fingerprint=fingerprint,
+            payload_json=report.model_dump(mode="json"),
+            source_captured_at=report.source_captured_at,
+            generated_at=report.generated_at or datetime.now(UTC),
+        )
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ListeningReportRow.user_id],
+                set_={
+                    "period_fingerprint": statement.excluded.period_fingerprint,
+                    "payload_json": statement.excluded.payload_json,
+                    "source_captured_at": statement.excluded.source_captured_at,
+                    "generated_at": statement.excluded.generated_at,
+                },
+            )
+        )
+        await self.session.commit()

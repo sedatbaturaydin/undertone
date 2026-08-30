@@ -15,12 +15,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from app.repositories.protocols import AccountRow, LedgerEntry
+from app.repositories.protocols import AccountRow, LedgerEntry, StoredReport
 from app.schemas.credits import Bucket, LedgerKind
 from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
+from app.schemas.report import ListeningReport
 from app.services.catalog.models import CatalogMatch
 from app.services.metadata.describe import merge_stored_llm_tags
 from app.services.metadata.models import (
@@ -932,3 +933,19 @@ class InMemoryFeedbackRepository:
             if owner == user_id:
                 names.setdefault(artist_key, display)
         return list(names.values())[:limit]
+
+
+class InMemoryListeningReportRepository:
+    """Aylık rapor deposu (spec 2026-08-30 §5). Kullanıcı başına tek satır."""
+
+    def __init__(self) -> None:
+        self._rows: dict[str, StoredReport] = {}
+
+    async def get(self, user_id: str) -> StoredReport | None:
+        return self._rows.get(user_id)
+
+    async def save(self, user_id: str, fingerprint: str, report: ListeningReport) -> None:
+        self._rows[user_id] = StoredReport(fingerprint=fingerprint, report=report)
+
+    def drop_user(self, user_id: str) -> None:
+        self._rows.pop(user_id, None)

@@ -21,6 +21,7 @@ from app.repositories.memory import (
     InMemoryEnrichmentJobRepository,
     InMemoryFeedbackRepository,
     InMemoryGenerationRepository,
+    InMemoryListeningReportRepository,
     InMemoryListeningSnapshotRepository,
     InMemoryPlaylistRepository,
     InMemoryStreamingConnectionRepository,
@@ -32,6 +33,7 @@ from app.repositories.protocols import (
     EnrichmentJobRepository,
     FeedbackRepository,
     GenerationRepository,
+    ListeningReportRepository,
     ListeningSnapshotRepository,
     PlaylistRepository,
     StreamingConnectionRepository,
@@ -44,6 +46,7 @@ from app.repositories.sql import (
     SqlEnrichmentJobRepository,
     SqlFeedbackRepository,
     SqlGenerationRepository,
+    SqlListeningReportRepository,
     SqlListeningSnapshotRepository,
     SqlPlaylistRepository,
     SqlStreamingConnectionRepository,
@@ -101,6 +104,9 @@ _memory_playlists = InMemoryPlaylistRepository(_memory_generations)
 # testler arası paylaşmak yerine `conftest.py` her testte taze bir tane enjekte ediyor.
 _memory_credits = InMemoryCreditRepository()
 _memory_feedback = InMemoryFeedbackRepository()
+# Aylık rapor deposu: süreç ömürlü, diğerleriyle aynı gerekçe -- rapor istekler
+# arasında korunmalı, yoksa parmak izi kontrolü her istekte yeniden üretirdi.
+_memory_reports = InMemoryListeningReportRepository()
 
 # V2 havuzunun sanatçı arama cache'i. Süreç seviyesinde ve kullanıcıdan bağımsız:
 # sanatçı kataloğu herkes için aynı, ve asıl kazanç ÜRETİMLER ARASI tekrar
@@ -190,6 +196,18 @@ async def get_feedback_repository(settings: SettingsDep) -> AsyncIterator[Feedba
         yield SqlFeedbackRepository(session)
 
 
+async def get_listening_report_repository(
+    settings: SettingsDep,
+) -> AsyncIterator[ListeningReportRepository]:
+    if not settings.has_database:
+        yield _memory_reports
+        return
+    maker = get_sessionmaker()
+    assert maker is not None
+    async with maker() as session:
+        yield SqlListeningReportRepository(session)
+
+
 async def get_playlist_repository(settings: SettingsDep) -> AsyncIterator[PlaylistRepository]:
     if not settings.has_database:
         yield _memory_playlists
@@ -216,6 +234,9 @@ CatalogMatchRepoDep = Annotated[
 ]
 PlaylistRepoDep = Annotated[PlaylistRepository, Depends(get_playlist_repository)]
 FeedbackRepoDep = Annotated[FeedbackRepository, Depends(get_feedback_repository)]
+ListeningReportRepoDep = Annotated[
+    ListeningReportRepository, Depends(get_listening_report_repository)
+]
 
 
 # LLM_MODEL boşken kullanılacak model. Kullanıcı kararı (2026-08-08): reasoning'siz,

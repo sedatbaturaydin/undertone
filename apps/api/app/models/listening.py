@@ -115,3 +115,30 @@ class ListeningSnapshotItem(Base):
             name="has_provider_id",
         ),
     )
+
+
+class ListeningReportRow(Base):
+    """Aylık dinleme raporu — kullanıcı başına TEK satır (spec 2026-08-30 §5).
+
+    `user_id` birincil anahtar: geçmiş rapor tutulmuyor. Bu, kayan pencere
+    kararının (§1) doğrudan sonucu — arşiv olmayan bir veriden "Temmuz raporu"
+    üretilemez, dolayısıyla satır biriktirmenin okuyucusu olmaz.
+
+    `payload_json` çizime hazır raporun kendisi (`schemas/report.ListeningReport`).
+    Olguları kolonlara açmak, ekran her değiştiğinde migration gerektirirdi ve bu
+    veri sorgulanmıyor: tek okuyucusu aynı kullanıcının ekranı.
+    """
+
+    __tablename__ = "listening_reports"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    period_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    source_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
