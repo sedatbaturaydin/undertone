@@ -1,6 +1,6 @@
 # Aylık rapor — slayt biçimi ve paylaşılabilir kare
 
-> 2026-08-30 · durum: onaylandı, uygulanmadı
+> 2026-08-30 · durum: uygulandı ve emülatörde doğrulandı (§10)
 > Öncülü: [`2026-08-30-aylik-rapor-design.md`](./2026-08-30-aylik-rapor-design.md)
 
 Rapor ekranı kaydırmalı bir sayfa olmaktan çıkıp yatay geçilen slaytlara
