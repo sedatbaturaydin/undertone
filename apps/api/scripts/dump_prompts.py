@@ -26,8 +26,17 @@ from app.services.generation.llm_artists import (
 )
 from app.services.generation.llm_audit import build_audit_messages
 from app.services.generation.llm_curator import CandidateRow, build_curator_messages
+from app.services.generation.llm_familiarity import (
+    FamiliarityRead,
+    build_familiarity_messages,
+)
 from app.services.generation.llm_playlist import TARGET_LENGTH
-from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
+from app.services.generation.steering import (
+    DEFAULT,
+    RetryVariant,
+    for_familiarity,
+    for_variant,
+)
 from app.services.generation.taste_profile import TasteProfile
 
 # Sahte ama gerçekçi profil: bölüm başlıkları ve kesme davranışı görünsün diye
@@ -108,6 +117,15 @@ def main() -> None:
     w()
     w(f"> {PROMPT}")
 
+    familiarity_msgs = build_familiarity_messages(PROMPT)
+    w("\n---\n\n## Pass 0 — tanıdıklık okuması")
+    w()
+    w("İsteğin tanıdıklık talebini okur ve motor kolunu seçer. Profil bu isteme")
+    w("GİRMİYOR: cevaplanan soru \"bu cümle keşif mi istiyor\".")
+    block("Sistem", "", str(familiarity_msgs[0]["content"]))
+    block("Kullanıcı", "İstemin tek içeriği isteğin kendisi.",
+          str(familiarity_msgs[1]["content"]))
+
     artist_msgs = build_artist_messages(PROMPT, PROFILE, count=TARGET_ARTISTS)
     w("\n---\n\n## Pass 1 — sanatçı seçimi")
     block("Sistem", "`{familiar_rule}` ve `{count}` yerine konmuş hâliyle.",
@@ -143,6 +161,21 @@ def main() -> None:
         w(f"Çapa: {anchor_txt} · tanıdık tavanı: %{int(steering.max_known_ratio * 100)}\n")
         w("```text")
         w(steering.directive)
+        w("```")
+
+    w("\n---\n\n## İlk üretimin tanıdıklık kolları")
+    w()
+    w("Pass 0'ın okuması `default` DEĞİLSE aynı `REGENERATION STEER` başlığıyla")
+    w("pass 1, 2 ve 3'e giriyor. Sayılar varyantlarınkiyle aynı, cümle farklı:")
+    w("ilk üretimde ortada \"az önce aldığın liste\" yok.")
+    for read in FamiliarityRead:
+        steering = for_familiarity(read)
+        anchor = steering.familiar_artists
+        anchor_txt = "sınırsız" if anchor is None else str(anchor)
+        w(f"\n### `{read.value}`\n")
+        w(f"Çapa: {anchor_txt} · tanıdık tavanı: %{int(steering.max_known_ratio * 100)}\n")
+        w("```text")
+        w(steering.directive or "(yönlendirme yok — motorun varsayılanı)")
         w("```")
 
     w("\n---\n\n## Varsayılan yönlendirme")

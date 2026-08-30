@@ -53,6 +53,12 @@ from app.services.generation.llm_curator import (
     curator_json_schema,
     to_selection,
 )
+from app.services.generation.llm_familiarity import (
+    FamiliarityResult,
+    build_familiarity_messages,
+    familiarity_json_schema,
+    to_familiarity_read,
+)
 from app.services.generation.llm_playlist import (
     SuggestedTrack,
     build_messages,
@@ -109,6 +115,13 @@ ARTIST_TIMEOUT_SECONDS = 25.0
 # Pass 1'den ayrı sabit, çünkü darboğazı girdi işleme, çıktı üretimi değil
 # (paylaşılan zaman aşımının iki farklı kısıtı taşıyamadığı commit 4607ae9'da ölçüldü).
 CURATOR_TIMEOUT_SECONDS = 30.0
+
+# V2 pass 0 (tanıdıklık okuması): hattın en küçük çağrısı — sabit istem, tek satır
+# istek, tek enum cevap. Tavan pass 1'in 25 sn'sinden DAR: bu çağrı pass 1'den önce
+# koşuyor ve gecikmesi doğrudan kullanıcının beklediği süreye biniyor. Okuma
+# gelmezse kaybedilen şey motorun varsayılan davranışı, yani hiçbir şey; onun için
+# uzun beklemeye değmez.
+FAMILIARITY_TIMEOUT_SECONDS = 10.0
 
 # 429'daki Retry-After tavanı: kullanıcı senkron bekliyor, daha fazlası bekletilemez.
 _MAX_RETRY_AFTER_SECONDS = 10.0
@@ -650,3 +663,73 @@ class OpenAIAuditor:
             time.monotonic() - started,
         )
         return replace(result, usage=usage_from_payload(payload))
+
+
+class OpenAIFamiliarityReader:
+    """V2 pass 0: isteğin tanıdıklık talebini okur (spec 2026-08-30).
+
+    `OpenAICurator`/`OpenAIAuditor` ile aynı hata politikası: yükseltmez,
+    `default` okumasıyla döner. Bir kalite katmanının üretimi düşürmesi kabul
+    edilemez ve buradaki düşüş bedava — `default` zaten motorun varsayılanı.
+
+    En ucuz çağrı: istem sabit + tek satır istek, cevap tek enum. Yeniden deneme
+    de PAYLAŞILIYOR (`_post_with_single_retry`), ama tavan ayrı: kullanıcı bu
+    çağrıyı pass 1'den ÖNCE bekliyor ve gecikmesi doğrudan toplam süreye biniyor.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    async def read(self, prompt: str) -> FamiliarityResult:
+        started = time.monotonic()
+        body = {
+            "model": self._model,
+            "messages": build_familiarity_messages(prompt),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": familiarity_json_schema(),
+            },
+        }
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key,
+                    self._prefer_ipv4,
+                    self._transport,
+                    FAMILIARITY_TIMEOUT_SECONDS,
+                ),
+                body,
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Tanıdıklık okunamadı, varsayılan kolla devam ediliyor: %s (%.1f sn)",
+                type(exc).__name__,
+                time.monotonic() - started,
+            )
+            return FamiliarityResult()
+
+        read = to_familiarity_read(raw)
+        logger.info(
+            "llm tanıdıklık okuması: model=%s okuma=%s süre=%.1fsn",
+            self._model,
+            read.value,
+            time.monotonic() - started,
+        )
+        return FamiliarityResult(read=read, usage=usage_from_payload(payload))

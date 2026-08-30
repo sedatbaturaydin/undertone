@@ -13,6 +13,7 @@ from app.schemas.intent import PromptIntent
 from app.services.generation.llm_artists import ArtistGuidance, ArtistPick
 from app.services.generation.llm_audit import AuditResult
 from app.services.generation.llm_curator import CandidateRow, CurationResult
+from app.services.generation.llm_familiarity import FamiliarityResult
 from app.services.generation.llm_playlist import SuggestedTrack
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
@@ -37,6 +38,21 @@ class PlaylistGenerator(Protocol):
 
         Başarısızlıkta `PlaylistGenerationFailed` yükseltir — bu Protocol'ün
         kardeşlerinden kasıtlı farkı (bkz. errors.py).
+        """
+        ...
+
+
+class FamiliarityReader(Protocol):
+    async def read(self, prompt: str) -> FamiliarityResult:
+        """V2 pass 0: isteğin TANIDIKLIK talebini okur (spec 2026-08-30).
+
+        Profil almıyor: cevaplanan soru "bu cümle keşif mi istiyor", kullanıcının
+        ne dinlediği o cevabı değiştirmiyor.
+
+        `PlaylistCurator`/`SelectionAuditor` ile aynı hata politikası: yükseltmez,
+        `default` okumasıyla döner ve hat bugünkü davranışıyla koşar. Bir kalite
+        katmanı için üretim düşürmek kabul edilemez -- üstelik burada düşülen yer
+        motorun zaten doğru olan varsayılanı.
         """
         ...
 

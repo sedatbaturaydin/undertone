@@ -5,18 +5,18 @@
 > duruyor ama canlı yolda değil — onun belgesi
 > [`ONERI_MOTORU_DURUM.md`](./ONERI_MOTORU_DURUM.md), 2026-08-22'de dondu.
 >
-> Son güncelleme: 2026-08-29
+> Son güncelleme: 2026-08-30
 
-Bir cümlelik istekten 25 parçalık listeye giden yol: üç LLM geçişi, bir katalog
+Bir cümlelik istekten 25 parçalık listeye giden yol: dört LLM geçişi, bir katalog
 havuzu ve LLM'in itaatine güvenmeyen bir deterministik katman.
 
 | | |
 |---|---|
 | Motor | `llm_v2` |
-| Model | `gpt-4.1-mini` (pass 1, 2, 3) |
-| Üretim süresi | **18,8 sn** (medyan, 7 istem, 2026-08-29) |
-| Maliyet | **~0,54 cent/üretim** (ölçüldü, üç geçiş dahil) |
-| Test | 1050 geçiyor, `pyright` temiz |
+| Model | `gpt-4.1-mini` (pass 0, 1, 2, 3) |
+| Üretim süresi | **18,8 sn** (medyan, 7 istem, 2026-08-29 — pass 0 öncesi) |
+| Maliyet | **~0,54 cent/üretim** (2026-08-29, üç geçiş) + pass 0 ~%3 (2026-08-30 ölçümü) |
+| Test | 1079 geçiyor |
 
 **İlgili belgeler**
 
@@ -49,6 +49,7 @@ tekrarlanmıyor.
 ## 2. Akış
 
 ```
+pass 0 (LLM)      İstek  ->  tanıdıklık okuması (familiar | default | discovery) -> motor kolu
 pass 1 (LLM)      İstek + zevk profili  ->  24 sanatçı (anchors + discoveries) + seek/avoid + plan
 katalog havuzu    Sanatçı başına 10 gerçek parça  ->  ~136 aday
 pass 2 (LLM)      Havuzdan 25 aday kimliği + sıralama
@@ -56,7 +57,94 @@ pass 3 (LLM)      Duruş denetimi: her parçaya bir yargı, yalnız kırıkları
 kota merdiveni    Deterministik kalite kontrolü; gevşemeler loglanır
 ```
 
-Üçü modele soruyor, ikisi sormuyor — ve sormayanlar son sözü söylüyor.
+Dördü modele soruyor, ikisi sormuyor — ve sormayanlar son sözü söylüyor.
+
+---
+
+## 2.5 Pass 0 — tanıdıklık okuması
+
+> Eklendi 2026-08-30. §10.1'in bulduğu 1 numaralı kusurun kapanışı.
+
+Motorun tanıdıklık kolları (`familiar_artists`, `max_known_ratio`) 2026-08-29'da
+yazıldı ve deterministik çalışıyor — ama onlara basan tek şey yeniden üretme
+sayfasındaki düğmelerdi. Kullanıcının **ilk üretimde yazdığı cümlenin** kollara
+giden hiçbir yolu yoktu; cümlenin karşılaştığı tek şey pass 1'in istemindeki
+`_familiar_rule` metniydi ve o metin ters yöne itiyor ("an artist the user
+listens to a lot that also fits the request is the BEST answer you can give").
+
+Pass 0 tek soruyu soruyor: **bu cümle keşif mi istiyor.** Cevap üç değerli enum
+(`familiar` / `default` / `discovery`) ve doğrudan `Steering`e çevriliyor.
+
+| Okuma | Çapa (`familiar_artists`) | Tanıdık tavanı | Ne değişiyor |
+|---|---|---|---|
+| `familiar` | sınırsız | %70 | Profil sanatçıları ve yakın komşuları öne çıkıyor |
+| `default` | sınırsız | %35 | **Motorun bugünkü davranışı, birebir** |
+| `discovery` | 0 | %10 | Profilde geçen hiçbir sanatçı listeye girmiyor |
+
+**Neden ayrı bir çağrı, pass 1'in içinde bir alan değil.** Kol pass 1'in istemini
+KURARKEN biliniyor olmalı: `_familiar_rule(0)` çapa listesini baştan kapatıyor ve
+model sanatçıları o kuralla seçiyor. Pass 1'e sonradan sorup çapaları atmak,
+modelin profili davet eden bir istemle kurduğu listeyi budamak olurdu — kalan
+sanatçı sayısı `MIN_VIABLE_ARTISTS`e dayanır ve kısıt gevşerdi.
+
+**Profil bu isteme girmiyor.** Cevaplanan soru isteğin kendisiyle ilgili;
+kullanıcının ne dinlediği onu değiştirmiyor. İstemi ucuz tutan da bu: sabit
+sistem metni + tek satır istek + tek enum cevap — ölçüldü, çağrı başına **~362
+girdi + 7 çıktı token**. Üretimin ~8.600 girdi token'ının yanında maliyetin
+**~%3'ü**. (Tasarım sırasındaki "~%1" tahmini yanlıştı; sabit sistem istemi
+sanılandan uzun.)
+
+**`default` bir düşüş değil, doğru cevap.** İstem bunu açıkça söylüyor: istekler
+ruh hâli, an, tür, duruş tarif eder — hiçbiri tanıdıklık hakkında bir şey
+söylemez. Ayrıca üç tuzak isimle ayrılıyor: *obscure/underground/deep cuts*
+(müziğin ne kadar bilindiği, bu kullanıcının ne bildiği değil), *yeni/bu yılın
+kayıtları* (yayın tarihi), ve *tür adı* (bir tür söylemek yabancı istemek
+değil).
+
+**Hata politikası kürator ve denetimle aynı:** yükseltmez, `default` döner. Bir
+kalite katmanı için üretim düşürmek kabul edilemez — üstelik düşülen yer
+motorun zaten doğru olan varsayılanı.
+
+**Yeniden üretimde pass 0 KOŞMUYOR.** Kullanıcı "daha tanıdık" düğmesine
+bastıysa karar verilmiştir; kaynak promptu yeniden okumak o kararı ezerdi
+(kaynak prompt keşif cümlesi taşıyorsa düğme sessizce tersine dönerdi). Kablo
+tipte değil, çağrı yerinde tutuluyor: `retry` ucu okuyucuyu `_run_generation`a
+hiç geçmiyor.
+
+**Ölçüm:** `metadata.tanidiklik` okumayı taşıyor ve `None` ile `default` farklı
+şeyler — ilki kablonun koşmadığını (yeniden üretim / anahtarsız kurulum),
+ikincisi koşup talep bulmadığını söylüyor. Pass 0'ın token'ları
+`llm_girdi_token`a ekleniyor: ölçüm kendi maliyetini gizlememeli.
+
+### Canlı ölçüm — 2026-08-30
+
+Sınıflandırma tek başına koşuldu (playlist üretilmedi; Spotify/DB gerekmiyor,
+maliyet kuruşun altında). 14 istek, elle yazılmış beklentiye karşı: **14/14
+beklenenle aynı.**
+
+| Grup | İstek | Okunan |
+|---|---|---|
+| Ölçüm istemleri (7) | "Clairo sisli...", "BCNR gibi...", "gece yürürken...", "melankolik...", "genel zevkime göre..." | `default` |
+| | "Hiç bilmediğim şeyler keşfetmek istiyorum" | `discovery` |
+| | "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun" | `discovery` |
+| **Tuzaklar** | "Underground, hiç hit olmayan şeyler olsun" | `default` |
+| | "Bu yıl çıkan yeni kayıtlardan bir liste" | `default` |
+| | "Shoegaze bir playlist yap" | `default` |
+| Açık uçlar | "Bildiğim sevdiğim şarkılar olsun, yeni bir şey istemiyorum" / "Favorilerimden oluşsun" | `familiar` |
+| | "Beni şaşırt, hiç duymadığım isimler olsun" / "Dinlediklerimin dışına çık" | `discovery` |
+
+Üç tuzağın üçü de doğru ayrıldı — istemdeki "obscure ≠ unfamiliar", "yeni kayıt
+≠ tanımadığın" ve "tür adı ≠ yabancı isteme" kuralları tuttu.
+
+**Bulunan sınır: eksen üç değerli, istekler değil.** "Son zamanlarda
+dinlediklerime yakın ama çoğu yeni olsun" `discovery` okundu ve o kol
+`familiar_artists=0` demek — yani "yakın" tarafı tamamen düşüyor. Okuma yanlış
+değil (istek gerçekten keşif istiyor) ama kol isteğin yarısını karşılamıyor.
+Kısmi bir keşif basamağı (`familiar_artists=2`, tavan %20 gibi) gerekebilir;
+ölçülmedi, açık iş.
+
+`DENENMEDİ:` uçtan uca tur (pass 0 + gerçek playlist üretimi) koşulmadı —
+`tanidiklik` sütununun listeye ne yaptığı canlıda görülmedi.
 
 ---
 
@@ -580,6 +668,9 @@ göre ayarlanmadı).
 
 #### Ölçümün ortaya çıkardığı iki gerçek kusur
 
+> **1 numaralı kusur 2026-08-30'da KAPANDI** — pass 0 (§2.5). Aşağıdaki teşhis
+> olduğu gibi duruyor: kapanışın gerekçesi bu.
+
 **1. İstem, varyantın bastığı kollara ulaşamıyor.** "Hiç bilmediğim şeyler
 keşfetmek istiyorum" isteği `Steering.DEFAULT` ile koştu: çapa tavanı 3, tanıdık
 parça tavanı %35. Sonuç, listenin **1. ve 3. sırasında kullanıcının short_term
@@ -635,13 +726,16 @@ zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
 
 Öncelik sırası 2026-08-29 canlı ölçümünden (§10.1) sonra güncellendi.
 
-- **İstem tanıdıklık kollarına ulaşamıyor.** Ölçümde en somut kusur bu: "hiç
-  bilmediğim şeyler keşfetmek istiyorum" isteği varsayılan çapa tavanıyla
-  (3 sanatçı, %35 tanıdık parça) koştu ve listeyi kullanıcının 1 numaralı
-  sanatçısıyla açtı. `discovery` varyantının bastığı kollar (`familiar_artists`,
-  `max_known_ratio`) aynı isteği doğru cevaplıyor ama onlara yalnızca yeniden
-  üretme düğmesinden ulaşılıyor. Pass 1 zaten `seek`/`avoid` üretiyor; oraya
-  tanıdıklık yönelimi de eklenip `Steering`e bağlanabilir.
+- ~~**İstem tanıdıklık kollarına ulaşamıyor.**~~ **KAPANDI 2026-08-30**: pass 0
+  (§2.5) isteği okuyup `Steering`e bağlıyor. Seçilen yol pass 1'e alan eklemek
+  DEĞİL ayrı bir çağrı oldu — kol, pass 1'in istemi kurulurken biliniyor olmalı.
+  Sınıflandırma canlı ölçüldü: 14/14. Uçtan uca tur (pass 0 + üretim) henüz
+  koşulmadı; `metadata.tanidiklik` o sütunu taşıyor.
+- **Tanıdıklık ekseni üç değerli, istekler değil** (pass 0'ın canlı ölçümünde
+  bulundu). "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun" `discovery`
+  okunuyor ve o kol profil sanatçılarını tamamen kapatıyor — isteğin "yakın"
+  yarısı düşüyor. Kısmi bir basamak (`familiar_artists=2`, tavan ~%20)
+  denenebilir; ölçülmedi.
 - **`_matches_artist` ölçülen parça kaybına yol açıyor.** Artık örnekli:
   `artist:"Julien Baker"` araması beş parça döndürdü, hepsinin ilk sanatçısı
   `boygenius` olduğu için birebir ad karşılaştırması hepsini eledi ve sanatçı
@@ -682,14 +776,15 @@ zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
 
 | Dosya | Ne yapıyor |
 |---|---|
+| `services/generation/llm_familiarity.py` | Pass 0: tanıdıklık okuması — şema, istem, ayrıştırıcı |
 | `services/generation/llm_artists.py` | Pass 1: şema, istem, ayrıştırıcı |
 | `services/generation/catalog_pool.py` | Katalog havuzu, cache, bütçe |
 | `services/generation/llm_curator.py` | Pass 2: aday satırı, yönlendirme, seçim |
 | `services/generation/llm_audit.py` | Pass 3: denetim şeması, istem, doğrulama |
 | `services/generation/llm_pipeline_v2.py` | Hattın kendisi + deterministik katman |
 | `services/generation/taste_profile.py` | Zevk profili ve istem bloğu |
-| `services/generation/steering.py` | Yeniden üretme varyantları |
-| `services/llm/openai.py` | Üç geçişin OpenAI adaptörleri |
+| `services/generation/steering.py` | Motor kolları: yeniden üretme varyantları + pass 0 okumaları |
+| `services/llm/openai.py` | Dört geçişin OpenAI adaptörleri |
 | `api/v1/generations.py` | Uç, kredi akışı, metadata logu |
 
 **İstem metinlerinin birebir hâli bu belgede DEĞİL**,

@@ -36,6 +36,7 @@ from app.services.generation.catalog_pool import (
 )
 from app.services.generation.llm_artists import TARGET_ARTISTS, ArtistTier
 from app.services.generation.llm_curator import CandidateRow
+from app.services.generation.llm_familiarity import FamiliarityResult
 from app.services.generation.llm_pipeline import LlmPipelineResult, build_playlist_items
 from app.services.generation.llm_playlist import TARGET_LENGTH
 from app.services.generation.steering import DEFAULT, Steering
@@ -261,7 +262,16 @@ async def run_llm_pipeline_v2(
     cache: ArtistTrackCache | None = None,
     steering: Steering = DEFAULT,
     auditor: SelectionAuditor | None = None,
+    familiarity: FamiliarityResult | None = None,
 ) -> LlmPipelineResult:
+    """`familiarity`: pass 0'ın sonucu (spec 2026-08-30), yalnızca ÖLÇÜM için.
+
+    Kolu zaten `steering` taşıyor — okuma buraya kararı tekrar etmek için değil,
+    iki sayıyı görünür kılmak için geliyor: çağrının token'ları (yoksa üretim
+    başına maliyet pass 0'ı saymaz) ve hangi kolun bastığı (yoksa "keşif isteği
+    keşif listesi verdi mi" sorusu metadata'dan cevaplanamaz). Yeniden üretimde
+    None: orada kolu kullanıcının düğmesi seçiyor ve izi `retry_variant`.
+    """
     started = time.monotonic()
     pick = await picker.pick(prompt, profile, count=artist_count, steering=steering)
     pass1_ms = int((time.monotonic() - started) * 1000)
@@ -445,6 +455,8 @@ async def run_llm_pipeline_v2(
     )
     pass2_ms = int((time.monotonic() - started) * 1000)
     usage = pick.usage + curation.usage
+    if familiarity is not None:
+        usage = usage + familiarity.usage
 
     selection = curation.selected
     curator_failed = not selection
@@ -600,6 +612,11 @@ async def run_llm_pipeline_v2(
         "denetim_kabul": audit_counts[1],
         "denetim_kirik": audit_counts[2],
         "denetim_ms": audit_ms,
+        # Pass 0 (spec 2026-08-30). `None` = okuma yapılmadı (yeniden üretim ya da
+        # anahtarsız kurulum); `default` = okundu ve talep bulunmadı. İkisi farklı
+        # şeyler: ilki kablonun koşmadığını, ikincisi koşup motoru haklı olarak
+        # yerinde bıraktığını söylüyor.
+        "tanidiklik": familiarity.read.value if familiarity is not None else None,
         # Üretim başına token (girdi dokümanı §21). Maliyet burada hesaplanmıyor:
         # fiyat tablosu kodda eskir, hesap fiyatın yaşadığı yerde yapılır.
         "llm_girdi_token": usage.prompt_tokens,

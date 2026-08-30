@@ -30,12 +30,15 @@ from dataclasses import dataclass, replace
 
 from app.schemas.generation import PlaylistItem, RetryVariant
 from app.services.catalog.matching import name_key
+from app.services.generation.llm_familiarity import FamiliarityRead
 
 __all__ = [
     "DEFAULT",
+    "FamiliarityRead",
     "RetryVariant",
     "Steering",
     "excluded_song_keys",
+    "for_familiarity",
     "for_note",
     "for_variant",
 ]
@@ -142,6 +145,43 @@ _DARKER = Steering(
     excluded_songs=frozenset(),
 )
 
+# --- İlk üretimin kolları (pass 0, 2026-08-30) --------------------------------
+#
+# Varyant kollarıyla AYNI sayılar, FARKLI cümle. Sayılar aynı çünkü "keşif"
+# kullanıcı düğmeye bastığında da cümlesine yazdığında da aynı şeyi istiyor;
+# cümle farklı çünkü ilk üretimde ortada "az önce aldığın liste" YOK — varyant
+# metinlerini buraya kopyalamak modele var olmayan bir bağlam anlatırdı.
+#
+# Yönlendirme BOŞ BIRAKILMADI: `familiar_artists` yalnızca pass 1'in istemine,
+# `max_known_ratio` yalnızca deterministik kota merdivenine giriyor. Pass 2
+# (kürasyon) ve pass 3 (denetim) kolun sayısal tarafını hiç görmüyor, gördükleri
+# tek şey bu cümle. Özellikle `familiar` tarafında cümlesiz bir kol, kota
+# tavanını yükseltip onu dolduracak parçayı hiç istememek olurdu.
+_READ_FAMILIAR = replace(
+    _FAMILIAR,
+    directive=(
+        "The user explicitly asked for music they ALREADY KNOW. Lean on the "
+        "artists in their profile and their close neighbours; a track they "
+        "already love that answers the request is exactly what they asked for."
+    ),
+)
+
+_READ_DISCOVERY = replace(
+    _DISCOVERY,
+    directive=(
+        "The user explicitly asked for music they do NOT know yet. Do not choose "
+        "any artist that appears in their profile; use it to understand their "
+        "taste and build the list from names they have never heard."
+    ),
+)
+
+_BY_READ = {
+    FamiliarityRead.familiar: _READ_FAMILIAR,
+    FamiliarityRead.default: DEFAULT,
+    FamiliarityRead.discovery: _READ_DISCOVERY,
+}
+
+
 _BY_VARIANT = {
     RetryVariant.familiar: _FAMILIAR,
     RetryVariant.discovery: _DISCOVERY,
@@ -181,6 +221,16 @@ def for_note(note: str) -> Steering:
 
 def for_variant(variant: RetryVariant) -> Steering:
     return _BY_VARIANT[variant]
+
+
+def for_familiarity(read: FamiliarityRead) -> Steering:
+    """Pass 0'ın okuduğu talebi motor koluna çevirir.
+
+    `default` -> `DEFAULT`: okuma bir talep bulmadıysa motor bugünkü davranışıyla
+    koşar. Bu eşitlik bir testle korunuyor — pass 0'ın eklenmesi, talep taşımayan
+    isteklerin listesini YAPI GEREĞİ değiştirmemeli.
+    """
+    return _BY_READ[read]
 
 
 def excluded_song_keys(items: Iterable[PlaylistItem]) -> frozenset[str]:
