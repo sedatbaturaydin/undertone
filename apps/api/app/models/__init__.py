@@ -12,7 +12,7 @@ from app.models.generation import (
     GeneratedPlaylistItem,
     GenerationRequest,
 )
-from app.models.listening import ListeningSnapshot, ListeningSnapshotItem
+from app.models.listening import ListeningReportRow, ListeningSnapshot, ListeningSnapshotItem
 from app.models.metadata import (
     ArtistIdentity,
     ArtistMetadata,
@@ -32,6 +32,7 @@ __all__ = [
     "GeneratedPlaylist",
     "GeneratedPlaylistItem",
     "GenerationRequest",
+    "ListeningReportRow",
     "ListeningSnapshot",
     "ListeningSnapshotItem",
     "StreamingConnection",

@@ -6,6 +6,7 @@ import type {
   Generation,
   InsufficientCreditsDetail,
   ListeningOverview,
+  ListeningReport,
   Playlist,
   PlaylistExportInput,
   PlaylistExportResult,
@@ -119,6 +120,9 @@ export const api = {
       method: 'POST',
     }),
   listeningOverview: () => request<ListeningOverview>('/listening'),
+  // Son dört haftanın raporu. Kredi harcamıyor; sunucu dinleme penceresi
+  // değişmedikçe saklanan raporu döndürüyor (spec §5).
+  listeningReport: () => request<ListeningReport>('/listening/report'),
 
   getPlaylist: (playlistId: string) => request<Playlist>(`/playlists/${playlistId}`),
   exportPlaylistToSpotify: (playlistId: string, input: PlaylistExportInput = {}) =>

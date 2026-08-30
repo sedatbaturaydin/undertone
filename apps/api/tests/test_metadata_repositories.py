@@ -758,3 +758,23 @@ async def test_cached_artists_by_name_case_insensitive(artists) -> None:
     assert set(found) == {"black country, new road"}
     assert found["black country, new road"].provider_artist_id == "sp-bcnr"
     assert found["black country, new road"].tags == {"alternative": 1.0}
+
+
+async def test_raw_genres_esleNMEMIS_tur_adlarini_donduruyor(artists) -> None:
+    """`tags_by_provider_id` ontoloji etiketini veriyor (`grindcore` -> `metal`);
+    rapor spesifik tür adını istiyor ve o yalnızca `raw_genres_json`da (spec §6)."""
+    resolved = make_resolved()
+    await artists.save_identity(make_ref(), resolved)
+    await artists.save_metadata(make_metadata(resolved.mbid))
+
+    result = await artists.raw_genres_by_provider_id("spotify", ["sp-1", "sp-yok"])
+
+    assert result == {"sp-1": ["alternative rock"]}
+
+
+async def test_raw_genres_metadatasi_yazilmamis_idyi_ATLIYOR(artists) -> None:
+    """Eksik anahtar "bu sanatçı henüz zenginleştirilmedi" demek; boş liste yazmak
+    "türü yok" derdi ve ikisi farklı şeyler."""
+    await artists.save_identity(make_ref(), make_resolved())
+
+    assert await artists.raw_genres_by_provider_id("spotify", ["sp-1"]) == {}

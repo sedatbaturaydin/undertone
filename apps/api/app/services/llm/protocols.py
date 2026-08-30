@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.schemas.intent import PromptIntent
+from app.schemas.report import ReportFacts
 from app.services.generation.llm_artists import ArtistGuidance, ArtistPick
 from app.services.generation.llm_audit import AuditResult
 from app.services.generation.llm_curator import CandidateRow, CurationResult
@@ -17,6 +18,7 @@ from app.services.generation.llm_familiarity import FamiliarityResult
 from app.services.generation.llm_playlist import SuggestedTrack
 from app.services.generation.steering import DEFAULT, Steering
 from app.services.generation.taste_profile import TasteProfile
+from app.services.report.phrases import ReportResult
 
 
 class PromptInterpreter(Protocol):
@@ -38,6 +40,17 @@ class PlaylistGenerator(Protocol):
 
         Başarısızlıkta `PlaylistGenerationFailed` yükseltir — bu Protocol'ün
         kardeşlerinden kasıtlı farkı (bkz. errors.py).
+        """
+        ...
+
+
+class ReportWriter(Protocol):
+    async def write(self, facts: ReportFacts) -> ReportResult:
+        """Aylık raporun serbest ifadeleri (spec 2026-08-30 §4).
+
+        `PlaylistCurator`/`SelectionAuditor` ile aynı hata politikası: yükseltmez,
+        BOŞ sonuç döner. Rapor ifadesiz de üretiliyor — sayılmış döküm tek başına
+        ayakta duruyor, LLM onun üstüne yazıyor.
         """
         ...
 

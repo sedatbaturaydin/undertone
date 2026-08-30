@@ -33,6 +33,7 @@ from dataclasses import replace
 import httpx
 
 from app.schemas.intent import PromptIntent
+from app.schemas.report import ReportFacts
 from app.services.generation.llm_artists import (
     ArtistGuidance,
     ArtistPick,
@@ -80,6 +81,13 @@ from app.services.metadata.describe import (
     to_artist_descriptions,
 )
 from app.services.metadata.models import DescribeTarget
+from app.services.report.phrases import (
+    ReportResult,
+    allowed_basis,
+    build_report_messages,
+    report_json_schema,
+    to_phrases,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +123,12 @@ ARTIST_TIMEOUT_SECONDS = 25.0
 # Pass 1'den ayrı sabit, çünkü darboğazı girdi işleme, çıktı üretimi değil
 # (paylaşılan zaman aşımının iki farklı kısıtı taşıyamadığı commit 4607ae9'da ölçüldü).
 CURATOR_TIMEOUT_SECONDS = 30.0
+
+# Aylık rapor: girdi küçük (iki etiket listesi + on satır), çıktı 3-5 kısa ifade.
+# Kullanıcı ekranda bekliyor ama bu bir playlist üretimi değil ve tur başına bir
+# kez koşuyor (parmak izi değişmedikçe hiç koşmuyor); 20 sn ölçülen yükün kat kat
+# üstünde ve beklemeyi uzatmıyor.
+REPORT_TIMEOUT_SECONDS = 20.0
 
 # V2 pass 0 (tanıdıklık okuması): hattın en küçük çağrısı — sabit istem, tek satır
 # istek, tek enum cevap. Tavan pass 1'in 25 sn'sinden DAR: bu çağrı pass 1'den önce
@@ -733,3 +747,73 @@ class OpenAIFamiliarityReader:
             time.monotonic() - started,
         )
         return FamiliarityResult(read=read, usage=usage_from_payload(payload))
+
+
+class OpenAIReportWriter:
+    """Aylık raporun ifadeleri (spec 2026-08-30).
+
+    `OpenAICurator`/`OpenAIAuditor` ile aynı hata politikası: yükseltmez, boş
+    sonuç döner ve rapor İFADESİZ kaydedilir. Rapor bir LLM ürünü değil, sayılmış
+    bir dökümün üstüne yazılmış birkaç cümle — cümleler gelmezse döküm durur.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        prefer_ipv4: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._prefer_ipv4 = prefer_ipv4
+        self._transport = transport
+
+    async def write(self, facts: ReportFacts) -> ReportResult:
+        if not facts.genre_tags and not facts.mood_tags:
+            # Dayanacak etiket yok: doğrulama zaten her ifadeyi atardı, çağrı
+            # boşa para olurdu.
+            return ReportResult()
+        started = time.monotonic()
+        body = {
+            "model": self._model,
+            "messages": build_report_messages(facts),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": report_json_schema(),
+            },
+        }
+        try:
+            payload = await _post_with_single_retry(
+                lambda: _build_client(
+                    self._api_key, self._prefer_ipv4, self._transport, REPORT_TIMEOUT_SECONDS
+                ),
+                body,
+            )
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+        except (
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning(
+                "Rapor ifadeleri alınamadı, rapor ifadesiz üretiliyor: %s (%.1f sn)",
+                type(exc).__name__,
+                time.monotonic() - started,
+            )
+            return ReportResult()
+
+        phrases = to_phrases(raw, allowed=allowed_basis(facts))
+        usage = payload.get("usage") or {}
+        logger.info(
+            "llm rapor: model=%s ifade=%d girdi=%s çıktı=%s süre=%.1fsn",
+            self._model,
+            len(phrases),
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            time.monotonic() - started,
+        )
+        return ReportResult(phrases=phrases, usage=usage_from_payload(payload))

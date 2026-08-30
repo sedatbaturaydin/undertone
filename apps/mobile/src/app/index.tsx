@@ -165,6 +165,18 @@ export default function HomeScreen() {
             >
               <Text style={[styles.shelf, { color: palette.textMuted }]}>▤</Text>
             </Pressable>
+            {/* Rapor: üçüncü ikon, aynı gerekçe. Glif yine emoji DEĞİL (◷,
+                Geometric Shapes) -- renkli bir emoji bu tipografik dilde
+                yabancı durur ve tema rengini almaz. */}
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Dinleme raporu"
+              onPress={() => router.push('/report')}
+              hitSlop={8}
+              style={styles.iconButton}
+            >
+              <Text style={[styles.shelf, { color: palette.textMuted }]}>◷</Text>
+            </Pressable>
           </View>
         </View>
 

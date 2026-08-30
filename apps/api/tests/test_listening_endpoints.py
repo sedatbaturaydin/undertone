@@ -12,10 +12,15 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_listening_repository, get_spotify_token_manager
+from app.api.dependencies import (
+    get_listening_repository,
+    get_report_writer,
+    get_spotify_token_manager,
+)
 from app.api.v1 import integrations
 from app.main import app
 from app.repositories.memory import InMemoryListeningSnapshotRepository
+from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.music.models import PlayEvent, ProviderArtist, ProviderTrack, TimeRange
 from app.services.spotify.errors import (
@@ -275,3 +280,109 @@ def test_overview_caps_at_ten_items(
 
 def test_overview_requires_auth(client: TestClient) -> None:
     assert client.get("/api/v1/listening").status_code == 401
+
+
+# --- Aylık dinleme raporu (spec 2026-08-30) ---------------------------------------
+
+
+def _connect(repos) -> None:
+    """Bağlı Spotify hesabı.
+
+    `conftest.spotify_ready` bunu YAPMIYOR — o fixture anlık görüntü ve token
+    yöneticisi kuruyor, bağlantı satırı değil; raporun 409 kontrolü bağlantı
+    satırına bakıyor.
+    """
+    _users, _generations, connections, _snapshots = repos
+    connections._store[(TEST_USER_ID, "spotify")] = ProviderConnection(
+        provider="spotify",
+        provider_user_id="sp-1",
+        connected_at=NOW,
+    )
+
+
+@pytest.fixture
+def no_writer() -> Iterator[None]:
+    """Rapor ifadesiz üretiliyor: testler ağa çıkmamalı.
+
+    İfadelerin kendi testleri var (`test_report_phrases.py`); burada test edilen
+    şey ucun sözleşmesi."""
+    app.dependency_overrides[get_report_writer] = lambda: None
+    yield
+    app.dependency_overrides.pop(get_report_writer, None)
+
+
+def test_rapor_spotify_bagli_degilse_409(
+    client: TestClient, auth_headers: dict[str, str], no_writer
+) -> None:
+    """"Veri yok" ile "bağlı değil" farklı şeyler: ilki bekle, ikincisi bağlan
+    demek. Bağlanmamış kullanıcıya hiç dolmayacak bir ekran açmak yanlış olurdu."""
+    response = client.get("/api/v1/listening/report", headers=auth_headers)
+
+    assert response.status_code == 409
+    assert "Spotify" in response.json()["detail"]
+
+
+def test_rapor_veri_yokken_bayrak_donuyor(
+    client: TestClient, auth_headers: dict[str, str], repos, no_writer
+) -> None:
+    """Hata değil: boş rapor "bu ay hiçbir şey dinlemedin" gibi okunurdu."""
+    _connect(repos)
+
+    response = client.get("/api/v1/listening/report", headers=auth_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["has_data"] is False
+    assert body["facts"]["genre_tags"] == []
+
+
+def test_rapor_SHORT_TERM_penceresini_okuyor(
+    client: TestClient, auth_headers: dict[str, str], repos, listening, no_writer
+) -> None:
+    """Rapor `short_term` (kayan ~4 hafta), özet ise `medium_term` okuyor.
+
+    İkisi farklı sorular ve bu ayrım yalnızca uçta görünüyor: `medium_term`
+    anlık görüntüsü varken rapor hâlâ "veri yok" demeli.
+    """
+    _connect(repos)
+    listening._store[(TEST_USER_ID, "spotify", "top_artists", "medium_term")] = Snapshot(
+        snapshot_type=SnapshotType.top_artists,
+        time_range=TimeRange.medium_term,
+        captured_at=NOW,
+        items=[
+            SnapshotItem(
+                rank=1,
+                provider_artist_id="artist-1",
+                weight=1.0,
+                item_metadata={"name": "Phoebe Bridgers", "genres": ["indie folk"]},
+            )
+        ],
+    )
+
+    bos = client.get("/api/v1/listening/report", headers=auth_headers).json()
+    assert bos["has_data"] is False
+
+    listening._store[(TEST_USER_ID, "spotify", "top_artists", "short_term")] = Snapshot(
+        snapshot_type=SnapshotType.top_artists,
+        time_range=TimeRange.short_term,
+        captured_at=NOW,
+        items=[
+            SnapshotItem(
+                rank=1,
+                provider_artist_id="artist-2",
+                weight=1.0,
+                item_metadata={"name": "Duster", "genres": ["Slowcore"]},
+            )
+        ],
+    )
+
+    body = client.get("/api/v1/listening/report", headers=auth_headers).json()
+
+    assert body["has_data"] is True
+    assert body["facts"]["genre_tags"][0] == {
+        "value": "slowcore",
+        "artist_count": 1,
+        "sources": ["spotify"],
+    }
+    assert body["facts"]["top_artists"][0]["name"] == "Duster"
+    assert body["phrases"] == []

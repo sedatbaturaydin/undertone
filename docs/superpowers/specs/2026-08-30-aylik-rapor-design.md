@@ -235,3 +235,45 @@ Türkçe "i"yi bozuyor). Bu ekran `Modal` kullanmıyor, yani koyu temadaki
 - **LLM ifadeleri tek ölçülemeyen parça.** `dayanak` doğrulaması yanlış
   bağlantıyı engelliyor, kötü yazıyı engellemiyor. Hakem göz; ilk raporlar
   okunmadan bu katman "çalışıyor" sayılmamalı.
+
+---
+
+## 11. Uygulama sonrası — 2026-08-30
+
+Plan: `docs/superpowers/plans/2026-08-30-aylik-rapor.md`. Yedi görevin hepsi
+uygulandı; 33 yeni test (toplam 1115 geçiyor).
+
+**Canlı ölçüldü** (gerçek DB, gerçek etiketler, gerçek LLM; HTTP katmanı
+atlanarak, `measure_llm_playlist` ile aynı gerekçe). Ölçüm hesabının
+`short_term` penceresi:
+
+| | |
+|---|---|
+| Tür etiketleri | `indie rock` (16 sanatçı), `alternative rock` (6), `indie pop` (6), `slowcore` (5), `pop` (4), `shoegaze` (4), `art rock` (3), `dream pop` (3) |
+| Ruh hâli | `melancholic` (21), `dreamy` (20), `intimate` (16), `driving` (14), `mellow` (12), `nostalgic` (10), `energetic` (9), `uplifting` (7) |
+| İfadeler (1. tur) | `quiet afternoons`, `early twilight`, `long drives`, `wistful echoes` |
+| Parmak izi | İkinci çağrıda **0 LLM çağrısı**, ifadeler birebir aynı |
+
+**Ölçümün bulduğu kusur — DÜZELTİLDİ.** `indie_rock` "ruh hâli" başlığı altında
+15 sanatçıyla üçüncü sıradaydı: `artist_metadata.tags_json` yalnızca ruh hâli
+taşımıyor, Wikidata türlerinden eşlenmiş ontoloji etiketleri de orada. Ruh hâli
+listesi artık ontolojinin mood+energy boyutlarıyla sınırlı (`describable_tags`,
+15 değer). Tür tarafında böyle bir süzgeç yok ve olmamalı — oranın istediği şey
+spesifik ad, ontolojinin künt karşılığı değil.
+
+**Açık kalanlar:**
+
+- `DENENMEDİ:` **Mobil ekran veriyle görülmedi.** Rota çalışıyor (oturumsuz
+  `/login`'e düşüyor), `tsc` ve `eslint` temiz, ama rapor ekranı gerçek bir
+  raporla çizilirken görülmedi. Uygulamayı açıp bakmak gerekiyor.
+- **İfade kalitesi hakem göz istiyor.** İki tur ölçüldü ve varyans yüksek: ilk
+  tur (`quiet afternoons`, `early twilight`) istemin istediği şeydi; ikinci tur
+  `slowcore nights` ve `dream pop drift` üretti — ikisi de istemin açıkça
+  yasakladığı "tür adını geri söyleme" kalıbına giriyor. `basis` doğrulaması
+  yanlış bağlantıyı engelliyor, kötü yazıyı engellemiyor (§10'un öngördüğü şey).
+  Kalibrasyon kararı kullanıcının.
+- **Tür listesinin künt ucu ölçüldü.** `indie rock` 16 sanatçıyla birinci; §10'un
+  "Wikidata künt kalabilir" riski gerçek. Kullanıcının örneğindeki `bedroom pop`
+  bu turda listeye girmedi.
+- Anlık görüntü 15 gün eskiydi (`source_captured_at` 2026-08-15). Rapor bunu
+  taşıyor ama ekran henüz göstermiyor.
