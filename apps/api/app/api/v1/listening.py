@@ -6,13 +6,16 @@ Sağlayıcıdan bağımsız: veritabanını okuyor, Spotify'a çıkmıyor. Bu y�
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
     CurrentUser,
     EnrichmentJobRepoDep,
+    ListeningReportRepoDep,
     ListeningSnapshotRepoDep,
+    ReportWriterDep,
+    StreamingConnectionRepoDep,
 )
 from app.schemas.listening import (
     ListeningOverview,
@@ -22,8 +25,10 @@ from app.schemas.listening import (
     SnapshotType,
 )
 from app.schemas.metadata import EnrichmentStatus
+from app.schemas.report import ListeningReport
 from app.services.metadata.collect import collect_artist_refs, taste_tags
 from app.services.music.models import TimeRange
+from app.services.report.service import build_report
 
 router = APIRouter(prefix="/listening", tags=["listening"])
 
@@ -73,6 +78,39 @@ async def read_overview(
         # Zevk profili yalnızca top_artists'ten: parçalardan gelen sanatçıların rank
         # ağırlığı yok ve profili gürültülendirirdi.
         taste_tags=taste_tags(artists, tags_by_id, limit=TASTE_TAG_LIMIT),
+    )
+
+
+@router.get("/report", response_model=ListeningReport)
+async def read_report(
+    user: CurrentUser,
+    snapshots: ListeningSnapshotRepoDep,
+    artists_repo: ArtistMetadataRepoDep,
+    reports: ListeningReportRepoDep,
+    connections: StreamingConnectionRepoDep,
+    writer: ReportWriterDep,
+) -> ListeningReport:
+    """Son dört haftanın dinleme raporu (spec 2026-08-30).
+
+    Kredi harcamıyor ve `Idempotency-Key` kabul etmiyor. **Yeni bir rate limit
+    kovası da yok**: LLM'e çıkmanın tek yolu parmak izinin değişmesi, o da anlık
+    görüntünün değişmesine bağlı ve `sync` saatte bir tazeleniyor. Sayaç eklemek
+    var olan bir kapıya ikinci kilit takmak olurdu.
+
+    Bağlantı kontrolü BU uçta var ama `GET /listening`te yok: özet saklanan
+    veriyi okuyor ve bağlantısız kullanıcı için boş bir özet anlamlı; rapor ise
+    hiç dolmayacak bir ekran açardı. 409 ona "bekle" değil "bağlan" diyor.
+    """
+    connection = await connections.get(user.id, PROVIDER)
+    if connection is None or not connection.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Spotify hesabı bağlı değil")
+
+    return await build_report(
+        user_id=user.id,
+        snapshots=snapshots,
+        artists_repo=artists_repo,
+        reports=reports,
+        writer=writer,
     )
 
 
