@@ -39,7 +39,7 @@ import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
-import { buildSlides, slideId } from '@/lib/report-slides';
+import { buildSlides, periodName, slideId } from '@/lib/report-slides';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -130,7 +130,13 @@ export default function ReportScreen() {
         >
           <Text style={[styles.icon, { color: palette.text }]}>←</Text>
         </Pressable>
-        <Overline>Son dört hafta</Overline>
+        {/* Başlık dönemin ADI: dayanaklarının toplam sanatçı sayısı en yüksek
+            ifade (`periodName`). İfade yoksa dönem etiketine düşüyor.
+
+            "son dört hafta" böylece yalnızca kartın içindeki imzada kalıyor ve
+            bu bir kayıp değil: paylaşılan karede dönem bilgisi zaten orada.
+            Aynı yuva, aynı yükseklik — kart ölçüsü değişmiyor. */}
+        <Overline>{periodName(report.data) ?? 'Son dört hafta'}</Overline>
         {/* Sağda boş kutu: overline ortada kalsın. */}
         <View style={styles.iconButton} />
       </View>

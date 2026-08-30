@@ -68,6 +68,72 @@ export function SlideBody({ slide }: { slide: Slide }) {
     );
   }
 
+  if (slide.kind === 'summary') {
+    return (
+      <View style={styles.summary}>
+        {slide.name ? (
+          <Text style={[type.display, { color: palette.text }]}>{slide.name}</Text>
+        ) : null}
+
+        {/* Kutular DOLU YÜZEY değil ince KENARLIK: kart zaten bir yüzey ve
+            içine ikinci bir yüzey koymak koyu temada iç içe katman sorunu
+            çıkarıyor (iç içe düğme bulgusu, 2026-08-29). Kenarlık iki temada
+            da tek katman bırakıyor. */}
+        {slide.genres.length ? (
+          <View style={[styles.box, { borderColor: palette.border }]}>
+            <Overline>Türler</Overline>
+            {slide.genres.map((tag) => (
+              <Text key={tag.value} style={[type.body, { color: palette.text }]}>
+                {tag.value}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        {slide.moods.length ? (
+          <View style={[styles.box, { borderColor: palette.border }]}>
+            <Overline>Ruh hâli</Overline>
+            {slide.moods.map((tag) => (
+              <Text key={tag.value} style={[type.body, { color: palette.text }]}>
+                {tag.value}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={styles.summaryRow}>
+          {slide.artist ? (
+            <View style={[styles.box, styles.grow, { borderColor: palette.border }]}>
+              <Overline>Sanatçı</Overline>
+              <View style={styles.artistRow}>
+                {slide.artist.image_url ? (
+                  <Image source={{ uri: slide.artist.image_url }} style={styles.smallAvatar} />
+                ) : (
+                  <View style={[styles.smallAvatar, { backgroundColor: palette.chipBg[0] }]} />
+                )}
+                <Text style={[type.body, styles.grow, { color: palette.text }]}>
+                  {slide.artist.name}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {slide.track ? (
+            <View style={[styles.box, styles.grow, { borderColor: palette.border }]}>
+              <Overline>Şarkı</Overline>
+              <Text style={[type.body, { color: palette.text }]}>{slide.track.name}</Text>
+              {slide.track.artist_name ? (
+                <Text style={[type.small, { color: palette.textMuted }]}>
+                  {slide.track.artist_name}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
   if (slide.kind === 'artists') {
     return (
       <View style={styles.section}>
@@ -114,6 +180,10 @@ export function SlideBody({ slide }: { slide: Slide }) {
 const styles = StyleSheet.create({
   phrases: { gap: space.md },
   phraseList: { gap: space.xs },
+  summary: { gap: space.md },
+  summaryRow: { flexDirection: 'row', gap: space.md },
+  box: { borderWidth: 1, borderRadius: radius.md, padding: space.md, gap: space.xs },
+  smallAvatar: { width: 28, height: 28, borderRadius: radius.pill },
   section: { gap: space.lg },
   rows: { gap: space.md },
   artistRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
