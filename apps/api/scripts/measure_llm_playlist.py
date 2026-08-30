@@ -42,11 +42,13 @@ from app.services.catalog.resolver import TrackResolver
 from app.services.generation.catalog_pool import ArtistTrackCache
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
+from app.services.generation.steering import for_familiarity
 from app.services.generation.taste_profile import build_taste_profile
 from app.services.llm.openai import (
     OpenAIArtistPicker,
     OpenAIAuditor,
     OpenAICurator,
+    OpenAIFamiliarityReader,
     OpenAIPlaylistGenerator,
 )
 from app.services.spotify.catalog import SpotifyCatalogProvider
@@ -157,6 +159,9 @@ async def main() -> None:
         auditor = OpenAIAuditor(
             settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
         )
+        reader = OpenAIFamiliarityReader(
+            settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
+        )
         print(f"motor: {engine}")
         # Endpoint'te süreç ömürlü (dependencies.py); burada tur ömürlü. Turlar
         # arası tekrar eden sanatçılar ikinci kez aranmıyor.
@@ -166,6 +171,11 @@ async def main() -> None:
             print(f"\n=== {index}/{len(PROMPTS)}  {prompt}")
             started = time.monotonic()
             if engine == "llm_v2":
+                # Pass 0 (spec 2026-08-30) burada da koşuyor: uçta koşup ölçümde
+                # koşmasaydı, tur canlı yolu DEĞİL onun bir kolu eksik hâlini
+                # ölçerdi -- ve ölçülmek istenen şey tam olarak o kol.
+                familiarity = await reader.read(prompt)
+                steering = for_familiarity(familiarity.read)
                 result = await run_llm_pipeline_v2(
                     picker,
                     catalog,
@@ -174,6 +184,8 @@ async def main() -> None:
                     profile=profile,
                     cache=artist_cache,
                     auditor=auditor,
+                    steering=steering,
+                    familiarity=familiarity,
                 )
             else:
                 result = await run_llm_pipeline(
@@ -216,6 +228,10 @@ async def main() -> None:
 
     print("\n=== ozet")
     keys = (
+        # Pass 0 (2026-08-30): istegin tanidiklik okumasi. Bu sutun olmadan
+        # "kesif istegi kesif listesi verdi mi" sorusu tabloda cevaplanamaz --
+        # `tanidik_sanatci_orani` sonucu gosteriyor, sebebini degil.
+        "tanidiklik",
         "havuz",
         "cozulen",
         "kisa_kaldi",
@@ -262,6 +278,11 @@ async def main() -> None:
 
     def _column(key: str) -> str:
         values = [float(r[key]) for r in rows if isinstance(r.get(key), int | float)]
+        # Sayisal olmayan sutun (`tanidiklik` bir enum) medyan satirinda "-".
+        # Onceden 0.000 yazardi ve bu okunabilir bir sayi gibi duruyordu --
+        # olculmemis bir seyi sifir gibi gostermek bu dosyanin reddettigi sey.
+        if not values:
+            return "-".rjust(23)
         return f"{_median(values):.3f}".rjust(23)
 
     print("medyan".ljust(8) + "".join(_column(k) for k in keys))

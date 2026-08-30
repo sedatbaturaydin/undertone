@@ -16,6 +16,7 @@ from app.services.catalog.models import CatalogQuery
 from app.services.generation.familiarity import KnownSet
 from app.services.generation.llm_artists import ArtistPick, ArtistTier, PickedArtist
 from app.services.generation.llm_curator import CandidateRow, CurationResult
+from app.services.generation.llm_familiarity import FamiliarityRead, FamiliarityResult
 from app.services.generation.llm_pipeline_v2 import MAX_PER_ARTIST, run_llm_pipeline_v2
 from app.services.generation.steering import DEFAULT, RetryVariant, for_variant
 from app.services.generation.taste_profile import TasteProfile
@@ -1223,3 +1224,46 @@ async def test_audit_verdict_counts_reach_metadata() -> None:
     assert result.metadata["denetim_saglam"] == 2
     assert result.metadata["denetim_kabul"] == 1
     assert result.metadata["denetim_kirik"] == 0
+
+
+async def test_pass0_tokenlari_da_uretimin_hanesine_yaziliyor() -> None:
+    """Pass 0 uçta koşuyor, ama faturası bu üretimin (spec 2026-08-30).
+
+    Sayılmasaydı `llm_girdi_token` pass 1-2-3'ü sayar, pass 0'ı saymazdı: ölçüm
+    kendi maliyetini gizlerdi ve "pass 0 üretim başına ~%1 ekliyor" iddiası
+    doğrulanamaz kalırdı.
+    """
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker,
+        catalog,
+        curator,
+        prompt="p",
+        profile=_profile(),
+        target=1,
+        familiarity=FamiliarityResult(
+            read=FamiliarityRead.discovery,
+            usage=LlmUsage(prompt_tokens=180, completion_tokens=5),
+        ),
+    )
+
+    assert result.metadata["llm_girdi_token"] == 1480  # 1000 + 300 + 180
+    assert result.metadata["llm_cikti_token"] == 195  # 150 + 40 + 5
+    assert result.metadata["tanidiklik"] == "discovery"
+
+
+async def test_okuma_yapilmadiginda_tanidiklik_NONE() -> None:
+    """`None` ile `default` farklı şeyler: ilki kablonun koşmadığını (yeniden
+    üretim / anahtarsız kurulum), ikincisi koşup talep bulamadığını söylüyor."""
+    picker = FakePicker(["A"])
+    catalog = _catalog_for({"A": 2})
+    curator = FakeCurator(["c01"])
+
+    result = await run_llm_pipeline_v2(
+        picker, catalog, curator, prompt="p", profile=_profile(), target=1
+    )
+
+    assert result.metadata["tanidiklik"] is None

@@ -57,11 +57,13 @@ from app.services.llm.openai import (
     OpenAIArtistPicker,
     OpenAIAuditor,
     OpenAICurator,
+    OpenAIFamiliarityReader,
     OpenAIPlaylistGenerator,
     OpenAIPromptInterpreter,
 )
 from app.services.llm.protocols import (
     ArtistPicker,
+    FamiliarityReader,
     PlaylistCurator,
     PlaylistGenerator,
     SelectionAuditor,
@@ -356,6 +358,24 @@ def get_admin_client(settings: SettingsDep) -> SupabaseAdminClient | None:
 
 
 AdminClientDep = Annotated[SupabaseAdminClient | None, Depends(get_admin_client)]
+
+
+def get_familiarity_reader(settings: SettingsDep) -> FamiliarityReader | None:
+    """V2 pass 0: isteğin tanıdıklık talebi. Anahtar yoksa None — hat okumasız
+    çalışır ve motor varsayılan kolunda kalır (kalite katmanı, bağımlılık değil).
+    """
+    if not settings.openai_api_key:
+        return None
+    return OpenAIFamiliarityReader(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+FamiliarityReaderDep = Annotated[
+    FamiliarityReader | None, Depends(get_familiarity_reader)
+]
 
 
 def get_artist_picker(settings: SettingsDep) -> ArtistPicker | None:

@@ -44,6 +44,7 @@ from app.api.dependencies import (
     CatalogMatchRepoDep,
     CreditServiceDep,
     CurrentUser,
+    FamiliarityReaderDep,
     FeedbackRepoDep,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
@@ -71,6 +72,7 @@ from app.services.credits import IdempotencyKeyConflict, InsufficientCredits
 from app.services.generation.errors import NoListeningData
 from app.services.generation.llm_artists import ArtistGuidance
 from app.services.generation.llm_curator import CandidateRow, CurationResult
+from app.services.generation.llm_familiarity import FamiliarityResult
 from app.services.generation.llm_pipeline import run_llm_pipeline
 from app.services.generation.llm_pipeline_v2 import run_llm_pipeline_v2
 from app.services.generation.pipeline import run as run_pipeline
@@ -78,12 +80,14 @@ from app.services.generation.steering import (
     DEFAULT,
     Steering,
     excluded_song_keys,
+    for_familiarity,
     for_note,
     for_variant,
 )
 from app.services.generation.taste_profile import build_taste_profile
 from app.services.llm.errors import PlaylistGenerationFailed
 from app.services.llm.fallback import fallback_intent
+from app.services.llm.protocols import FamiliarityReader
 from app.services.metadata.collect import collect_artist_refs
 from app.services.metadata.jit import jit_enrich
 from app.services.music.models import TimeRange
@@ -188,6 +192,12 @@ _LOGGED_METADATA_KEYS = (
     # süzgecin mi yoksa modelin mi iş yaptığı ayırt edilemez.
     "dusen_tanidik_sanatci",
     "capa_siniri_gevsedi",
+    # Pass 0 okuması (spec 2026-08-30). Kolun HANGİ SEBEPLE bastığı yalnızca burada
+    # görünüyor: `dusen_tanidik_sanatci` süzgecin iş yaptığını söylüyor ama onu
+    # kullanıcının cümlesinin mi yoksa bir varyant düğmesinin mi tetiklediğini
+    # söylemiyor. Sınıflandırmanın canlıda ne sıklıkta keşif okuduğu -- ve yanlış
+    # okuyup okumadığı -- bu alan olmadan ölçülemez.
+    "tanidiklik",
     # Kademe kırılımı (2026-08-29). Toplam `sanatci_dondu` "kaçı çözüldü" diyor
     # ama hangi KADEMENİN kaybolduğunu söylemiyor: çapa çözülemezse liste
     # kullanıcıya olan bağını kaybeder, keşif çözülemezse gövdesi zayıflar.
@@ -279,6 +289,7 @@ async def _run_generation(
     credits: CreditServiceDep,
     feedback: FeedbackRepoDep,
     idempotency_key: str | None,
+    familiarity_reader: FamiliarityReader | None = None,
 ) -> Generation:
     """`POST /generations` ve `POST /generations/{id}/retry`'ın ORTAK gövdesi.
 
@@ -291,6 +302,13 @@ async def _run_generation(
     İki ucun tek farkı parametrede: `prompt`, `playlist_length`, `steering` ve
     yeniden üretim izi. Rate limiter de PAYLAŞILIYOR: yeniden üretim de bir
     üretim, ayrı bir kova açmak dakikada 5 sınırını sessizce 10'a çıkarırdı.
+
+    `familiarity_reader` (spec 2026-08-30) YALNIZCA `POST /generations`ten
+    geliyor, yeniden üretim onu geçmiyor ve geçmemeli: kullanıcı "daha tanıdık"
+    düğmesine bastıysa karar verilmiştir, kaynak promptu yeniden okumak o kararı
+    ezerdi (kaynak prompt keşif cümlesi taşıyorsa düğme sessizce tersine dönerdi).
+    Kablonun yönü tipte değil, çağrı yerinde tutuluyor -- retry ucu parametreyi
+    hiç doldurmadığı için ezme YAPI GEREĞİ imkânsız.
     """
     if not _limiter.allow(user.id):
         raise HTTPException(
@@ -478,6 +496,21 @@ async def _run_generation(
                     # V2: parça çözümleyicisi YOK. Havuz katalogtan okunuyor, uydurma
                     # parça adı diye bir kategori kalmıyor (V2 spec §7 düzeltmesi).
                     assert picker is not None
+                    # --- Pass 0: isteğin tanıdıklık talebi (spec 2026-08-30) ------
+                    #
+                    # Hız sınırı ve kredi bloğunun ARDINDA: reddedilecek bir istek
+                    # için LLM çağrısı yapmak, 429 yiyen istemcinin faturayı
+                    # kabartması demekti.
+                    #
+                    # Okuma pass 1'den ÖNCE koşmak zorunda: `familiar_artists`
+                    # pass 1'in istemini KURARKEN biliniyor olmalı (`_familiar_rule`
+                    # çapa listesini baştan kapatıyor). Sonradan sorup çapaları
+                    # budamak, modelin profili davet eden bir istemle seçtiği
+                    # listeyi kırpmak olurdu.
+                    familiarity: FamiliarityResult | None = None
+                    if familiarity_reader is not None:
+                        familiarity = await familiarity_reader.read(prompt)
+                        steering = for_familiarity(familiarity.read)
                     result = await run_llm_pipeline_v2(
                         picker,
                         catalog,
@@ -494,6 +527,7 @@ async def _run_generation(
                         # 25 üretiyordu. Sessiz yok sayma -- 40 isteyen kullanıcı
                         # neden 25 aldığını hiçbir yerde göremiyordu.
                         target=playlist_length,
+                        familiarity=familiarity,
                     )
                 else:
                     # `generator is not None` yukarıdaki dallanmanın değişmezi: `intent`
@@ -681,6 +715,7 @@ async def create_generation(
     picker: ArtistPickerDep,
     curator: PlaylistCuratorDep,
     auditor: SelectionAuditorDep,
+    familiarity_reader: FamiliarityReaderDep,
     artist_cache: ArtistTrackCacheDep,
     tokens: SpotifyTokenManagerDep,
     snapshots: ListeningSnapshotRepoDep,
@@ -720,6 +755,9 @@ async def create_generation(
         credits=credits,
         feedback=feedback,
         idempotency_key=idempotency_key,
+        # Yalnızca BU uçtan geçiyor: yeniden üretimde kolu kullanıcının düğmesi
+        # seçiyor, promptu yeniden okumak o kararı ezerdi (`_run_generation` notu).
+        familiarity_reader=familiarity_reader,
     )
 
 

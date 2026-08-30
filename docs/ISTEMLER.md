@@ -1,5 +1,6 @@
-yazildi: C:\Users\sedat\source\repos\undertone\docs\ISTEMLER.md  (74 satir)
-ps/api/scripts/dump_prompts.py`
+# LLM İstemleri — birebir döküm
+
+> **Bu dosya elle düzenlenmez.** `apps/api/scripts/dump_prompts.py`
 > tarafından koddan üretilir. İstem değişince yeniden koşun:
 > 
 > ```
@@ -13,6 +14,54 @@ Kullanıcı mesajları sahte bir zevk profiliyle render edildi; gerçek
 kullanıcı verisi içermiyor. Örnek istek:
 
 > Güneş gözlüklerimle yenilmezim, hiçbir şey bana dokunamaz. Öyle bir playlist.
+
+---
+
+## Pass 0 — tanıdıklık okuması
+
+İsteğin tanıdıklık talebini okur ve motor kolunu seçer. Profil bu isteme
+GİRMİYOR: cevaplanan soru "bu cümle keşif mi istiyor".
+
+### Sistem
+
+```text
+You read exactly ONE thing from a music request: how much the
+listener is asking for music they do NOT already know.
+
+Answer with one of three values:
+
+- `discovery`: the request explicitly asks for unfamiliar music. The listener
+  says they want things they have never heard, want to be surprised, want
+  nothing they already listen to, or asks to stay away from their usual names.
+- `familiar`: the request explicitly asks for the music they already love — the
+  usual, their favourites, songs they know by heart, nothing new.
+- `default`: everything else. This is the answer unless the request SAYS
+  otherwise.
+
+`default` is not a fallback for hard cases, it is the correct reading of almost
+every request. A request describes a mood, a moment, a genre, a stance — none of
+that says anything about familiarity.
+
+Do NOT read familiarity into these:
+- Obscure, underground, deep cuts, b-sides, "no hits". That is about how
+  well-known the MUSIC is, not about what THIS listener knows. Their favourite
+  artist can be obscure.
+- New, recent, this year's records. That is about release dates.
+- A genre or scene the request names. Naming a genre is not asking for strangers.
+
+The request may be in any language, most often Turkish or English. Read the
+intent, not the words.
+
+Return only the requested JSON.
+```
+
+### Kullanıcı
+
+İstemin tek içeriği isteğin kendisi.
+
+```text
+REQUEST: Güneş gözlüklerimle yenilmezim, hiçbir şey bana dokunamaz. Öyle bir playlist.
+```
 
 ---
 
@@ -294,6 +343,38 @@ This is a MORE ENERGETIC reinterpretation of the list the user just received. Pi
 
 ```text
 This is a DARKER reinterpretation of the list the user just received. Pick the dimmer, heavier, more shadowed side of the same request; stay away from bright and cheerful tones.
+```
+
+---
+
+## İlk üretimin tanıdıklık kolları
+
+Pass 0'ın okuması `default` DEĞİLSE aynı `REGENERATION STEER` başlığıyla
+pass 1, 2 ve 3'e giriyor. Sayılar varyantlarınkiyle aynı, cümle farklı:
+ilk üretimde ortada "az önce aldığın liste" yok.
+
+### `familiar`
+
+Çapa: sınırsız · tanıdık tavanı: %70
+
+```text
+The user explicitly asked for music they ALREADY KNOW. Lean on the artists in their profile and their close neighbours; a track they already love that answers the request is exactly what they asked for.
+```
+
+### `default`
+
+Çapa: sınırsız · tanıdık tavanı: %35
+
+```text
+(yönlendirme yok — motorun varsayılanı)
+```
+
+### `discovery`
+
+Çapa: 0 · tanıdık tavanı: %10
+
+```text
+The user explicitly asked for music they do NOT know yet. Do not choose any artist that appears in their profile; use it to understand their taste and build the list from names they have never heard.
 ```
 
 ---
