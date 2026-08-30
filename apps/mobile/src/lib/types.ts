@@ -203,3 +203,46 @@ export interface PlaylistFeedback {
  * kuralı uyguluyor.
  */
 export type RegenerateChoice = { variant: RetryVariant } | { note: string };
+
+// --- Aylık dinleme raporu (spec 2026-08-30) ---------------------------------
+
+export interface ReportTag {
+  value: string;
+  artist_count: number;
+  /** Ekranda GÖSTERİLMİYOR; teşhis için taşınıyor (spec §3). */
+  sources: string[];
+}
+
+export interface ReportArtist {
+  name: string;
+  rank: number;
+  image_url: string | null;
+}
+
+export interface ReportTrack {
+  name: string;
+  rank: number;
+  artist_name: string | null;
+}
+
+export interface ReportPhrase {
+  text: string;
+  /** İfadenin dayandığı etiketler; sunucu doğruluyor. */
+  basis: string[];
+}
+
+export interface ReportFacts {
+  top_artists: ReportArtist[];
+  top_tracks: ReportTrack[];
+  genre_tags: ReportTag[];
+  mood_tags: ReportTag[];
+}
+
+export interface ListeningReport {
+  /** `false` hata değil: henüz anlık görüntü yok. */
+  has_data: boolean;
+  facts: ReportFacts;
+  phrases: ReportPhrase[];
+  source_captured_at: string | null;
+  generated_at: string | null;
+}
