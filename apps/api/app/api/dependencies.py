@@ -63,14 +63,16 @@ from app.services.llm.openai import (
     OpenAIFamiliarityReader,
     OpenAIPlaylistGenerator,
     OpenAIPromptInterpreter,
+    OpenAIReportWriter,
 )
 from app.services.llm.protocols import (
     ArtistPicker,
     FamiliarityReader,
     PlaylistCurator,
     PlaylistGenerator,
-    SelectionAuditor,
     PromptInterpreter,
+    ReportWriter,
+    SelectionAuditor,
 )
 from app.services.metadata.wikidata import WikidataSpotifyProvider
 from app.services.spotify.oauth import SpotifyOAuthClient
@@ -379,6 +381,21 @@ def get_admin_client(settings: SettingsDep) -> SupabaseAdminClient | None:
 
 
 AdminClientDep = Annotated[SupabaseAdminClient | None, Depends(get_admin_client)]
+
+
+def get_report_writer(settings: SettingsDep) -> ReportWriter | None:
+    """Aylık raporun ifadeleri. Anahtar yoksa None — rapor ifadesiz üretilir
+    (kalite katmanı, bağımlılık değil)."""
+    if not settings.openai_api_key:
+        return None
+    return OpenAIReportWriter(
+        settings.openai_api_key,
+        settings.llm_model or DEFAULT_LLM_MODEL,
+        prefer_ipv4=settings.prefer_ipv4_egress,
+    )
+
+
+ReportWriterDep = Annotated[ReportWriter | None, Depends(get_report_writer)]
 
 
 def get_familiarity_reader(settings: SettingsDep) -> FamiliarityReader | None:

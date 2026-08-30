@@ -1,0 +1,93 @@
+"""Raporun LLM katmanı (spec 2026-08-30 §4).
+
+Test edilen şey ifadelerin GÜZELLİĞİ değil (o hakem göz), dayanağın
+doğrulanması: modelin uydurduğu bir etikete yaslanan ifade rapora giremez.
+Motorun en pahalı dersi buydu — model doğrulanamayan bir şey söylediğinde kimse
+fark etmiyor.
+"""
+
+from __future__ import annotations
+
+from app.schemas.report import ReportFacts, ReportTag
+from app.services.report.phrases import (
+    allowed_basis,
+    build_report_messages,
+    report_json_schema,
+    to_phrases,
+)
+
+
+def _facts() -> ReportFacts:
+    return ReportFacts(
+        genre_tags=[ReportTag(value="slowcore", artist_count=5, sources=["spotify"])],
+        mood_tags=[ReportTag(value="melancholic", artist_count=11, sources=["llm"])],
+    )
+
+
+def test_dayanagi_gecerli_ifade_duruyor() -> None:
+    phrases = to_phrases(
+        {"phrases": [{"text": "twin peaks", "basis": ["slowcore", "melancholic"]}]},
+        allowed=allowed_basis(_facts()),
+    )
+
+    assert [p.text for p in phrases] == ["twin peaks"]
+
+
+def test_UYDURULMUS_dayanak_tasiyan_ifade_ATILIYOR() -> None:
+    """Tur düşmüyor, o ifade düşüyor: sayılmış kısım tek başına ayakta."""
+    phrases = to_phrases(
+        {
+            "phrases": [
+                {"text": "alone walk", "basis": ["slowcore"]},
+                {"text": "stadium rock", "basis": ["arena anthems"]},
+            ]
+        },
+        allowed=allowed_basis(_facts()),
+    )
+
+    assert [p.text for p in phrases] == ["alone walk"]
+
+
+def test_dayanaklardan_BIRI_uydurulmussa_bile_atiliyor() -> None:
+    """"Çoğu doğruysa geçer" kuralı, uydurmayı doğruların arasına saklamayı
+    ödüllendirirdi."""
+    phrases = to_phrases(
+        {"phrases": [{"text": "x", "basis": ["slowcore", "arena anthems"]}]},
+        allowed=allowed_basis(_facts()),
+    )
+
+    assert phrases == []
+
+
+def test_dayanagi_bos_ifade_atiliyor() -> None:
+    """Dayanaksız ifade tam olarak engellenmek istenen şey: havada iddia."""
+    phrases = to_phrases(
+        {"phrases": [{"text": "her sey", "basis": []}]}, allowed=allowed_basis(_facts())
+    )
+
+    assert phrases == []
+
+
+def test_bozuk_yanit_tur_dusurmuyor() -> None:
+    for raw in ({}, {"phrases": "hayir"}, [], None, {"phrases": [{"text": ""}]}):
+        assert to_phrases(raw, allowed=allowed_basis(_facts())) == []
+
+
+def test_istem_yalnizca_SAYILMIS_olgulari_tasiyor() -> None:
+    """Ham dinleme geçmişi, kullanıcı kimliği ve sayılmamış hiçbir alan gitmiyor."""
+    messages = build_report_messages(_facts())
+    birlesik = "\n".join(m["content"] for m in messages)
+
+    assert "slowcore" in birlesik
+    assert "melancholic" in birlesik
+    assert "user_id" not in birlesik
+
+
+def test_sema_basisi_ZORUNLU_kiliyor() -> None:
+    """Opsiyonel olsaydı model onu atlayarak doğrulamadan kaçabilirdi ve dayanak
+    kuralı yalnızca bir temenni olurdu."""
+    schema = report_json_schema()
+    item = schema["schema"]["properties"]["phrases"]["items"]
+
+    assert set(item["required"]) == {"text", "basis"}
+    assert schema["strict"] is True
