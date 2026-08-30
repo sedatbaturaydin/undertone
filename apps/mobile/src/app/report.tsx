@@ -1,52 +1,40 @@
 /**
  * Aylık dinleme raporu — slayt destesi (spec 2026-08-30-rapor-slayt).
  *
- * **"Gördüğün = paylaştığın".** Kart 9:16, kontroller kartın DIŞINDA: geri ve
- * dönem başlığı üstte, noktalar ve paylaş altta. `captureRef` yalnızca kart
- * görünümünü alıyor, yani paylaş düğmesinin kendi görüntüsüne sızması diye bir
- * hata sınıfı yok -- kırpma ayarıyla değil, bileşen ağacının şekliyle.
+ * Bu dosya veri çekmeyi ve KABUĞU tutuyor (geri, dönem başlığı, hata ve "veri
+ * yok" yolları); destenin kendisi `SlideDeck`te. Ayrım export'un gereği:
+ * kontroller kartın DIŞINDA kalmak zorunda, `captureRef` yalnızca kart
+ * görünümünü alıyor ve paylaş düğmesinin kendi görüntüsüne sızması diye bir hata
+ * sınıfı böylece kalmıyor -- kırpma ayarıyla değil, bileşen ağacının şekliyle.
  *
- * Otomatik ilerleme YOK: story'lerde var ama bu okunacak bir rapor ve sekiz
- * satırlık bir listeyi sayaçla yarıştırmak kullanıcıyı okumadan koparır.
- *
- * Veri çekme, 409 ve "veri yok" yolları önceki sürümden AYNEN geldi: bu tur
- * yalnızca sunumu değiştiriyor (spec: "içerik değişmiyor").
+ * Veri çekme, 409 ve "veri yok" yolları slayt öncesi sürümden AYNEN geldi: bu
+ * tur yalnızca sunumu değiştiriyor (spec: "içerik değişmiyor").
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { Redirect, useRouter } from 'expo-router';
-import * as Sharing from 'expo-sharing';
-import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
-import { captureRef } from 'react-native-view-shot';
 
 import { useGradientOrigin } from '@/components/Gradient';
-import { SlideBody } from '@/components/report/SlideBody';
-import { SLIDE_ASPECT, SlideCard } from '@/components/report/SlideCard';
+import { SLIDE_ASPECT } from '@/components/report/SlideCard';
+import { SlideDeck } from '@/components/report/SlideDeck';
 import { Card } from '@/components/ui/Card';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
-import { buildSlides, periodName, slideId } from '@/lib/report-slides';
+import { buildSlides } from '@/lib/report-slides';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radius, space } from '@/theme/tokens';
+import { space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
-
-/** Story çıktısı; cihaz yoğunluğundan bağımsız sabit ölçü. */
-const EXPORT_WIDTH = 1080;
-const EXPORT_HEIGHT = 1920;
 
 /** Kontrollerin (üst başlık + noktalar + paylaş) ihtiyaç duyduğu dikey pay. */
 const CHROME_HEIGHT = 210;
@@ -58,9 +46,6 @@ export default function ReportScreen() {
   const router = useRouter();
   const { palette } = useTheme();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const [index, setIndex] = useState(0);
-  const [shareError, setShareError] = useState<string | null>(null);
-  const cardRefs = useRef<(View | null)[]>([]);
 
   const report = useQuery({
     queryKey: userKey(userId, 'listening-report'),
@@ -86,38 +71,6 @@ export default function ReportScreen() {
     screenWidth - space.lg * 2,
     (screenHeight - CHROME_HEIGHT) * SLIDE_ASPECT,
   );
-  const cardHeight = cardWidth / SLIDE_ASPECT;
-
-  const onScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    setIndex(Math.round(event.nativeEvent.contentOffset.x / screenWidth));
-  };
-
-  const share = async () => {
-    const target = cardRefs.current[index];
-    if (!target) return;
-    try {
-      const uri = await captureRef(target, {
-        format: 'png',
-        quality: 1,
-        width: EXPORT_WIDTH,
-        height: EXPORT_HEIGHT,
-        result: 'tmpfile',
-      });
-      if (!(await Sharing.isAvailableAsync())) {
-        setShareError('bu cihazda paylaşım açık değil.');
-        return;
-      }
-      setShareError(null);
-      await Sharing.shareAsync(uri, {
-        mimeType: 'image/png',
-        dialogTitle: 'raporu paylaş',
-        UTI: 'public.png',
-      });
-    } catch {
-      // Paylaşım bir kalite katmanı: başarısız olması ekranı bozmamalı.
-      setShareError('kare üretilemedi, tekrar dene.');
-    }
-  };
 
   return (
     <View style={styles.root}>
@@ -130,13 +83,11 @@ export default function ReportScreen() {
         >
           <Text style={[styles.icon, { color: palette.text }]}>←</Text>
         </Pressable>
-        {/* Başlık dönemin ADI: dayanaklarının toplam sanatçı sayısı en yüksek
-            ifade (`periodName`). İfade yoksa dönem etiketine düşüyor.
-
-            "son dört hafta" böylece yalnızca kartın içindeki imzada kalıyor ve
-            bu bir kayıp değil: paylaşılan karede dönem bilgisi zaten orada.
-            Aynı yuva, aynı yükseklik — kart ölçüsü değişmiyor. */}
-        <Overline>{periodName(report.data) ?? 'Son dört hafta'}</Overline>
+        {/* Ekranın başlığı DÖNEM etiketi olarak kalıyor (2026-08-30 düzeltmesi).
+            Dönemin adı (`periodName`) yalnızca özet slaytının içinde duruyor:
+            orası paylaşılan kare ve ada asıl orada ihtiyaç var. Buradaki
+            başlığın işi kullanıcıya hangi pencereye baktığını söylemek. */}
+        <Overline>Son dört hafta</Overline>
         {/* Sağda boş kutu: overline ortada kalsın. */}
         <View style={styles.iconButton} />
       </View>
@@ -170,66 +121,20 @@ export default function ReportScreen() {
         </Text>
       )}
 
+      {/* `key`: deste yeniden kurulunca (rapor geldi, ifade sayısı değişti)
+          `SlideDeck` yeniden mount olsun -- konum ve gösterge sıfırlansın.
+          Gerekçesi `SlideDeck`in başında. */}
       {slides.length > 0 && (
-        <>
-          <ScrollView
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            onMomentumScrollEnd={onScrollEnd}
-            style={styles.deck}
-          >
-            {slides.map((slide, i) => (
-              <View key={slideId(slide)} style={[styles.page, { width: screenWidth }]}>
-                {/* `collapsable={false}`: Android boş görünen sarmalayıcıları
-                    yerleştirme ağacından siliyor ve silinen bir düğüm
-                    yakalanamıyor. */}
-                <View
-                  ref={(node) => {
-                    cardRefs.current[i] = node;
-                  }}
-                  collapsable={false}
-                >
-                  <SlideCard width={cardWidth} height={cardHeight}>
-                    <SlideBody slide={slide} />
-                  </SlideCard>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-
-          <View style={styles.dots}>
-            {slides.map((slide, i) => (
-              <View
-                key={slideId(slide)}
-                style={[
-                  styles.dot,
-                  { backgroundColor: i === index ? palette.text : palette.textFaint },
-                ]}
-              />
-            ))}
-          </View>
-
-          {/* Web'de gizli: react-native-view-shot'ın web desteği kısıtlı ve
-              çalışmayan bir düğme göstermektense hiç göstermemek doğru. */}
-          {Platform.OS !== 'web' && (
-            <Pressable accessibilityRole="button" onPress={share} style={styles.shareButton}>
-              <Text style={[type.body, { color: palette.text }]}>paylaş</Text>
-            </Pressable>
-          )}
-
-          {shareError !== null && (
-            <Text style={[type.small, styles.messageText, { color: palette.danger }]}>
-              {shareError}
-            </Text>
-          )}
-        </>
+        <SlideDeck
+          key={slides.length}
+          slides={slides}
+          screenWidth={screenWidth}
+          cardWidth={cardWidth}
+        />
       )}
     </View>
   );
 }
-
-const DOT_SIZE = 6;
 
 const styles = StyleSheet.create({
   root: { flex: 1, paddingTop: space.sm, gap: space.md },
@@ -244,9 +149,4 @@ const styles = StyleSheet.create({
   message: { marginHorizontal: space.xl, gap: space.md },
   messageText: { paddingHorizontal: space.xl },
   linkButton: { paddingVertical: space.xs },
-  deck: { flexGrow: 0 },
-  page: { alignItems: 'center', justifyContent: 'center' },
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: space.sm },
-  dot: { width: DOT_SIZE, height: DOT_SIZE, borderRadius: radius.pill },
-  shareButton: { alignSelf: 'center', paddingHorizontal: space.xl, paddingVertical: space.sm },
 });
