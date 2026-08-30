@@ -23,8 +23,9 @@ kalan sanatçı sayısı alt sınıra dayanır ve kısıt gevşerdi.
 
 **Profil BU İSTEME GİRMİYOR.** Cevaplanan soru tek: bu cümle keşif mi istiyor.
 Kullanıcının ne dinlediği o sorunun cevabını değiştirmiyor, istemi pahalılaştırır
-ve modeli "bu kullanıcı zaten çok dinliyor" muhakemesine kaydırırdı. Ölçülen
-maliyet üretim başına ~0,54 cent; bu çağrı onun ~%1'i.
+ve modeli "bu kullanıcı zaten çok dinliyor" muhakemesine kaydırırdı. Ölçüldü
+(2026-08-30, 14 istek): çağrı başına **~362 girdi + 7 çıktı token**, yani
+üretimin ~8.600 girdi token'ının yanında ~%4, maliyetin ~%3'ü.
 
 **Kalite katmanı, bağımlılık değil** (kürator ve denetimle aynı sözleşme):
 hata fırlatmaz, `default` döner ve hat bugünkü davranışıyla koşar.

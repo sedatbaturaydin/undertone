@@ -15,7 +15,7 @@ havuzu ve LLM'in itaatine güvenmeyen bir deterministik katman.
 | Motor | `llm_v2` |
 | Model | `gpt-4.1-mini` (pass 0, 1, 2, 3) |
 | Üretim süresi | **18,8 sn** (medyan, 7 istem, 2026-08-29 — pass 0 öncesi) |
-| Maliyet | **~0,54 cent/üretim** (2026-08-29 ölçümü, üç geçiş; pass 0 ~%1 ekliyor, ölçülmedi) |
+| Maliyet | **~0,54 cent/üretim** (2026-08-29, üç geçiş) + pass 0 ~%3 (2026-08-30 ölçümü) |
 | Test | 1079 geçiyor |
 
 **İlgili belgeler**
@@ -89,8 +89,10 @@ sanatçı sayısı `MIN_VIABLE_ARTISTS`e dayanır ve kısıt gevşerdi.
 
 **Profil bu isteme girmiyor.** Cevaplanan soru isteğin kendisiyle ilgili;
 kullanıcının ne dinlediği onu değiştirmiyor. İstemi ucuz tutan da bu: sabit
-sistem metni + tek satır istek + tek enum cevap. Ölçülen ~0,54 cent/üretimin
-~%1'i.
+sistem metni + tek satır istek + tek enum cevap — ölçüldü, çağrı başına **~362
+girdi + 7 çıktı token**. Üretimin ~8.600 girdi token'ının yanında maliyetin
+**~%3'ü**. (Tasarım sırasındaki "~%1" tahmini yanlıştı; sabit sistem istemi
+sanılandan uzun.)
 
 **`default` bir düşüş değil, doğru cevap.** İstem bunu açıkça söylüyor: istekler
 ruh hâli, an, tür, duruş tarif eder — hiçbiri tanıdıklık hakkında bir şey
@@ -114,8 +116,35 @@ hiç geçmiyor.
 ikincisi koşup talep bulmadığını söylüyor. Pass 0'ın token'ları
 `llm_girdi_token`a ekleniyor: ölçüm kendi maliyetini gizlememeli.
 
-`DENENMEDİ:` canlı ölçüm turu henüz koşulmadı — sınıflandırmanın gerçek
-isteklerde ne sıklıkta doğru okuduğu ölçülmedi.
+### Canlı ölçüm — 2026-08-30
+
+Sınıflandırma tek başına koşuldu (playlist üretilmedi; Spotify/DB gerekmiyor,
+maliyet kuruşun altında). 14 istek, elle yazılmış beklentiye karşı: **14/14
+beklenenle aynı.**
+
+| Grup | İstek | Okunan |
+|---|---|---|
+| Ölçüm istemleri (7) | "Clairo sisli...", "BCNR gibi...", "gece yürürken...", "melankolik...", "genel zevkime göre..." | `default` |
+| | "Hiç bilmediğim şeyler keşfetmek istiyorum" | `discovery` |
+| | "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun" | `discovery` |
+| **Tuzaklar** | "Underground, hiç hit olmayan şeyler olsun" | `default` |
+| | "Bu yıl çıkan yeni kayıtlardan bir liste" | `default` |
+| | "Shoegaze bir playlist yap" | `default` |
+| Açık uçlar | "Bildiğim sevdiğim şarkılar olsun, yeni bir şey istemiyorum" / "Favorilerimden oluşsun" | `familiar` |
+| | "Beni şaşırt, hiç duymadığım isimler olsun" / "Dinlediklerimin dışına çık" | `discovery` |
+
+Üç tuzağın üçü de doğru ayrıldı — istemdeki "obscure ≠ unfamiliar", "yeni kayıt
+≠ tanımadığın" ve "tür adı ≠ yabancı isteme" kuralları tuttu.
+
+**Bulunan sınır: eksen üç değerli, istekler değil.** "Son zamanlarda
+dinlediklerime yakın ama çoğu yeni olsun" `discovery` okundu ve o kol
+`familiar_artists=0` demek — yani "yakın" tarafı tamamen düşüyor. Okuma yanlış
+değil (istek gerçekten keşif istiyor) ama kol isteğin yarısını karşılamıyor.
+Kısmi bir keşif basamağı (`familiar_artists=2`, tavan %20 gibi) gerekebilir;
+ölçülmedi, açık iş.
+
+`DENENMEDİ:` uçtan uca tur (pass 0 + gerçek playlist üretimi) koşulmadı —
+`tanidiklik` sütununun listeye ne yaptığı canlıda görülmedi.
 
 ---
 
@@ -700,8 +729,13 @@ zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
 - ~~**İstem tanıdıklık kollarına ulaşamıyor.**~~ **KAPANDI 2026-08-30**: pass 0
   (§2.5) isteği okuyup `Steering`e bağlıyor. Seçilen yol pass 1'e alan eklemek
   DEĞİL ayrı bir çağrı oldu — kol, pass 1'in istemi kurulurken biliniyor olmalı.
-  Kalan iş ölçüm: sınıflandırmanın gerçek isteklerde ne sıklıkta doğru okuduğu
-  canlıda görülmedi (`metadata.tanidiklik` bu sütunu taşıyor).
+  Sınıflandırma canlı ölçüldü: 14/14. Uçtan uca tur (pass 0 + üretim) henüz
+  koşulmadı; `metadata.tanidiklik` o sütunu taşıyor.
+- **Tanıdıklık ekseni üç değerli, istekler değil** (pass 0'ın canlı ölçümünde
+  bulundu). "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun" `discovery`
+  okunuyor ve o kol profil sanatçılarını tamamen kapatıyor — isteğin "yakın"
+  yarısı düşüyor. Kısmi bir basamak (`familiar_artists=2`, tavan ~%20)
+  denenebilir; ölçülmedi.
 - **`_matches_artist` ölçülen parça kaybına yol açıyor.** Artık örnekli:
   `artist:"Julien Baker"` araması beş parça döndürdü, hepsinin ilk sanatçısı
   `boygenius` olduğu için birebir ad karşılaştırması hepsini eledi ve sanatçı
