@@ -233,3 +233,60 @@ duruyor.
   üretirse ("nostalgia") cümle yine kuruluyor; ama bir gün cümle biçiminde bir
   ifade gelirse ek yamalı durur. İfade uzunluğu istemde zaten sınırlı (2-3
   kelime), risk düşük.
+
+---
+
+## 10. Uygulama sonrası — 2026-08-30
+
+Plan: `docs/superpowers/plans/2026-08-30-rapor-slayt.md`. Emülatörde (AVD
+`undertone`, gerçek hesap ve gerçek rapor) doğrulandı.
+
+**Uygulama sırasında verilen iki ek karar (kullanıcı):**
+
+- **Etiket satırlarında sayı YOK.** "5 sanatçı" neyin içinde 5 olduğunu
+  söylemiyordu. Sorulan şey "o etikette kaç saat geçirdiği"ydi ve o
+  **yazılamaz**: `top_artists` yalnızca sıra taşıyor (çalma sayısı yok,
+  `played_at` yok), `recently_played` 50 kayıtla sınırlı — taze veride 14 Ağustos
+  17:43 → 15 Ağustos 15:36, yani ~22 saat; raporun penceresi dört hafta. Süre
+  yazmak o dilimi 28 güne çarpmak, yani uydurmak olurdu. `artist_count` veride
+  duruyor: sıralamayı ve dönemin adını o kuruyor.
+- **Özet slaytı** destenin sonunda (kasten tekrar; tek kare paylaşacak kişinin
+  karesi o) ve **dönemin adı**: dayanaklarının toplam sanatçı sayısı en yüksek
+  ifade. Ad yalnızca özet kartının içinde — ekranın üst başlığı dönem etiketi
+  olarak kaldı.
+
+**Doğrulananlar:** altı slayt yatay geçiliyor ve noktalar doğru; sekiz etiket
+satırı karta rahat sığıyor (risk kapandı, satır azaltmaya gerek olmadı); açık ve
+koyu temada okunuyor; paylaşım sayfası açılıyor ve önizlemede kontroller yok.
+
+**Üretilen PNG ölçüldü** (dosya cihazdan çekilip çözüldü):
+
+| | Açık tema | Koyu tema |
+|---|---|---|
+| Ölçü | 1080×1920 | 1080×1920 |
+| Gövde | opak (alfa 255) | opak (alfa 255) |
+| Saydam piksel | %0,16 | %0,71 |
+
+Saydam kalan kısım yalnızca **yuvarlatılmış köşeler** ve kenar çizgisi; gövdenin
+tamamı opak, yani `sheetBg` kararı tuttu. Köşelerin saydam olması story'de
+kasıtlı görünüyor (alttaki zemin köşelerden geçiyor); istenirse köşeler de
+doldurulabilir.
+
+**Uygulama sırasında bulunan iki gerçek kusur — ikisi de DÜZELTİLDİ:**
+
+1. **Deste beşinci slayttan açılıyordu.** Rapor ağdan geliyor, ilk render'da
+   deste boş ve slaytlar sonra beliriyor; Android'in yatay kaydırma görünümü o
+   sırada konumunu koruyordu. Deste artık kendi durumunu taşıyan ayrı bir bileşen
+   (`SlideDeck`) ve çağıran `key={slides.length}` veriyor — yeniden kurulunca
+   yeniden mount oluyor, konum ve gösterge sıfırlanıyor.
+2. **Kenardan başlayan kaydırma** Android'in geri hareketiyle çakışınca momentum
+   olayı hiç gelmiyor ve nokta göstergesi yanlış slaytta kalıyordu;
+   `onScrollEndDrag` de bağlandı.
+
+**Ölçülmeyen, bilerek:** paylaşılan karenin gerçek Instagram/X akışında nasıl
+göründüğü. Kare 1080×1920 ve opak; kalan şey zevk kararı ve ancak kullanıcı kendi
+hesabından paylaşarak görebilir.
+
+`DENENMEDİ:` iOS. `react-native-view-shot` ve `expo-sharing` iOS'ta da çalışıyor
+ama bu turda yalnızca Android emülatöründe koşuldu (iPhone'da Expo Go engeli
+sürüyor).
