@@ -663,22 +663,39 @@ Mobilde test yok; bu görev doğrulamanın kendisi ve **atlanamaz**. Spec §7'ni
 
 **Files:** yok (doğrulama turu; bulgu çıkarsa düzeltme ilgili dosyaya)
 
-- [ ] **Step 1: Ortamı ayağa kaldır**
+- [ ] **Step 1: APK'yı YENİDEN DERLE**
+
+`react-native-view-shot` ve `expo-sharing` **native modüller**. Emülatördeki
+dev-client APK'sı onlar yokken derlendi; JS'i Metro'dan alıyor ama native tarafı
+APK'nın içinde ve orada yoklar. Yeniden derlemeden `captureRef` çalışma anında
+patlar — ve hata "paylaş çalışmıyor" diye görünür, sebebi görünmez.
+
+```bash
+export JAVA_HOME="/c/Program Files/Microsoft/jdk-17.0.20.101-hotspot"
+export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
+cd apps/mobile/android && ./gradlew --stop && ./gradlew assembleDebug
+```
+
+İki derleme aynı anda koşarsa RN codegen `renameSync` ENOENT ile patlıyor;
+`--stop` bu yüzden. İlk derleme uzun sürebilir, sonrakiler ~1 dk.
+
+- [ ] **Step 2: Ortamı ayağa kaldır**
 
 ```bash
 # emülatör
 "$LOCALAPPDATA/Android/Sdk/emulator/emulator.exe" -avd undertone &
 # API
 cd apps/api && .venv/Scripts/python.exe -m uvicorn app.main:app --port 8000 &
-# Metro (dev-client; JS değişikliği için APK yeniden derlenmez)
+# Metro
 cd apps/mobile && npx expo start --dev-client --port 8081 &
-# port yönlendirme + uygulamayı aç
+# yeni APK'yı kur, portları yönlendir, uygulamayı aç
 export PATH="$PATH:$LOCALAPPDATA/Android/Sdk/platform-tools"
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb reverse tcp:8000 tcp:8000 && adb reverse tcp:8081 tcp:8081
 adb shell am start -n com.sedatbaturaydin.undertone/.MainActivity
 ```
 
-- [ ] **Step 2: Beş slaytı geç ve bak**
+- [ ] **Step 3: Beş slaytı geç ve bak**
 
 Ana ekranda `◷` ikonuna dokun, sonra yatay kaydır. Her slayttan sonra:
 
@@ -690,7 +707,7 @@ Kontrol: beş slayt geçiliyor; noktalar doğru slaytı gösteriyor; `bu dönem`
 ifadeler / `'di` üç ayrı satır; sekiz etiket satırı **kartın içine sığıyor**
 (taşıyorsa satır sayısını 6'ya düşür — yazıyı KÜÇÜLTME, kare uzaktan okunmalı).
 
-- [ ] **Step 3: Koyu temada bak**
+- [ ] **Step 4: Koyu temada bak**
 
 ```bash
 adb shell cmd uimode night yes
@@ -700,7 +717,7 @@ adb shell cmd uimode night no
 
 Kontrol: kart iki temada da **opak**; metin okunuyor.
 
-- [ ] **Step 4: Kareyi üret ve DOSYAYA BAK**
+- [ ] **Step 5: Kareyi üret ve DOSYAYA BAK**
 
 Paylaş düğmesine dokun, paylaşım sayfasından "kaydet"i seç, sonra:
 
@@ -715,7 +732,7 @@ Kontrol — **üretilen dosyaya gerçekten bakılacak**:
 - Kontroller (geri, noktalar, paylaş) karede YOK.
 - Avatarlı slaytta görseller karede görünüyor (boş daire değil).
 
-- [ ] **Step 5: İfadesiz destede dört slayt**
+- [ ] **Step 6: İfadesiz destede dört slayt**
 
 `buildSlides`in kuralını gerçek veriyle denemek için raporun ifadelerini boşalt:
 
@@ -758,7 +775,7 @@ asyncio.run(main())
 "
 ```
 
-- [ ] **Step 6: Bulguları yaz ve commit**
+- [ ] **Step 7: Bulguları yaz ve commit**
 
 Spec'in sonuna "Uygulama sonrası" bölümü ekle: ne görüldü, ne ölçüldü, ne
 düzeltildi, ne `DENENMEDİ:` kaldı.
