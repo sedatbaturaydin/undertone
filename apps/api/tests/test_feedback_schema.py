@@ -89,3 +89,19 @@ def test_ALL_REASONS_bes_kodu_tasiyor() -> None:
         "too_random",
         "not_for_me",
     )
+
+
+def test_migration_kod_setiyle_AYNI() -> None:
+    """Migration uygulama kodundan import etmiyor (uygulanmış bir migration'ın
+    anlamı, kod sonradan değişse bile sabit kalmalı), o yüzden kaymayı test
+    tutuyor."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "migrations/versions/0015_feedback_reason.py"
+    spec = importlib.util.spec_from_file_location("m0015", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module._REASONS == ALL_REASONS

@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.schemas.feedback import ALL_REASONS
 
 
 class UserFeedback(Base):
@@ -50,6 +51,12 @@ class UserFeedback(Base):
     # kaynaktan beslenirdi ve iki implementasyon sessizce ayrışırdı.
     artist_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     artist_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # `down` satırlarının sebebi (spec 2026-09-03). NULL = kullanıcı sebep
+    # belirtmedi; sebep OPSİYONEL ve atlama oranının kendisi de veri.
+    #
+    # Kod listesi `schemas/feedback.ALL_REASONS`ten geliyor: CHECK metnini elle
+    # yazmak, kod seti değişirse sessizce eskiyen ikinci bir liste olurdu.
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -67,9 +74,21 @@ class UserFeedback(Base):
         ),
         # Ters yön: `less_artist` -> `down` geçişinde bayat sanatçı kalmasın.
         CheckConstraint(
-            "feedback_type = 'less_artist'"
-            " OR (artist_key IS NULL AND artist_name IS NULL)",
+            "feedback_type = 'less_artist' OR (artist_key IS NULL AND artist_name IS NULL)",
             name="artist_key_only_for_less_artist",
+        ),
+        # `feedback_type`in TEXT + CHECK deseni: native enum yerine bu, CHECK
+        # değiştirmek düz bir işlem (modül notu).
+        CheckConstraint(
+            "reason IS NULL OR reason IN (" + ", ".join(f"'{r}'" for r in ALL_REASONS) + ")",
+            name="reason_valid",
+        ),
+        # `artist_key_only_for_less_artist`in aynadaki eşi: `down` -> `up`
+        # geçişinde bayat sebep kalmasın. Repo silip yeniden yazıyor, ama bu
+        # garanti repoda bir hata olsa bile duruyor.
+        CheckConstraint(
+            "reason IS NULL OR feedback_type = 'down'",
+            name="reason_only_for_down",
         ),
         # Kısmi olmak ZORUNDA: tekil indekste NULL'lar birbirine eşit sayılmaz, yani
         # üç kolonluk düz bir indeks playlist düzeyinde sınırsız satır yazdırırdı.
