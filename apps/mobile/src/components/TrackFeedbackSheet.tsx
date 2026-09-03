@@ -18,6 +18,7 @@ import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
+import { ITEM_REASONS, REASON_LABEL } from '@/lib/feedback';
 import type { FeedbackValue, ItemDownReason } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -40,23 +41,9 @@ const OPTIONS: { value: FeedbackValue; label: string }[] = [
   { value: 'less_artist', label: 'bu sanatçıdan daha az öner' },
 ];
 
-/**
- * Sebep kodları. Etiketler kodun kendisi kadar SABİT: değiştirmek toplanmış
- * veriyi böler (spec §3). Sıra da rastgele değil — en sık beklenen ikisi başta,
- * "kusur değil" kaçış kapısı sonda.
- */
-const REASONS: { value: ItemDownReason; label: string }[] = [
-  { value: 'wrong_stance', label: 'isteğime uymadı' },
-  { value: 'wrong_track', label: 'sanatçı doğru, şarkı yanlış' },
-  { value: 'too_familiar', label: 'bunu zaten dinliyorum' },
-  { value: 'too_random', label: 'alakasız geldi' },
-  { value: 'not_for_me', label: 'sadece sevmedim' },
-];
-
-const REASON_LABEL = Object.fromEntries(REASONS.map((r) => [r.value, r.label])) as Record<
-  ItemDownReason,
-  string
->;
+// Kod listesi ve etiketler `lib/feedback.ts`te: playlist satırı da aynı listeyi
+// (eksi `wrong_track`) kullanıyor ve iki yerde iki liste tutmak birinin sessizce
+// eskimesiyle sonuçlanırdı.
 
 export function TrackFeedbackSheet({
   visible,
@@ -117,7 +104,7 @@ export function TrackFeedbackSheet({
 
             {askReason ? (
               <>
-                {REASONS.map((reason) => (
+                {ITEM_REASONS.map((reason) => (
                   <Pressable
                     key={reason.value}
                     accessibilityRole="button"
