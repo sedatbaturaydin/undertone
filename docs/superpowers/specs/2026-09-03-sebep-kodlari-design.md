@@ -303,6 +303,30 @@ sahte satırla başlamamalı.
 Yani §7'nin üç sorusu **henüz cevapsız** ve cevaplanması kullanıcının gerçek
 kullanımına bağlı. Bu iş aleti kurdu, ölçümü değil.
 
-`DENENMEDİ:` iOS; playlist düzeyi sebep akışı arayüzde (uç ve şema hazır, ekranda
-"bu liste nasıldı?" satırı sebep sormuyor — parça menüsündeki desen oraya
-taşınmadı).
+### 11.4 Playlist düzeyi akış — aynı gün kapandı
+
+§11.2'nin bıraktığı açık uç aynı gün kapatıldı (`016abde`). `✕`e dokunmak dört
+kodla sebep sayfasını açıyor (`wrong_track` YOK — bir liste için anlamsız),
+seçilen sebep satırda `bu liste nasıldı? ♥ ✕ isteğime uymadı` biçiminde
+gösteriliyor.
+
+**Neden ayrı bir bileşen (`ReasonSheet`) oldu:** parça menüsünde sebep, açık
+olan sayfanın İKİNCİ ADIMI — orada ortada zaten bir `Modal` var ve iç içe
+`Modal` bu bileşen ailesinde bir kez ısırdı. Playlist satırı ise satır içi iki
+ikon; ortada açık sayfa olmadığı için sebep kendi `Modal`ıyla geliyor. Ortak
+olan kabuk değil, **liste ve etiketler**: `lib/feedback.ts` tek kaynak ve
+`PLAYLIST_REASONS`, `ITEM_REASONS`ten türetiliyor.
+
+**Vazgeçme (zemine dokunma) hiçbir şey YAZMIYOR.** "beğenmedim yaz, sebebi boş
+bırak" yolunun adı `sebep belirtmeden geç`; ikisini aynı şeye bağlamak o satırı
+anlamsız kılardı. Emülatörde doğrulandı: vazgeçince tabloda 0 satır.
+
+Sebep etiketi `textMuted`, `textFaint` değil — bilgi taşıyan metin
+([[koyu-tema-bulgulari]]'nın kararı).
+
+**Emülatörde doğrulanan dört yol** (gerçek oturum + her adımda DB kontrolü):
+sayfa dört kodla açılıyor · seçim satırda görünüyor · seçili `✕`e dokunmak
+kaldırıyor · atlama sebepsiz `down` yazıyor · vazgeçme hiçbir şey yazmıyor.
+Koyu temada okunuyor, kart opak.
+
+`DENENMEDİ:` iOS.
