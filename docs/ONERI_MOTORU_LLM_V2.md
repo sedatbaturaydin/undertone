@@ -843,12 +843,21 @@ koduyla çıkıyor — gözle okunacak bir döküm değil, regresyon kapısı.
   2026-09-03**, bkz. §10.2.
 - ~~**Pass 1 katalogda olmayan ad biçimleri yazıyor.**~~ **KAPANDI 2026-09-03**,
   bkz. §10.2.
-- **Hiçbir liste dinlenmedi.** Sekiz tur ölçüm yapıldı, hepsi metin üzerinden.
-  Asıl hakem kulak. Bir sonraki adım: 15–20 playlist, parça düzeyinde
-  `great` / `fine` / `wrong` etiketi. Altyapı hazır (`user_feedback` tablosu
-  `playlist_item_id` taşıyor); eksik olan `wrong_stance` / `too_random` gibi
-  **sebep kodları** — onlar olmadan `down` sinyali hangi katmanın bozduğunu
-  söylemiyor. Ölçüm hesabında bu iş için 7 taze liste duruyor.
+- **Sebep kodları ARTIK VAR, eksik olan veri.** `wrong_stance` / `wrong_track` /
+  `too_familiar` / `too_random` / `not_for_me` 2026-09-03'te uygulandı
+  (`docs/superpowers/specs/2026-09-03-sebep-kodlari-design.md`): `user_feedback.
+  reason`, opsiyonel API alanı, mobilde "beğenmedim"in ikinci adımı. Üretim
+  metadata'sı da artık satıra yazılıyor (migration 0016) — o olmadan sebepler
+  üretimin koşullarıyla eşleştirilemiyordu.
+
+  **Motor bunları OKUMUYOR** ve bu bilinçli: hangi kodun ne sıklıkta geldiğini
+  bilmeden motoru ona göre oynatmak, ölçülmemiş bir iddiayı koda yazmak olurdu
+  (parça beğenisinin motora bağlanmama gerekçesiyle aynı).
+
+  Kalan iş **dinlemek**: kullanıcı gerçek kullanımda sebep işaretledikçe
+  `scripts/measure_feedback.py` üç soruyu cevaplayacak — `too_familiar` hangi
+  `tanidiklik` okumasından geldi, `wrong_track` yüksek `dolgu`yla mı geliyor,
+  `too_random` `sanatci_baskin > 0` turlarda mı toplanıyor. Bugün veri **sıfır**.
 - **`dolgu` yüksek ve yorumlanmadı.** Küratörün seçimlerinin medyan 7'si, en
   kötü turda 16'sı kotaya takılıp yedekle değişti (§10.1). Kürasyonun katkısı
   bu oranda zayıflıyor. Kotayı gevşetmek yerine küratöre kota kurallarını

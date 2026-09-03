@@ -1,6 +1,6 @@
 # Geri bildirim sebep kodları — tasarım
 
-> 2026-09-03 · durum: onaylandı
+> 2026-09-03 · durum: **uygulandı** (§11 uygulama sonrası)
 
 `down` sinyaline "neden" ekleyen bir alan. Amacı tek: kullanıcı bir parçayı
 beğenmediğinde **hattın hangi katmanının bozduğunu** söyleyebilmek.
@@ -241,3 +241,68 @@ emülatörde elle akış.
 
 Uygulandıktan sonra bu bölüme ölçülenler yazılacak: ilk sebep dağılımı, atlama
 oranı, ve çapraz tablonun §7'deki üç soruya verdiği cevap.
+
+---
+
+*Uygulandı 2026-09-03. §11'in içeriği aşağıda.*
+
+### 11.1 Planın kaçırdığı bağımlılık: metadata kalıcı değildi
+
+§7'nin üç çapraz sorusu üretim metadata'sına dayanıyor (`tanidiklik`, `dolgu`,
+`sanatci_baskin`). Uygulama sırasında görüldü ki **o sözlük hiçbir yere
+yazılmıyordu**, yalnızca `logger.info` ile loglanıyordu — yani "wrong_track oranı
+yüksek `dolgu`lu üretimlerde mi yükseliyor" sorusu grep'le cevaplanabilir bir şey
+değil ve script olduğu gibi koşamazdı.
+
+Kapsam buna göre genişletildi (migration **0016**): `generation_requests.
+metadata_json`, nullable JSONB. Üç karar:
+
+- **`Generation` şemasına alan EKLENMEDİ.** Repo'ya ayrı parametre veriliyor
+  (`create(..., metadata=None)`), çünkü o şema API yanıtı ve motorun iç
+  sayaçları istemcinin sözleşmesi değil. Bir SQL testi bunu koruyor
+  (`test_metadata_API_YANITINA_girmiyor`).
+- **Yazılan şey loglananın AYNISI** (`_loggable_metadata` beyaz listesi), ham
+  sözlük değil. O beyaz listenin gizlilik gerekçesi ("hat ileride bir alan
+  eklerse sessizce kişisel veri loglanmasın") satıra yazmak için de aynen
+  geçerli.
+- **`none_as_null=True` şart.** Varsayılan davranışta SQLAlchemy Python `None`'ı
+  SQL NULL değil **JSON `null`** olarak yazıyor ve `metadata_json IS NULL`
+  metadata'sız satırları bulmuyor. Gerçek Postgres'te ölçüldü; test yazıldı.
+  `parsed_intent_json` aynı desende ve aynı tuzağa açık — bugün onu `IS NULL`
+  ile sorgulayan kimse yok, o yüzden dokunulmadı (ayrı iş).
+
+Geriye dönük doldurma YOK: 0016 öncesi üretimlerin koşulları kaydedilmedi ve
+ölçüm scripti onları `?` altında, paydaya katmadan gösteriyor.
+
+### 11.2 Emülatörde doğrulanan akış
+
+Android emülatöründe (AVD `undertone`, gerçek oturum) uçtan uca koşuldu:
+
+| Kontrol | Sonuç |
+|---|---|
+| `⋯` → "beğenmedim" → sebep adımı | 5 kod + "sebep belirtmeden geç", aynı `Modal` |
+| Sebep seçimi → satırda `✕` | ✓ |
+| Menüyü yeniden aç | `beğenmedim · sanatçı doğru, şarkı yanlış` + ✓ |
+| Seçiliye tekrar dokunmak | işaret kalktı — **toggle sözleşmesi korundu** |
+| "sebep belirtmeden geç" | `✕` var, menüde sebep eki yok |
+| Koyu tema | okunuyor, kart opak |
+
+**İlk turda yanlış bir sonuç alındı ve sebebi kod değildi:** uygulama zaten
+çalışıyordu ve ESKİ JS bundle'ını tutuyordu, yani sebep adımı hiç görünmedi.
+`am force-stop` + yeniden başlatma taze bundle çektirdi. Metro'yu yeniden
+başlatmak tek başına yetmiyor — bir sonraki cihaz doğrulamasında ilk adım bu
+olmalı.
+
+### 11.3 Ölçüm: henüz veri yok, bilinçli
+
+Script akışı doğrulandı (emülatörde girilen 3 işaretle: 3 down, 1'i sebepli,
+atlama %67) ve ardından **o satırlar SİLİNDİ**. Gerekçe: onlar gerçek dinleme
+kararı değil, benim arayüz testimdi; sebep kodlarının ölçüleceği veri seti
+sahte satırla başlamamalı.
+
+Yani §7'nin üç sorusu **henüz cevapsız** ve cevaplanması kullanıcının gerçek
+kullanımına bağlı. Bu iş aleti kurdu, ölçümü değil.
+
+`DENENMEDİ:` iOS; playlist düzeyi sebep akışı arayüzde (uç ve şema hazır, ekranda
+"bu liste nasıldı?" satırı sebep sormuyor — parça menüsündeki desen oraya
+taşınmadı).
