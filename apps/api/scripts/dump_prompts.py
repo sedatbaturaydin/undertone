@@ -1,7 +1,11 @@
 """LLM'e giden istemlerin BİREBİR dökümünü üretir.
 
-    uv run --project apps/api python apps/api/scripts/dump_prompts.py \
-        > docs/ISTEMLER.md
+    PYTHONPATH=apps/api apps/api/.venv/Scripts/python apps/api/scripts/dump_prompts.py
+
+Dosyayı script'in KENDİSİ yazıyor (`OUT.write_text`), stdout'a değil. Buraya
+önceden bir `> docs/ISTEMLER.md` yönlendirmesi yazılıydı ve o yönlendirme
+dosyayı script çalışmadan önce boşaltıyordu — script `app` paketini bulamayıp
+düşerse geriye boş bir belge kalıyordu.
 
 **Neden bir script.** İstemler `docs/ONERI_MOTORU_LLM_V2.md`'ye ilk kez ELLE
 kopyalandı ve satır sarmaları değişti (2026-08-29). Kelimeler aynıydı ama satır

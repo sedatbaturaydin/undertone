@@ -259,6 +259,11 @@ async def main() -> None:
         "pass1_ms",
         "arama_ms",
         "sanatci_cache",
+        # Eslestirme kademeleri (2026-09-03): kac sanatci YALNIZCA baskin kimlik
+        # ya da ad varyanti sayesinde havuza girdi. Ikisi de 0 ise duzeltme o
+        # turda hic devreye girmemis; `cozulen` tek basina bunu soylemiyor.
+        "sanatci_baskin",
+        "sanatci_varyant",
         "pass2_ms",
         "denetim_ms",
         "toplam_ms",
