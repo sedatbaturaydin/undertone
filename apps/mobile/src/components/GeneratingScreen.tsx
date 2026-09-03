@@ -19,14 +19,27 @@ import { type } from '@/theme/typography';
 
 /**
  * Aşama etiketleri YALNIZCA geçen süreye bağlı ve bu gizlenmiyor: hiçbiri sayısal
- * ölçüm ya da backend durumu gibi sunulmuyor (spec §4.2). Eşikler üretim hattının
- * gözlenen tipik süresine göre seçildi — istek okuması saniyeler, aday toplama
- * onlarca Spotify çağrısı, sıralama saf hesap.
+ * ölçüm ya da backend durumu gibi sunulmuyor (spec §4.2).
+ *
+ * **Eşikler ölçülmüş faz sürelerinden geliyor** (7 tur, 2026-09-03, llm_v2):
+ * pass 0 tanıdıklık okuması ~1 sn, pass 1 sanatçı seçimi medyan 10,4 sn (hattın
+ * EN UZUN fazı), katalog araması 2,2 sn, pass 2 kürasyon 2,3 sn, pass 3 duruş
+ * denetimi 4,9 sn. Toplam medyan 22,3 sn (19,2 – 39,6).
+ *
+ * İlk hâli 0-3-12 idi ve iki yerde yanlıştı: son etiket toplamın yarısını tek
+ * başına taşıyordu (12. sn'den 22. sn'ye), ve "adaylar toplanıyor" V1 puanlama
+ * motorunu anlatıyordu — llm_v2'de katalog araması toplamın onda biri, uzun
+ * bekleyen faz sanatçı seçimi.
+ *
+ * Son aşama kuyruğu da taşımak zorunda: 39,6 sn'lik tur `pass1_ms: 25656`
+ * yüzünden uzadı, yani model kaynaklı ve önceden bilinemiyor. Alternatifi sahte
+ * bir ilerleme sayacı olurdu; spec §4.2 onu bilinçli olarak reddediyor.
  */
 const STAGES: readonly { after: number; label: string }[] = [
   { after: 0, label: 'isteğin okunuyor' },
-  { after: 3, label: 'adaylar toplanıyor' },
-  { after: 12, label: 'liste sıralanıyor' },
+  { after: 2, label: 'sanatçılar seçiliyor' },
+  { after: 12, label: 'şarkılar toplanıyor' },
+  { after: 17, label: 'liste sıralanıyor' },
 ];
 
 function stageLabel(elapsedSeconds: number): string {
@@ -73,7 +86,8 @@ export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) 
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
       <View style={styles.body}>
-        {/* Bekleme ~10-16 sn: maskot o sürede birkaç kez göz kırpıyor. Yüz LCD'de
+        {/* Bekleme medyan 22 sn (ölçüm 2026-09-03): maskot o sürede altı-yedi kez
+            göz kırpıyor. Yüz LCD'de
             olduğu için ifade değişimi cihaz için de doğal. */}
         <Mascot size={104} variant="detailed" mood={blink ? 'blink' : 'listening'} />
         <Overline>Üretiliyor</Overline>
