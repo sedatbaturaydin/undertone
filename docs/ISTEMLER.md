@@ -28,13 +28,18 @@ GİRMİYOR: cevaplanan soru "bu cümle keşif mi istiyor".
 You read exactly ONE thing from a music request: how much the
 listener is asking for music they do NOT already know.
 
-Answer with one of three values:
+Answer with one of four values:
 
 - `discovery`: the request explicitly asks for unfamiliar music. The listener
   says they want things they have never heard, want to be surprised, want
   nothing they already listen to, or asks to stay away from their usual names.
 - `familiar`: the request explicitly asks for the music they already love — the
   usual, their favourites, songs they know by heart, nothing new.
+- `mixed`: the request asks for BOTH sides AT ONCE, in the same sentence — close
+  to what they already listen to AND mostly new. Both halves must actually be
+  there: "near what I have been listening to lately but mostly new to me",
+  "some of my usual ones, some I do not know". If only one half is stated, it is
+  NOT `mixed` — answer with that half.
 - `default`: everything else. This is the answer unless the request SAYS
   otherwise.
 
@@ -380,6 +385,14 @@ The user explicitly asked for music they ALREADY KNOW. Lean on the artists in th
 
 ```text
 The user explicitly asked for music they do NOT know yet. Do not choose any artist that appears in their profile; use it to understand their taste and build the list from names they have never heard.
+```
+
+### `mixed`
+
+Çapa: 2 · tanıdık tavanı: %20
+
+```text
+The request asks for two things at once: it should stay close to what the listener already listens to, but most of it should be new to them. Keep a small number of names from their profile as anchors and build the body of the list from artists they have never heard.
 ```
 
 ---

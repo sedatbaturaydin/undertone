@@ -87,9 +87,7 @@ def test_tanidik_okumasi_tanidik_tavanini_yukseltiyor() -> None:
     assert steering.familiar_artists is None
 
 
-@pytest.mark.parametrize(
-    "read", [FamiliarityRead.familiar, FamiliarityRead.discovery]
-)
+@pytest.mark.parametrize("read", [FamiliarityRead.familiar, FamiliarityRead.discovery])
 def test_ilk_uretim_kollari_YENIDEN_URETME_cumlesi_tasimiyor(
     read: FamiliarityRead,
 ) -> None:
@@ -105,3 +103,34 @@ def test_ilk_uretim_kollari_YENIDEN_URETME_cumlesi_tasimiyor(
     # gördüğü tek yönlendirme bu. Yalnızca tavanı oynatmak, kota merdiveni
     # tarafından zaten dolmayan bir alanı genişletmek olurdu.
     assert steering.directive
+
+
+def test_KARMA_okuma_kismi_capa_birakiyor() -> None:
+    """Pass 0'ın canlı ölçümünde bulunan sınır (2026-08-30): eksen üç değerliydi
+    ama istekler değil. "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun"
+    `discovery` okunuyordu ve o kol profil sanatçılarını TAMAMEN kapatıyor —
+    isteğin "yakın" yarısı düşüyordu. Karma kol iki ucun arasında duruyor."""
+    steering = for_familiarity(FamiliarityRead.mixed)
+
+    assert steering.familiar_artists == 2
+    kesif = for_familiarity(FamiliarityRead.discovery)
+    assert kesif.max_known_ratio < steering.max_known_ratio < DEFAULT.max_known_ratio
+
+
+def test_karma_kol_capayi_kapatmiyor_ama_sinirsiz_da_birakmiyor() -> None:
+    """Kolun tek işi bu: `discovery` 0 çapa veriyor, `default` sınırsız."""
+    steering = for_familiarity(FamiliarityRead.mixed)
+
+    assert for_familiarity(FamiliarityRead.discovery).familiar_artists == 0
+    assert DEFAULT.familiar_artists is None
+    assert steering.familiar_artists not in (0, None)
+
+
+def test_karma_okuma_ayristiriliyor() -> None:
+    assert to_familiarity_read({"familiarity": "mixed"}) is FamiliarityRead.mixed
+
+
+def test_HER_okumanin_bir_motor_kolu_var() -> None:
+    """Enum'a değer eklenip kol eklenmemesi `KeyError` ile üretimi düşürürdü."""
+    for read in FamiliarityRead:
+        assert for_familiarity(read) is not None

@@ -41,13 +41,18 @@ from app.services.llm.usage import LlmUsage
 _SYSTEM = """You read exactly ONE thing from a music request: how much the
 listener is asking for music they do NOT already know.
 
-Answer with one of three values:
+Answer with one of four values:
 
 - `discovery`: the request explicitly asks for unfamiliar music. The listener
   says they want things they have never heard, want to be surprised, want
   nothing they already listen to, or asks to stay away from their usual names.
 - `familiar`: the request explicitly asks for the music they already love — the
   usual, their favourites, songs they know by heart, nothing new.
+- `mixed`: the request asks for BOTH sides AT ONCE, in the same sentence — close
+  to what they already listen to AND mostly new. Both halves must actually be
+  there: "near what I have been listening to lately but mostly new to me",
+  "some of my usual ones, some I do not know". If only one half is stated, it is
+  NOT `mixed` — answer with that half.
 - `default`: everything else. This is the answer unless the request SAYS
   otherwise.
 
@@ -80,6 +85,11 @@ class FamiliarityRead(StrEnum):
     familiar = "familiar"
     default = "default"
     discovery = "discovery"
+    # Dördüncü değer, pass 0'ın CANLI ÖLÇÜMÜNDE bulundu (2026-08-30): eksen üç
+    # değerliydi ama istekler değil. "Son zamanlarda dinlediklerime yakın ama
+    # çoğu yeni olsun" `discovery` okunuyor ve o kol profil sanatçılarını
+    # tamamen kapatıyordu — isteğin "yakın" yarısı sessizce düşüyordu.
+    mixed = "mixed"
 
 
 @dataclass(frozen=True)

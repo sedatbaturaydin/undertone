@@ -72,14 +72,19 @@ giden hiçbir yolu yoktu; cümlenin karşılaştığı tek şey pass 1'in istemi
 `_familiar_rule` metniydi ve o metin ters yöne itiyor ("an artist the user
 listens to a lot that also fits the request is the BEST answer you can give").
 
-Pass 0 tek soruyu soruyor: **bu cümle keşif mi istiyor.** Cevap üç değerli enum
-(`familiar` / `default` / `discovery`) ve doğrudan `Steering`e çevriliyor.
+Pass 0 tek soruyu soruyor: **bu cümle keşif mi istiyor.** Cevap dört değerli
+enum (`familiar` / `default` / `discovery` / `mixed`) ve doğrudan `Steering`e
+çevriliyor.
 
 | Okuma | Çapa (`familiar_artists`) | Tanıdık tavanı | Ne değişiyor |
 |---|---|---|---|
 | `familiar` | sınırsız | %70 | Profil sanatçıları ve yakın komşuları öne çıkıyor |
 | `default` | sınırsız | %35 | **Motorun bugünkü davranışı, birebir** |
 | `discovery` | 0 | %10 | Profilde geçen hiçbir sanatçı listeye girmiyor |
+| `mixed` | 2 | %20 | Az sayıda çapa duruyor, gövde keşiften kuruluyor |
+
+`mixed` sonradan eklendi (2026-09-03, §10.3): eksen üç değerliyken istekler
+öyle değildi ve iki yarısı olan cümleler tek uca savruluyordu.
 
 **Neden ayrı bir çağrı, pass 1'in içinde bir alan değil.** Kol pass 1'in istemini
 KURARKEN biliniyor olmalı: `_familiar_rule(0)` çapa listesini baştan kapatıyor ve
@@ -121,6 +126,11 @@ ikincisi koşup talep bulmadığını söylüyor. Pass 0'ın token'ları
 Sınıflandırma tek başına koşuldu (playlist üretilmedi; Spotify/DB gerekmiyor,
 maliyet kuruşun altında). 14 istek, elle yazılmış beklentiye karşı: **14/14
 beklenenle aynı.**
+
+> Bu set 2026-09-03'te dördüncü değerle (`mixed`) yeniden koşuldu ve **15/15**
+> verdi; aşağıdaki tablonun tek değişen satırı "yakın ama çoğu yeni" isteği,
+> artık `discovery` değil `mixed` okunuyor (§10.3). Set artık
+> `apps/api/scripts/measure_familiarity.py` içinde ve tekrar koşulabilir.
 
 | Grup | İstek | Okunan |
 |---|---|---|
@@ -769,6 +779,53 @@ eşikleri bu yeni dağılıma göre ayarlanacak.
 
 ---
 
+## 10.3 Karma tanıdıklık kolu — canlı ölçüm 2026-09-03
+
+Pass 0'ın kendi ölçümünde bulunan sınır kapandı: eksen üç değerliyken istekler
+öyle değildi. *"Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun"*
+`discovery` okunuyordu ve o kol profil sanatçılarını TAMAMEN kapattığı için
+isteğin **"yakın" yarısı sessizce düşüyordu**.
+
+Dördüncü değer `mixed`: çapa **2**, tanıdık tavanı **%20**. Sayıların gerekçesi
+— çapa 2, `ANCHOR_TARGET`in 5'inin altında ve `discovery`nin 0'ının üstünde,
+yani liste kullanıcıya bağlı kalıyor ama gövdesi keşif; tavan %20, 25 parçalık
+listede en çok 5 tanıdık parça, "çoğu yeni" iddiasını bozmayan en yüksek değer.
+
+İstemde `mixed`in koşulu **iki yarının da aynı cümlede olması**. Tek yarı
+varsa cevap o yarı — dördüncü değeri "zor vaka çöplüğü" yapmamak için.
+
+**Sınıflandırma ölçümü: 15/15 doğru.** Set 2026-08-30'un 14 isteği + ikinci bir
+karma vaka. Üç tuzak (`underground` / `bu yılın kayıtları` / tür adı) hâlâ
+`default` — dördüncü değer eklemek sınıflandırmayı bozmadı, ki bu işin tek
+gerçek riskiydi.
+
+**Uçtan uca tur da koşuldu** (§11'in "pass 0 uçtan uca koşulmadı" açık işi de
+bununla kapandı). Aynı istek, aynı gün, önce/sonra:
+
+| | önce (`discovery`) | sonra (`mixed`) |
+|---|---|---|
+| `tanidiklik` | discovery | **mixed** |
+| `capa_sayisi` | 0 | **2** (bütçenin tamamı, `capa_katalog_basarili` da 2) |
+| `tanidik_sanatci_orani` | 0,04 | **0,20** |
+| `tanidik_orani` | 0,00 | **0,12** (3/25, tavanın altında) |
+| havuz | 86 | 99 |
+
+`dusen_tanidik_sanatci: 8` — model bütçenin üstünde çapa seçmeye çalıştı ve
+deterministik süzgeç düşürdü; `capa_siniri_gevsedi: false`. Yani kol istemle
+değil kodla tutuyor, hattın geri kalanıyla aynı.
+
+Listede kullanıcının 1 numaralı sanatçısı (Swapmeet) 1. ve 24. sırada, Slow Pulp
+18. ve 20. sırada duruyor; kalan 14 sanatçı keşif. İstenen tam olarak buydu.
+
+Diğer altı istek okumasını **değiştirmedi** (7'de 1 fark), yani canlı yolda
+regresyon yok.
+
+**Ölçüm aracı artık kalıcı:** `apps/api/scripts/measure_familiarity.py`.
+Beklenen okuma her istekle birlikte yazılı ve set tam geçmezse script hata
+koduyla çıkıyor — gözle okunacak bir döküm değil, regresyon kapısı.
+
+---
+
 ## 11. Açık işler
 
 Öncelik sırası 2026-08-29 canlı ölçümünden (§10.1) sonra güncellendi.
@@ -776,13 +833,12 @@ eşikleri bu yeni dağılıma göre ayarlanacak.
 - ~~**İstem tanıdıklık kollarına ulaşamıyor.**~~ **KAPANDI 2026-08-30**: pass 0
   (§2.5) isteği okuyup `Steering`e bağlıyor. Seçilen yol pass 1'e alan eklemek
   DEĞİL ayrı bir çağrı oldu — kol, pass 1'in istemi kurulurken biliniyor olmalı.
-  Sınıflandırma canlı ölçüldü: 14/14. Uçtan uca tur (pass 0 + üretim) henüz
-  koşulmadı; `metadata.tanidiklik` o sütunu taşıyor.
-- **Tanıdıklık ekseni üç değerli, istekler değil** (pass 0'ın canlı ölçümünde
-  bulundu). "Son zamanlarda dinlediklerime yakın ama çoğu yeni olsun" `discovery`
-  okunuyor ve o kol profil sanatçılarını tamamen kapatıyor — isteğin "yakın"
-  yarısı düşüyor. Kısmi bir basamak (`familiar_artists=2`, tavan ~%20)
-  denenebilir; ölçülmedi.
+  Sınıflandırma canlı ölçüldü: 14/14, dördüncü değerle 15/15. **Uçtan uca tur
+  2026-09-03'te koşuldu** (§10.3): `metadata.tanidiklik` = `mixed`,
+  `capa_sayisi` = 2, `capa_siniri_gevsedi` = false.
+- ~~**Tanıdıklık ekseni üç değerli, istekler değil.**~~ **KAPANDI 2026-09-03**:
+  dördüncü değer `mixed` (çapa 2, tavan %20). Sınıflandırma 15/15, uçtan uca tur
+  koşuldu, bkz. §10.3.
 - ~~**`_matches_artist` ölçülen parça kaybına yol açıyor.**~~ **KAPANDI
   2026-09-03**, bkz. §10.2.
 - ~~**Pass 1 katalogda olmayan ad biçimleri yazıyor.**~~ **KAPANDI 2026-09-03**,
