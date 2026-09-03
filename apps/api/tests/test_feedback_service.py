@@ -76,3 +76,68 @@ async def test_set_item_returns_the_full_state() -> None:
 
     assert state.playlist == "up"
     assert state.items == {2: "down"}
+
+
+async def test_sebep_yaziliyor_ve_geri_donuyor() -> None:
+    repo = InMemoryFeedbackRepository()
+
+    await repo.set_item(USER, "p1", 3, "down", None, "wrong_track")
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.items[3] == "down"
+    assert state.item_reasons[3] == "wrong_track"
+
+
+async def test_sebepsiz_down_sozlukte_YER_TUTMUYOR() -> None:
+    """Atlama oranı ölçülebilsin diye NULL; boş string değil."""
+    repo = InMemoryFeedbackRepository()
+
+    await repo.set_item(USER, "p1", 3, "down", None, None)
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.items[3] == "down"
+    assert 3 not in state.item_reasons
+
+
+async def test_down_dan_up_a_gecis_sebebi_TEMIZLIYOR() -> None:
+    """`reason_only_for_down` CHECK'inin koruduğu şey: bayat sebep kalmamalı."""
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER, "p1", 3, "down", None, "too_random")
+
+    await repo.set_item(USER, "p1", 3, "up", None, None)
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.items[3] == "up"
+    assert 3 not in state.item_reasons
+
+
+async def test_kaldirma_sebebi_de_siliyor() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_item(USER, "p1", 3, "down", None, "not_for_me")
+
+    await repo.set_item(USER, "p1", 3, None, None, None)
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.items == {}
+    assert state.item_reasons == {}
+
+
+async def test_playlist_duzeyi_sebep_tasiyor() -> None:
+    repo = InMemoryFeedbackRepository()
+
+    await repo.set_playlist(USER, "p1", "down", "too_familiar")
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.playlist == "down"
+    assert state.playlist_reason == "too_familiar"
+
+
+async def test_playlist_duzeyinde_down_dan_up_a_gecis_sebebi_temizliyor() -> None:
+    repo = InMemoryFeedbackRepository()
+    await repo.set_playlist(USER, "p1", "down", "too_random")
+
+    await repo.set_playlist(USER, "p1", "up", None)
+
+    state = await repo.get_for_playlist(USER, "p1")
+    assert state.playlist == "up"
+    assert state.playlist_reason is None

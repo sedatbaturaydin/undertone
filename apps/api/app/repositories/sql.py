@@ -37,7 +37,13 @@ from app.models import (
 )
 from app.repositories.protocols import AccountRow, LedgerEntry, StoredReport
 from app.schemas.credits import Bucket
-from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
+from app.schemas.feedback import (
+    FeedbackValue,
+    ItemDownReason,
+    PlaylistDownReason,
+    PlaylistFeedback,
+    PlaylistVerdict,
+)
 from app.schemas.generation import (
     Generation,
     GenerationStatus,
@@ -102,9 +108,7 @@ def _to_schema(row: GenerationRequest) -> Generation:
         completed_at=row.completed_at,
         playlist=playlist,
         parsed_intent=(
-            PromptIntent.model_validate(row.parsed_intent_json)
-            if row.parsed_intent_json
-            else None
+            PromptIntent.model_validate(row.parsed_intent_json) if row.parsed_intent_json else None
         ),
         # 4B'de `stub_generator` silindi: kalıcı hale gelen her üretim gerçek hattan
         # geçiyor, yani sahte üretim artık üretilemiyor. Kolon eklemek saklanacak bir
@@ -112,9 +116,7 @@ def _to_schema(row: GenerationRequest) -> Generation:
         # döndürdüğüyle aynı (bkz. tests/test_repositories.py davranış eşitliği testi).
         is_stub=False,
         retry_of=str(row.retry_of_id) if row.retry_of_id is not None else None,
-        retry_variant=(
-            RetryVariant(row.retry_variant) if row.retry_variant is not None else None
-        ),
+        retry_variant=(RetryVariant(row.retry_variant) if row.retry_variant is not None else None),
     )
 
 
@@ -168,9 +170,7 @@ class SqlGenerationRepository:
                 _to_uuid(generation.retry_of) if generation.retry_of is not None else None
             ),
             retry_variant=(
-                generation.retry_variant.value
-                if generation.retry_variant is not None
-                else None
+                generation.retry_variant.value if generation.retry_variant is not None else None
             ),
         )
         if generation.playlist is not None:
@@ -568,8 +568,7 @@ class SqlArtistMetadataRepository:
                 "mbid": _to_uuid(metadata.mbid),
                 "name": metadata.name,
                 "tags_json": [
-                    {"value": t.value, "weight": t.weight, "source": t.source.value}
-                    for t in tags
+                    {"value": t.value, "weight": t.weight, "source": t.source.value} for t in tags
                 ],
                 "raw_genres_json": list(metadata.raw_genres),
                 "confidence": metadata.confidence,
@@ -606,8 +605,7 @@ class SqlArtistMetadataRepository:
             mbid=_to_uuid(metadata.mbid),
             name=metadata.name,
             tags_json=[
-                {"value": t.value, "weight": t.weight, "source": t.source.value}
-                for t in tags
+                {"value": t.value, "weight": t.weight, "source": t.source.value} for t in tags
             ],
             raw_genres_json=list(metadata.raw_genres),
             confidence=metadata.confidence,
@@ -811,8 +809,7 @@ class SqlArtistMetadataRepository:
         # daha iyisi yokken mevcut vektörü bozmak gerileme olurdu.
         if tags:
             values["tags_json"] = [
-                {"value": t.value, "weight": t.weight, "source": t.source.value}
-                for t in tags
+                {"value": t.value, "weight": t.weight, "source": t.source.value} for t in tags
             ]
         await self.session.execute(
             update(ArtistMetadataRow)
@@ -876,9 +873,7 @@ class SqlEnrichmentJobRepository:
         await self.session.commit()
         return written
 
-    async def claim(
-        self, limit: int, *, now: datetime | None = None
-    ) -> list[EnrichmentJobRecord]:
+    async def claim(self, limit: int, *, now: datetime | None = None) -> list[EnrichmentJobRecord]:
         moment = now or datetime.now(UTC)
         # SKIP LOCKED: birden fazla uvicorn süreci aynı işi almasın. Alt sorgu ile
         # UPDATE ... RETURNING birleşiyor, tek round-trip.
@@ -956,9 +951,7 @@ class SqlEnrichmentJobRepository:
         )
         await self.session.commit()
 
-    async def recover_stale(
-        self, *, older_than_seconds: float, now: datetime | None = None
-    ) -> int:
+    async def recover_stale(self, *, older_than_seconds: float, now: datetime | None = None) -> int:
         moment = now or datetime.now(UTC)
         cutoff = moment - timedelta(seconds=older_than_seconds)
         result = await self.session.execute(
@@ -975,9 +968,7 @@ class SqlEnrichmentJobRepository:
         await self.session.commit()
         return cast(CursorResult[Any], result).rowcount
 
-    async def status_counts(
-        self, provider: str, provider_entity_ids: list[str]
-    ) -> dict[str, int]:
+    async def status_counts(self, provider: str, provider_entity_ids: list[str]) -> dict[str, int]:
         if not provider_entity_ids:
             return {}
         result = await self.session.execute(
@@ -1031,16 +1022,13 @@ class SqlPlaylistRepository:
             )
         await self.session.commit()
 
-    async def set_provider_playlist_id(
-        self, playlist_id: str, provider_playlist_id: str
-    ) -> None:
+    async def set_provider_playlist_id(self, playlist_id: str, provider_playlist_id: str) -> None:
         await self.session.execute(
             update(GeneratedPlaylist)
             .where(GeneratedPlaylist.id == _to_uuid(playlist_id))
             .values(provider_playlist_id=provider_playlist_id)
         )
         await self.session.commit()
-
 
 
 class SqlFeedbackRepository:
@@ -1056,7 +1044,11 @@ class SqlFeedbackRepository:
 
     async def get_for_playlist(self, user_id: str, playlist_id: str) -> PlaylistFeedback:
         result = await self.session.execute(
-            select(UserFeedback.feedback_type, GeneratedPlaylistItem.position)
+            select(
+                UserFeedback.feedback_type,
+                UserFeedback.reason,
+                GeneratedPlaylistItem.position,
+            )
             .outerjoin(
                 GeneratedPlaylistItem,
                 GeneratedPlaylistItem.id == UserFeedback.playlist_item_id,
@@ -1067,16 +1059,31 @@ class SqlFeedbackRepository:
             )
         )
         playlist: PlaylistVerdict | None = None
+        playlist_reason: PlaylistDownReason | None = None
         items: dict[int, FeedbackValue] = {}
-        for feedback_type, position in result:
+        item_reasons: dict[int, ItemDownReason] = {}
+        for feedback_type, reason, position in result:
             if position is None:
                 playlist = cast(PlaylistVerdict, feedback_type)
+                if reason is not None:
+                    playlist_reason = cast(PlaylistDownReason, reason)
             else:
                 items[position] = cast(FeedbackValue, feedback_type)
-        return PlaylistFeedback(playlist=playlist, items=items)
+                if reason is not None:
+                    item_reasons[position] = cast(ItemDownReason, reason)
+        return PlaylistFeedback(
+            playlist=playlist,
+            playlist_reason=playlist_reason,
+            items=items,
+            item_reasons=item_reasons,
+        )
 
     async def set_playlist(
-        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+        self,
+        user_id: str,
+        playlist_id: str,
+        value: PlaylistVerdict | None,
+        reason: PlaylistDownReason | None = None,
     ) -> None:
         await self.session.execute(
             delete(UserFeedback).where(
@@ -1091,6 +1098,11 @@ class SqlFeedbackRepository:
                     user_id=_to_uuid(user_id),
                     playlist_id=_to_uuid(playlist_id),
                     feedback_type=value,
+                    # `value != "down"` iken None: `reason_only_for_down` CHECK'i
+                    # aksi hâlde yazmayı reddeder ve şema hatası kullanıcıya 500
+                    # olarak dönerdi. Şema doğrulaması (`_check_reason`) bunu
+                    # zaten 422'de tutuyor; bu ikinci kemer.
+                    reason=reason if value == "down" else None,
                 )
             )
         await self.session.commit()
@@ -1102,6 +1114,7 @@ class SqlFeedbackRepository:
         position: int,
         value: FeedbackValue | None,
         artist: tuple[str, str] | None,
+        reason: ItemDownReason | None = None,
     ) -> None:
         item_id = await self.session.scalar(
             select(GeneratedPlaylistItem.id).where(
@@ -1132,6 +1145,9 @@ class SqlFeedbackRepository:
                     feedback_type=value,
                     artist_key=artist[0] if value == "less_artist" and artist else None,
                     artist_name=artist[1] if value == "less_artist" and artist else None,
+                    # `artist_key` ile aynı gerekçe: `value != "down"` iken None,
+                    # yoksa `reason_only_for_down` CHECK'i yazmayı reddeder.
+                    reason=reason if value == "down" else None,
                 )
             )
         await self.session.commit()
@@ -1351,9 +1367,7 @@ class SqlCreditRepository:
         if result.rowcount == 0:
             raise LookupError(f"credit account not found: {user_id}")
 
-    async def stale_spends(
-        self, user_id: str, *, older_than: datetime
-    ) -> list[tuple[str, Bucket]]:
+    async def stale_spends(self, user_id: str, *, older_than: datetime) -> list[tuple[str, Bucket]]:
         # `user_id` filtresi alt sorguda da ŞART. İki gerekçe: (1) filtresiz hâli
         # her hesap dokunuşunda -- `GET /credits` dahil -- BÜTÜN ledger'ı tarar,
         # yani tablo büyüdükçe her istek yavaşlar; (2) doğruluğu, hiçbir yerde

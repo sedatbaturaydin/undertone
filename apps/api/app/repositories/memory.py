@@ -17,7 +17,13 @@ from datetime import UTC, datetime, timedelta
 
 from app.repositories.protocols import AccountRow, LedgerEntry, StoredReport
 from app.schemas.credits import Bucket, LedgerKind
-from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
+from app.schemas.feedback import (
+    FeedbackValue,
+    ItemDownReason,
+    PlaylistDownReason,
+    PlaylistFeedback,
+    PlaylistVerdict,
+)
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -424,11 +430,7 @@ class InMemoryEnrichmentJobRepository:
     async def claim(self, limit: int, *, now: datetime | None = None) -> list[EnrichmentJobRecord]:
         moment = now or datetime.now(UTC)
         claimable = sorted(
-            (
-                j
-                for j in self._jobs.values()
-                if j.status == "pending" and j.scheduled_at <= moment
-            ),
+            (j for j in self._jobs.values() if j.status == "pending" and j.scheduled_at <= moment),
             key=lambda j: j.scheduled_at,
         )
         claimed: list[EnrichmentJobRecord] = []
@@ -473,9 +475,7 @@ class InMemoryEnrichmentJobRepository:
         job.last_error = error
         job.completed_at = datetime.now(UTC)
 
-    async def recover_stale(
-        self, *, older_than_seconds: float, now: datetime | None = None
-    ) -> int:
+    async def recover_stale(self, *, older_than_seconds: float, now: datetime | None = None) -> int:
         moment = now or datetime.now(UTC)
         cutoff = moment - timedelta(seconds=older_than_seconds)
         recovered = 0
@@ -489,9 +489,7 @@ class InMemoryEnrichmentJobRepository:
             recovered += 1
         return recovered
 
-    async def status_counts(
-        self, provider: str, provider_entity_ids: list[str]
-    ) -> dict[str, int]:
+    async def status_counts(self, provider: str, provider_entity_ids: list[str]) -> dict[str, int]:
         wanted = set(provider_entity_ids)
         counts: dict[str, int] = {}
         for job in self._jobs.values():
@@ -536,9 +534,7 @@ class InMemoryPlaylistRepository:
             if provider_track_id is not None:
                 item.provider_track_id = provider_track_id
 
-    async def set_provider_playlist_id(
-        self, playlist_id: str, provider_playlist_id: str
-    ) -> None:
+    async def set_provider_playlist_id(self, playlist_id: str, provider_playlist_id: str) -> None:
         playlist = self._find(playlist_id)
         if playlist is not None:
             playlist.provider_playlist_id = provider_playlist_id
@@ -632,9 +628,7 @@ class InMemoryCreditRepository:
         # -- yoksa hangi "çağıranın" kilidi/defteri tuttuğu tanımsız kalır.
         current = asyncio.current_task()
         if current is None:
-            raise RuntimeError(
-                "InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı"
-            )
+            raise RuntimeError("InMemoryCreditRepository bir asyncio task'i içinden çağrılmalı")
         return current
 
     def _journal_for(self, task: asyncio.Task[object]) -> _CreditJournal:
@@ -756,9 +750,7 @@ class InMemoryCreditRepository:
             period_key=period_key,
         )
 
-    async def stale_spends(
-        self, user_id: str, *, older_than: datetime
-    ) -> list[tuple[str, Bucket]]:
+    async def stale_spends(self, user_id: str, *, older_than: datetime) -> list[tuple[str, Bucket]]:
         # `e.user_id == user_id` SQL tarafındaki `closed` alt sorgusunun aynısı
         # (bkz. `sql.py`): kapanış satırları yalnızca BU kullanıcının satırlarından
         # toplanıyor. İki implementasyonun ayrışmaması bu dalda tekrar tekrar
@@ -844,9 +836,7 @@ class InMemoryCreditRepository:
         journal = self._journal.pop(current, None) if current is not None else None
         if journal is not None:
             own_entry_ids = {id(record) for record in journal.entries}
-            self._entries = [
-                record for record in self._entries if id(record) not in own_entry_ids
-            ]
+            self._entries = [record for record in self._entries if id(record) not in own_entry_ids]
             for user_id, previous in journal.accounts.items():
                 if previous is None:
                     # Bu task tarafından oluşturulmuştu -- geri al, sil.
@@ -888,6 +878,10 @@ class InMemoryFeedbackRepository:
         self._items: dict[tuple[str, str, int], FeedbackValue] = {}
         # Ekleme sırası korunuyor (dict): `avoided_artists` en yeniyi başa alıyor.
         self._artists: dict[tuple[str, str, int], tuple[str, str]] = {}
+        # Sebepler AYRI sözlükte, değerin yanına demet olarak değil: SQL tarafı
+        # da ayrı kolon ve iki implementasyonun şekli aynı kalmalı.
+        self._playlist_reasons: dict[tuple[str, str], PlaylistDownReason] = {}
+        self._item_reasons: dict[tuple[str, str, int], ItemDownReason] = {}
 
     async def get_for_playlist(self, user_id: str, playlist_id: str) -> PlaylistFeedback:
         items: dict[int, FeedbackValue] = {
@@ -895,18 +889,35 @@ class InMemoryFeedbackRepository:
             for (owner, pid, position), value in self._items.items()
             if owner == user_id and pid == playlist_id
         }
+        item_reasons: dict[int, ItemDownReason] = {
+            position: reason
+            for (owner, pid, position), reason in self._item_reasons.items()
+            if owner == user_id and pid == playlist_id
+        }
         return PlaylistFeedback(
-            playlist=self._playlists.get((user_id, playlist_id)), items=items
+            playlist=self._playlists.get((user_id, playlist_id)),
+            playlist_reason=self._playlist_reasons.get((user_id, playlist_id)),
+            items=items,
+            item_reasons=item_reasons,
         )
 
     async def set_playlist(
-        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+        self,
+        user_id: str,
+        playlist_id: str,
+        value: PlaylistVerdict | None,
+        reason: PlaylistDownReason | None = None,
     ) -> None:
         key = (user_id, playlist_id)
+        # Önce sebebi düş: `down` -> `up` geçişinde bayat sebep kalmasın
+        # (SQL'deki `reason_only_for_down` CHECK'inin karşılığı).
+        self._playlist_reasons.pop(key, None)
         if value is None:
             self._playlists.pop(key, None)
-        else:
-            self._playlists[key] = value
+            return
+        self._playlists[key] = value
+        if value == "down" and reason is not None:
+            self._playlist_reasons[key] = reason
 
     async def set_item(
         self,
@@ -915,17 +926,21 @@ class InMemoryFeedbackRepository:
         position: int,
         value: FeedbackValue | None,
         artist: tuple[str, str] | None,
+        reason: ItemDownReason | None = None,
     ) -> None:
         key = (user_id, playlist_id, position)
         # Önce sil: hedef başına tek satır (SQL'deki kısmi tekil indeksin karşılığı)
         # ve `less_artist` -> `down` geçişinde sanatçı işareti de düşmeli.
         self._items.pop(key, None)
         self._artists.pop(key, None)
+        self._item_reasons.pop(key, None)
         if value is None:
             return
         self._items[key] = value
         if value == "less_artist" and artist is not None:
             self._artists[key] = artist
+        if value == "down" and reason is not None:
+            self._item_reasons[key] = reason
 
     async def avoided_artists(self, user_id: str, limit: int = 50) -> list[str]:
         names: dict[str, str] = {}

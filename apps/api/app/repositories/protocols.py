@@ -17,7 +17,13 @@ from datetime import datetime
 from typing import Protocol
 
 from app.schemas.credits import Bucket, LedgerKind
-from app.schemas.feedback import FeedbackValue, PlaylistFeedback, PlaylistVerdict
+from app.schemas.feedback import (
+    FeedbackValue,
+    ItemDownReason,
+    PlaylistDownReason,
+    PlaylistFeedback,
+    PlaylistVerdict,
+)
 from app.schemas.generation import Generation, Playlist
 from app.schemas.integration import ProviderConnection
 from app.schemas.listening import Snapshot, SnapshotType
@@ -120,9 +126,7 @@ class ArtistMetadataRepository(Protocol):
     sanatçı metadata'sı kullanıcılar arasında paylaşılıyor (spec §5).
     """
 
-    async def known_provider_ids(
-        self, provider: str, provider_artist_ids: list[str]
-    ) -> set[str]:
+    async def known_provider_ids(self, provider: str, provider_artist_ids: list[str]) -> set[str]:
         """Kimliği daha önce denenmiş sağlayıcı id'leri.
 
         Bulunamamış olanlar da dahil: negatif cache sayesinde aynı sanatçı her senkronda
@@ -248,9 +252,7 @@ class EnrichmentJobRepository(Protocol):
         """
         ...
 
-    async def claim(
-        self, limit: int, *, now: datetime | None = None
-    ) -> list[EnrichmentJobRecord]:
+    async def claim(self, limit: int, *, now: datetime | None = None) -> list[EnrichmentJobRecord]:
         """En fazla `limit` işi talep eder ve `running` işaretler.
 
         SQL implementasyonu `FOR UPDATE SKIP LOCKED` kullanır: birden fazla süreç aynı
@@ -268,15 +270,11 @@ class EnrichmentJobRepository(Protocol):
         """Kalıcı hata: iş bırakılır, `last_error` saklanır."""
         ...
 
-    async def recover_stale(
-        self, *, older_than_seconds: float, now: datetime | None = None
-    ) -> int:
+    async def recover_stale(self, *, older_than_seconds: float, now: datetime | None = None) -> int:
         """Süreç ortasında kalmış `running` işleri `pending`'e döndürür."""
         ...
 
-    async def status_counts(
-        self, provider: str, provider_entity_ids: list[str]
-    ) -> dict[str, int]:
+    async def status_counts(self, provider: str, provider_entity_ids: list[str]) -> dict[str, int]:
         """Verilen sanatçılar için durum → sayı. Sıfır olan durumlar yer almaz."""
         ...
 
@@ -377,9 +375,7 @@ class CreditRepository(Protocol):
         """Hesabın dönem damgasını günceller. Bakiyeye dokunmaz. Hesap yoksa `LookupError`."""
         ...
 
-    async def stale_spends(
-        self, user_id: str, *, older_than: datetime
-    ) -> list[tuple[str, Bucket]]:
+    async def stale_spends(self, user_id: str, *, older_than: datetime) -> list[tuple[str, Bucket]]:
         """`settle` ve `refund` satırı olmayan, verilen andan eski `spend`'ler.
 
         `(generation_id, bucket)` çiftleri döner; iade harcamanın çıktığı kovaya
@@ -465,7 +461,11 @@ class FeedbackRepository(Protocol):
         ...
 
     async def set_playlist(
-        self, user_id: str, playlist_id: str, value: PlaylistVerdict | None
+        self,
+        user_id: str,
+        playlist_id: str,
+        value: PlaylistVerdict | None,
+        reason: PlaylistDownReason | None = None,
     ) -> None: ...
 
     async def set_item(
@@ -475,8 +475,13 @@ class FeedbackRepository(Protocol):
         position: int,
         value: FeedbackValue | None,
         artist: tuple[str, str] | None,
+        reason: ItemDownReason | None = None,
     ) -> None:
         """`artist` = (normalize anahtar, gösterim adı); yalnızca `less_artist` iken dolu.
+
+        `reason` yalnızca `value="down"` iken dolu olabilir (şemada CHECK).
+        Varsayılanı `None`: sebep opsiyonel ve atlama oranının kendisi de veri
+        (spec 2026-09-03 §5).
 
         Gösterim adı da parametre çünkü SQL implementasyonu onu item satırından
         okuyabilirdi ama o zaman iki implementasyon iki ayrı kaynaktan beslenir ve
@@ -488,7 +493,7 @@ class FeedbackRepository(Protocol):
         ...
 
     async def avoided_artists(self, user_id: str, limit: int = 50) -> list[str]:
-        """"Daha az öner" denen sanatçıların GÖSTERİM adları, en yeniden eskiye.
+        """ "Daha az öner" denen sanatçıların GÖSTERİM adları, en yeniden eskiye.
 
         Aynı sanatçının birden çok işareti tek ada iniyor (`artist_key` üzerinden).
         İstem bloğuna yazıldığı için normalize anahtar değil okunabilir ad dönüyor
