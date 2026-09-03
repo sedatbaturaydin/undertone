@@ -668,8 +668,9 @@ göre ayarlanmadı).
 
 #### Ölçümün ortaya çıkardığı iki gerçek kusur
 
-> **1 numaralı kusur 2026-08-30'da KAPANDI** — pass 0 (§2.5). Aşağıdaki teşhis
-> olduğu gibi duruyor: kapanışın gerekçesi bu.
+> **1 numaralı kusur 2026-08-30'da KAPANDI** — pass 0 (§2.5). **2 numaralı kusur
+> 2026-09-03'te KAPANDI** — §10.2. Aşağıdaki teşhisler olduğu gibi duruyor:
+> kapanışların gerekçesi bunlar.
 
 **1. İstem, varyantın bastığı kollara ulaşamıyor.** "Hiç bilmediğim şeyler
 keşfetmek istiyorum" isteği `Steering.DEFAULT` ile koştu: çapa tavanı 3, tanıdık
@@ -722,6 +723,52 @@ zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
 
 ---
 
+## 10.2 Eşleştirme düzeltmesi — canlı ölçüm 2026-09-03
+
+§10.1'in bulduğu 2 numaralı kusur kapandı. İki katman değişti.
+
+**Eşleştirme (`catalog_pool.py`) iki kademeli oldu.** Birinci kademe künyenin
+TAMAMINA bakıyor (eskiden yalnızca `artist_names[0]`) — `Phoebe Bridgers, Julien
+Baker` gibi ortak kayıtlar artık düşmüyor. Hiçbir ad eşleşmezse ikinci kademe
+arama sonucunun **baskın `provider_artist_id`**'sine bakıyor: sonucun %60'ı tek
+kimlikse o kimlik sanatçının katalogdaki karşılığı sayılıyor. Kimlik arama
+sonucunun kendisinden okunuyor, **ek API çağrısı yok**. Eşik, ölçülen iki ucu
+ayırmak için var: 5/5 (`Julien Baker` → `boygenius`) geçiyor, 1/10
+(`artist:"Slow Pulp"` sorgusunun döndürdüğü ROSALÍA) geçmiyor.
+
+**Ad biçimi iki katmanda kapandı.** Pass 1 isteminde `name` alanının bir ARAMA
+ANAHTARI olduğu ve parantez/takma ad/tarif kabul etmediği örneklerle yazıldı
+(eski hâli tek cümleydi: "Spotify'daki yazımıyla yaz" — tutmadı). Ayrıca
+`catalog_pool` 0 sonuç dönen parantezli adda **deterministik varyant merdiveni**
+koşuyor: parantezin dışını, sonra içini deniyor (`Black Country, New Road` dışta,
+`Weyes Blood` içte — ölçülen iki örnek farklı taraftaydı). Varyantta yalnızca
+künye adı kademesi çalışıyor; varyant zaten bir tahmin, üstüne baskın kimliği de
+uygulamak alakasız bir kataloğu havuza boşaltabilirdi.
+
+**Ölçüm (7 prompt, ölçüm hesabı, `--engine llm_v2`):**
+
+| | değer |
+|---|---|
+| çözülen sanatçı | **159/163 (%97,5)** — 23/23, 27/27, 13/14, 25/25, 25/25, 19/22, 27/27 |
+| `sanatci_baskin` | 7 turda **1** (bir sanatçı yalnızca bu kademe sayesinde havuza girdi) |
+| `sanatci_varyant` | **0** |
+| liste uzunluğu | 25/25, yedi turda da |
+| toplam süre | medyan **22,3 sn** (19,2 – 39,6) |
+
+**`sanatci_varyant: 0` dikkatle okunmalı.** Bu turda pass 1 hiç parantezli ya da
+tarif biçiminde ad yazmadı, yani istem kuralı işini yaptı — ama merdivenin
+kendisi canlıda **hiç koşmadı**. Merdiven yalnızca testte doğrulanmış durumda.
+
+Çözülemeyen 4 ad iki keşif turundan geldi ve ikisi de kademe tetiklemedi: ne
+parantez var ne baskın kimlik. Yani bunlar `The Psalters` sınıfı — ad gerçekten
+yanlış. Bu sınıf bilinçli olarak kapsam dışı; çözümü tahmin olurdu.
+
+**Yan bulgu:** süre medyanı 18,8 sn'den **22,3 sn**'ye çıktı ve bir tur 39,6 sn
+sürdü (`pass1_ms: 25656` — model kaynaklı, kod değil). `GeneratingScreen`in aşama
+eşikleri bu yeni dağılıma göre ayarlanacak.
+
+---
+
 ## 11. Açık işler
 
 Öncelik sırası 2026-08-29 canlı ölçümünden (§10.1) sonra güncellendi.
@@ -736,17 +783,10 @@ zayıflatır. Bu turda ölçüldü, henüz bir karara bağlanmadı.
   okunuyor ve o kol profil sanatçılarını tamamen kapatıyor — isteğin "yakın"
   yarısı düşüyor. Kısmi bir basamak (`familiar_artists=2`, tavan ~%20)
   denenebilir; ölçülmedi.
-- **`_matches_artist` ölçülen parça kaybına yol açıyor.** Artık örnekli:
-  `artist:"Julien Baker"` araması beş parça döndürdü, hepsinin ilk sanatçısı
-  `boygenius` olduğu için birebir ad karşılaştırması hepsini eledi ve sanatçı
-  listeden düştü. `provider_artist_id` üzerinden kanonik çözümleme, arama
-  sonuçlarındaki çoğunluk kimlikten **ek çağrı olmadan** türetilebilir.
-- **Pass 1 katalogda olmayan ad biçimleri yazıyor.** Aynı ölçümde
-  `Natalie Mering (Weyes Blood)`, `Black Country, New Road (side projects)` ve
-  `The Psalters` sıfır sonuç döndürdü — üçü de arama hatası değil **ad biçimi**
-  hatası. Şemaya "sanatçının katalogdaki adını yaz; parantez, takma ad açıklaması
-  ya da tarif ekleme" kuralı gerekiyor. Yukarıdaki maddeden ayrı iş: bu pass 1'in
-  çıktısını, o eşleştirme katmanını düzeltiyor.
+- ~~**`_matches_artist` ölçülen parça kaybına yol açıyor.**~~ **KAPANDI
+  2026-09-03**, bkz. §10.2.
+- ~~**Pass 1 katalogda olmayan ad biçimleri yazıyor.**~~ **KAPANDI 2026-09-03**,
+  bkz. §10.2.
 - **Hiçbir liste dinlenmedi.** Sekiz tur ölçüm yapıldı, hepsi metin üzerinden.
   Asıl hakem kulak. Bir sonraki adım: 15–20 playlist, parça düzeyinde
   `great` / `fine` / `wrong` etiketi. Altyapı hazır (`user_feedback` tablosu

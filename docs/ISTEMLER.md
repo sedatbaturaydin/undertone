@@ -126,7 +126,12 @@ Selection criteria:
 
 Format:
 - `anchors` + `discoveries` together must total 24 artists.
-- Write the artist name exactly as it is spelled on Spotify.
+- `name` is a LOOKUP KEY, not a description. Write only the artist's name as it is
+  spelled on Spotify — nothing else. No parentheses, no real name next to a stage
+  name, no clarifying note, no "and similar", no description of a scene instead of
+  a name. `Weyes Blood`, not `Natalie Mering (Weyes Blood)`. `Black Country, New
+  Road`, not `Black Country, New Road (side projects)`. If you cannot name a
+  specific artist, choose a different one.
 - For each artist give TWO short lists of qualities, 2-4 entries each, each entry at
   most a few words:
   - `seek`: the qualities that make a track by this artist the right answer to the

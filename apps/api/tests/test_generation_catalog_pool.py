@@ -140,9 +140,7 @@ async def test_keeps_relevance_order_from_the_provider() -> None:
 
 
 async def test_a_failing_artist_does_not_sink_the_round() -> None:
-    catalog = FailingCatalog(
-        {"Kirik"}, {"Snail Mail": [_track("t1", "Pristine", "Snail Mail")]}
-    )
+    catalog = FailingCatalog({"Kirik"}, {"Snail Mail": [_track("t1", "Pristine", "Snail Mail")]})
 
     pool = await build_pool(catalog, ["Kirik", "Snail Mail"], KnownSet())
 
@@ -220,9 +218,7 @@ async def test_slow_artist_search_is_dropped_by_the_per_call_ceiling() -> None:
         },
     )
 
-    pool = await build_pool(
-        catalog, ["Yavas", "Hizli"], KnownSet(), per_call_timeout=0.05
-    )
+    pool = await build_pool(catalog, ["Yavas", "Hizli"], KnownSet(), per_call_timeout=0.05)
 
     assert [p.track.provider_id for p in pool.tracks] == ["h1"]
     assert pool.metadata["sanatci_yavas"] == 1
@@ -304,7 +300,7 @@ async def test_cache_is_case_insensitive() -> None:
 
 
 async def test_cache_stores_empty_results_too() -> None:
-    """"Bu sanatçı Spotify'da yok" bilgisi de bir çağrıya mal oldu; her üretimde
+    """ "Bu sanatçı Spotify'da yok" bilgisi de bir çağrıya mal oldu; her üretimde
     yeniden öğrenmenin bedeli aynı."""
     catalog = CountingCatalog({})
     cache = ArtistTrackCache()
@@ -375,3 +371,101 @@ async def test_resolved_set_is_case_folded() -> None:
     pool = await build_pool(catalog, ["Slow Pulp"], KnownSet())
 
     assert pool.resolved == frozenset({"slow pulp"})
+
+
+def _multi(pid: str, name: str, artists: list[str], ids: list[str] | None = None) -> ProviderTrack:
+    """Birden çok künye sanatçısı olan parça (feat. / grup kaydı)."""
+    return ProviderTrack(
+        provider_id=pid,
+        name=name,
+        artist_names=list(artists),
+        artist_provider_ids=list(ids or [f"a-{a}" for a in artists]),
+        album_name="Bir Album",
+        album_type="album",
+    )
+
+
+async def test_keeps_tracks_where_the_wanted_artist_is_a_secondary_credit() -> None:
+    """Künyenin ilk adı yeterli değil: `Phoebe Bridgers, Julien Baker` kaydı
+    Julien Baker'ın kendi işi ve birebir ilk-ad karşılaştırması onu düşürüyordu."""
+    catalog = FakeCatalog(
+        {"Julien Baker": [_multi("t1", "Favor", ["Phoebe Bridgers", "Julien Baker"])]}
+    )
+
+    pool = await build_pool(catalog, ["Julien Baker"], KnownSet())
+
+    assert [p.track.provider_id for p in pool.tracks] == ["t1"]
+
+
+async def test_accepts_the_dominant_identity_when_no_name_matches() -> None:
+    """Ölçülen kayıp (2026-08-29): `artist:"Julien Baker"` beş parça döndürdü,
+    hepsi `boygenius` künyeli. Ad hiçbirinde geçmiyor ama sonucun TAMAMI tek
+    kimlik — o kimlik sanatçının katalogdaki karşılığı, kayıp eşleştirmenin."""
+    tracks = [_multi(f"t{i}", f"Sarki {i}", ["boygenius"], ["a-bg"]) for i in range(5)]
+    catalog = FakeCatalog({"Julien Baker": tracks})
+
+    pool = await build_pool(catalog, ["Julien Baker"], KnownSet())
+
+    assert len(pool.tracks) == 5
+    assert pool.metadata["sanatci_baskin"] == 1
+
+
+async def test_rejects_neighbours_when_no_identity_dominates() -> None:
+    """Baskınlık eşiği olmadan ikinci kademe, Spotify'ın çağrışım listesini
+    havuza boşaltırdı. Beş sanatçıya dağılmış sonuçta kanonik kimlik YOK."""
+    catalog = FakeCatalog(
+        {
+            "Bilinmeyen Ad": [
+                _multi("t1", "A", ["X"], ["a-x"]),
+                _multi("t2", "B", ["X"], ["a-x"]),
+                _multi("t3", "C", ["Y"], ["a-y"]),
+                _multi("t4", "D", ["Z"], ["a-z"]),
+                _multi("t5", "E", ["W"], ["a-w"]),
+            ]
+        }
+    )
+
+    pool = await build_pool(catalog, ["Bilinmeyen Ad"], KnownSet())
+
+    assert pool.tracks == []
+    assert pool.metadata["sanatci_baskin"] == 0
+
+
+async def test_retries_a_parenthesised_name_with_its_outer_part() -> None:
+    """Pass 1 `Black Country, New Road (side projects)` yazdı ve arama 0 döndürdü:
+    hata aramada değil AD BİÇİMİNDE. Parantezin dışı gerçek sanatçı adı."""
+    catalog = FakeCatalog(
+        {"Black Country, New Road": [_multi("t1", "Turbines", ["Black Country, New Road"])]}
+    )
+
+    pool = await build_pool(catalog, ["Black Country, New Road (side projects)"], KnownSet())
+
+    assert [p.track.provider_id for p in pool.tracks] == ["t1"]
+    assert pool.metadata["sanatci_varyant"] == 1
+
+
+async def test_retries_a_parenthesised_name_with_its_inner_part() -> None:
+    """`Natalie Mering (Weyes Blood)`: bu kez katalogdaki ad parantezin İÇİNDE."""
+    catalog = FakeCatalog({"Weyes Blood": [_multi("t1", "Andromeda", ["Weyes Blood"])]})
+
+    pool = await build_pool(catalog, ["Natalie Mering (Weyes Blood)"], KnownSet())
+
+    assert [p.track.provider_id for p in pool.tracks] == ["t1"]
+    assert [q[0] for q in catalog.queries] == [
+        "Natalie Mering (Weyes Blood)",
+        "Natalie Mering",
+        "Weyes Blood",
+    ]
+
+
+async def test_variant_search_does_not_accept_a_dominant_stranger() -> None:
+    """Varyant zaten bir tahmin; üstüne baskın kimliği de uygulamak iki tahmini
+    üst üste koyardı. `(side projects)` gibi bir parça, alakasız bir sanatçının
+    kataloğunu havuza boşaltabilir."""
+    catalog = FakeCatalog(
+        {"side projects": [_multi(f"t{i}", f"S{i}", ["Alakasiz"], ["a-al"]) for i in range(5)]}
+    )
+
+    pool = await build_pool(catalog, ["Bir Grup (side projects)"], KnownSet())
+
+    assert pool.tracks == []
