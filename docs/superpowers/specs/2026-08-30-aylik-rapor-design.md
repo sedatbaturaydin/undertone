@@ -1,6 +1,7 @@
 # Aylık dinleme raporu — tasarım
 
-> 2026-08-30 · durum: onaylandı, uygulanmadı
+> 2026-08-30 · durum: **uygulandı** (§11 uygulama sonrası ölçüm, §12 ifade
+> süzgeci 2026-09-03)
 
 Kullanıcının dinleme penceresini tek sayfalık bir rapora çeviren ekran: o
 dönemin ilk beş sanatçısı ve şarkısı, sayılmış etiket dökümü, ve o dökümün
@@ -266,14 +267,55 @@ spesifik ad, ontolojinin künt karşılığı değil.
 - `DENENMEDİ:` **Mobil ekran veriyle görülmedi.** Rota çalışıyor (oturumsuz
   `/login`'e düşüyor), `tsc` ve `eslint` temiz, ama rapor ekranı gerçek bir
   raporla çizilirken görülmedi. Uygulamayı açıp bakmak gerekiyor.
-- **İfade kalitesi hakem göz istiyor.** İki tur ölçüldü ve varyans yüksek: ilk
-  tur (`quiet afternoons`, `early twilight`) istemin istediği şeydi; ikinci tur
-  `slowcore nights` ve `dream pop drift` üretti — ikisi de istemin açıkça
-  yasakladığı "tür adını geri söyleme" kalıbına giriyor. `basis` doğrulaması
-  yanlış bağlantıyı engelliyor, kötü yazıyı engellemiyor (§10'un öngördüğü şey).
-  Kalibrasyon kararı kullanıcının.
+- ~~**İfade kalitesi hakem göz istiyor.**~~ **KAPANDI 2026-09-03**, bkz. §12.
 - **Tür listesinin künt ucu ölçüldü.** `indie rock` 16 sanatçıyla birinci; §10'un
   "Wikidata künt kalabilir" riski gerçek. Kullanıcının örneğindeki `bedroom pop`
   bu turda listeye girmedi.
 - Anlık görüntü 15 gün eskiydi (`source_captured_at` 2026-08-15). Rapor bunu
   taşıyor ama ekran henüz göstermiyor.
+
+---
+
+## 12. Etiket tekrarı süzgeci — 2026-09-03
+
+§11'in "ifade kalitesi" açık işi kapandı. Teşhis §11'de olduğu gibi duruyor:
+ikinci tur `slowcore nights` ve `dream pop drift` yazmıştı ve `basis`
+doğrulaması bunu göremiyordu, çünkü **dayanak doğruydu** — kusur ifadenin
+kendisindeydi.
+
+**Çözüm iki katman, motorun kuralıyla aynı.** İstemde yasak örneklerle
+yazıldı ("`slowcore nights` yanlış cevap, `quiet afternoons` doğru") ve
+denetlendiği söylendi; `to_phrases`e ise `echoes_a_tag` süzgeci eklendi:
+ifade metni sayılmış etiketlerden birini kelime sınırıyla içeriyorsa ifade
+düşüyor. `basis` süzgeciyle birebir aynı sözleşme — sessiz, tur düşmüyor.
+
+**Etiketin TAMAMI aranıyor, tek kelimesi değil.** `dream_pop`un "dream"i
+yüzünden `dream logic` de atılırdı; ölçülen kusur zaten tam etiketin geri
+söylenmesi. Alt çizgi boşluğa çevriliyor (`dream_pop` → `dream pop`) ve kelime
+sınırı şart (`slowcore` etiketi `slowcoreans`ı yakalamamalı). İkisi de teste
+bağlı.
+
+**Yeniden çağrı YOK.** Süzgeç 3-5 ifadeden birkaçını düşürebilir ve rapor daha
+az ifadeyle çıkar; ölçülen kötü turda bile 4 ifadenin 2'si sağlamdı. İfadeler
+2'nin altına düşerse ayrı iş.
+
+**Düşen ifade LOGLANIYOR** (`dayanak=` / `etiket_tekrari=` / `kalan=`): iki
+süzgeç de sessiz ve rapor cache'lendiği için kusurlu bir istem fark edilmeden
+aylarca durabilir.
+
+**Canlı ölçüm (3 tur, ölçüm hesabı):** 5 / 4 / 5 ifade, **düşen 0**, tür adı
+tekrarı **0**.
+
+| Tur | İfadeler |
+|---|---|
+| 1 | (5 ifade, hepsi temiz) |
+| 2 | `rainy afternoons`, `faded photographs`, `gentle hum`, `late night drives` |
+| 3 | `twilight stroll`, `subtle warmth`, `sunset drive`, `quiet reflections`, `golden hour` |
+
+Yani istem düzeltmesi tek başına yeterli oldu ve süzgeç bu üç turda hiç
+devreye girmedi — süzgeç yalnızca testte doğrulanmış durumda, ağ olarak duruyor.
+
+**Ölçüm aracı artık kalıcı:** `apps/api/scripts/measure_report.py <user_id>`.
+İlk ölçüm (2026-08-30) elle yazılıp scratchpad'de bırakılmış ve kaybolmuştu.
+Script parmak izi kapısını atlayarak LLM'e çıkmayı zorluyor ve **saklanan
+raporu ezmiyor** (`_NoCache`); `--stored` ile tersi, saklanan rapor okunuyor.
