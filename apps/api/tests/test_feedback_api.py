@@ -52,7 +52,15 @@ def test_put_playlist_feedback_returns_state(client, auth_headers, seeded_playli
         headers=auth_headers,
     )
     assert response.status_code == 200
-    assert response.json() == {"playlist": "up", "items": {}}
+    # Sebep sözlükleri gövdede HER ZAMAN var, boş da olsa (spec 2026-09-03 §5):
+    # istemci `item_reasons[position]` okuyabilmek için alanın varlığına
+    # güvenebilmeli, iki farklı gövde şekliyle uğraşmamalı.
+    assert response.json() == {
+        "playlist": "up",
+        "playlist_reason": None,
+        "items": {},
+        "item_reasons": {},
+    }
 
 
 def test_get_returns_what_put_wrote(client, auth_headers, seeded_playlist) -> None:
@@ -68,7 +76,12 @@ def test_get_returns_what_put_wrote(client, auth_headers, seeded_playlist) -> No
     )
 
     response = client.get(f"/api/v1/playlists/{seeded_playlist}/feedback", headers=auth_headers)
-    assert response.json() == {"playlist": "down", "items": {"1": "less_artist"}}
+    assert response.json() == {
+        "playlist": "down",
+        "playlist_reason": None,
+        "items": {"1": "less_artist"},
+        "item_reasons": {},
+    }
 
 
 def test_null_clears_the_feedback(client, auth_headers, seeded_playlist) -> None:
