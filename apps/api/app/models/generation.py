@@ -43,6 +43,21 @@ class GenerationRequest(Base):
     raw_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     # Faz 3'te LLM intent'i buraya yazılacak; o zamana kadar boş.
     parsed_intent_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Hattın teşhis sözlüğü (`tanidiklik`, `dolgu`, `sanatci_baskin`, kota
+    # merdiveni sayaçları...). 2026-09-03'e kadar YALNIZCA loglanıyordu ve
+    # sebep kodları işi onu bir sorguya bağlamak isteyince kayıp olduğu görüldü:
+    # "wrong_track oranı yüksek dolgulu üretimlerde mi yükseliyor" sorusu
+    # grep'le cevaplanamaz. Kolon nullable — geçmiş üretimler boş kalıyor.
+    #
+    # API yanıtına GİRMİYOR: `Generation` şemasında karşılığı yok, repo'ya ayrı
+    # parametreyle veriliyor. Motorun iç sayaçları istemcinin sözleşmesi değil.
+    # `none_as_null=True` ŞART: varsayılan davranışta SQLAlchemy Python `None`'ı
+    # SQL NULL değil JSON `null` olarak yazıyor, yani `metadata_json IS NULL`
+    # sorgusu metadata'sız satırları BULMUYOR (gerçek Postgres'te ölçüldü).
+    # Ölçüm scripti "bu turun koşulları kaydedilmedi" ayrımını buna dayandırıyor.
+    metadata_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

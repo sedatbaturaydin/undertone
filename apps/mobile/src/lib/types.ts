@@ -189,10 +189,30 @@ export type FeedbackValue = 'up' | 'down' | 'less_artist';
 /** Playlist düzeyinde `less_artist` anlamsız: hangi sanatçı? */
 export type PlaylistVerdict = 'up' | 'down';
 
+/**
+ * `down` sinyalinin sebebi (spec 2026-09-03). Kodlar katman adı değil BELİRTİ:
+ * kullanıcı hattın katmanlarını bilemez ama "sanatçı doğru, şarkı yanlış"
+ * diyebilir. Motor bunları OKUMUYOR — bu bir ölçüm alanı.
+ */
+export type ItemDownReason =
+  | 'wrong_stance'
+  | 'wrong_track'
+  | 'too_familiar'
+  | 'too_random'
+  | 'not_for_me';
+/** Playlist düzeyi = aynı set eksi `wrong_track` (bir liste için anlamsız). */
+export type PlaylistDownReason = Exclude<ItemDownReason, 'wrong_track'>;
+
 export interface PlaylistFeedback {
   playlist: PlaylistVerdict | null;
+  playlist_reason: PlaylistDownReason | null;
   /** Anahtar `position` (JSON nesne anahtarı olduğu için string). */
   items: Record<string, FeedbackValue>;
+  /**
+   * Sebepler AYRI sözlükte: `items`in şekli değişmedi, dolayısıyla onu okuyan
+   * çağrı yerleri de değişmedi.
+   */
+  item_reasons: Record<string, ItemDownReason>;
 }
 
 /**

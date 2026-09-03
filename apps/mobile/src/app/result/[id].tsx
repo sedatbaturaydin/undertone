@@ -37,6 +37,7 @@ import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import type {
   FeedbackValue,
+  ItemDownReason,
   Generation,
   PlaylistExportResult,
   PlaylistFeedback,
@@ -156,20 +157,44 @@ export default function ResultScreen() {
     mutationFn: (value: PlaylistVerdict | null) =>
       api.setPlaylistFeedback(playlistId as string, value),
     onMutate: (value) =>
-      optimistic((previous) => ({ playlist: value, items: previous?.items ?? {} }))(),
+      optimistic((previous) => ({
+        playlist: value,
+        // Sebep bu eksende henüz sorulmuyor (yalnızca parça menüsünde);
+        // değer değişince eski sebep düşüyor, sunucudaki CHECK'le aynı kural.
+        playlist_reason: null,
+        items: previous?.items ?? {},
+        item_reasons: previous?.item_reasons ?? {},
+      }))(),
     onError: rollback,
     onSuccess: (state) => queryClient.setQueryData(feedbackKey, state),
   });
 
   const trackFeedback = useMutation({
-    mutationFn: ({ position, value }: { position: number; value: FeedbackValue | null }) =>
-      api.setTrackFeedback(playlistId as string, position, value),
-    onMutate: ({ position, value }) =>
+    mutationFn: ({
+      position,
+      value,
+      reason,
+    }: {
+      position: number;
+      value: FeedbackValue | null;
+      reason?: ItemDownReason | null;
+    }) => api.setTrackFeedback(playlistId as string, position, value, reason),
+    onMutate: ({ position, value, reason }) =>
       optimistic((previous) => {
         const items = { ...(previous?.items ?? {}) };
+        const itemReasons = { ...(previous?.item_reasons ?? {}) };
         if (value === null) delete items[String(position)];
         else items[String(position)] = value;
-        return { playlist: previous?.playlist ?? null, items };
+        // Sebep her yazmada sıfırlanıyor: `down` -> `up` geçişinde bayat sebep
+        // kalmasın (sunucuda `reason_only_for_down` CHECK'i aynı şeyi yapıyor).
+        delete itemReasons[String(position)];
+        if (value === 'down' && reason) itemReasons[String(position)] = reason;
+        return {
+          playlist: previous?.playlist ?? null,
+          playlist_reason: previous?.playlist_reason ?? null,
+          items,
+          item_reasons: itemReasons,
+        };
       })(),
     onError: rollback,
     onSuccess: (state) => queryClient.setQueryData(feedbackKey, state),
@@ -417,8 +442,9 @@ export default function ResultScreen() {
           trackName={sheetTrack.track_name}
           artistName={sheetTrack.artist_name}
           current={feedback.data?.items[String(sheetTrack.position)] ?? null}
-          onSelect={(value) => {
-            trackFeedback.mutate({ position: sheetTrack.position, value });
+          currentReason={feedback.data?.item_reasons[String(sheetTrack.position)] ?? null}
+          onSelect={(value, reason) => {
+            trackFeedback.mutate({ position: sheetTrack.position, value, reason });
             setSheetPosition(null);
           }}
           onClose={() => setSheetPosition(null)}

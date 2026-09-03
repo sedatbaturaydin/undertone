@@ -123,6 +123,7 @@ class _NoCurator:
     ) -> CurationResult:
         return CurationResult()
 
+
 # Hattın `metadata`'sı loga bu **beyaz liste** üzerinden yazılıyor, `metadata` bütünüyle
 # değil: hat ileride bir alan eklerse (prompt parçası, sanatçı adı, kullanıcı kimliği)
 # sessizce kişisel veri loglanmasın. API şemasına alan eklenmiyor — mobil sözleşmesi
@@ -252,6 +253,7 @@ def _loggable_metadata(metadata: dict[str, object]) -> dict[str, object]:
         elif key in _LOGGED_METADATA_DICT_KEYS and isinstance(value, dict):
             result[key] = json.dumps(value, sort_keys=True, ensure_ascii=False)
     return result
+
 
 # Profil bu üç snapshot'tan kuruluyor; `listening.py` de aynı üçlüyü okuyor.
 _PROFILE_SNAPSHOTS = (
@@ -485,9 +487,7 @@ async def _run_generation(
                 # Anahtarsız kurulum: dev akışı LLM'siz de çalışır (Faz 1'den beri süren ilke).
                 intent = fallback_intent(playlist_length)
             else:
-                intent = await interpreter.interpret(
-                    prompt, playlist_length=playlist_length
-                )
+                intent = await interpreter.interpret(prompt, playlist_length=playlist_length)
 
         catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
         if intent is None:
@@ -620,7 +620,12 @@ async def _run_generation(
             retry_of=retry_of,
             retry_variant=retry_variant,
         )
-        created = await generations.create(user.id, generation)
+        # Teşhis sözlüğü loga YAZILDIĞI GİBİ satıra da yazılıyor (2026-09-03).
+        # Yalnızca loglamak, sebep kodlarını üretimin koşullarıyla eşleştirmeyi
+        # imkânsız kılıyordu: "wrong_track oranı yüksek `dolgu`lu üretimlerde mi
+        # yükseliyor" sorusu grep'le cevaplanamaz. Whitelist AYNI — satıra da
+        # yalnızca loglanabilir alanlar giriyor, ham sözlük değil.
+        created = await generations.create(user.id, generation, _loggable_metadata(result.metadata))
     except BaseException:
         # `Exception` değil `BaseException`: `asyncio.CancelledError` dahil hiçbir
         # hata krediyi yakmamalı. Kontrolör düzeltmesi -- asıl tetikleyici bir HTTP

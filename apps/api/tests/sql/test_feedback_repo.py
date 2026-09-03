@@ -363,12 +363,93 @@ async def test_sql_avoided_artists_puts_the_newest_first(
         await session.commit()
 
         repo = SqlFeedbackRepository(session)
-        await repo.set_item(
-            user_id, playlist_id, 2, "less_artist", ("aphex twin", "Aphex Twin")
-        )
+        await repo.set_item(user_id, playlist_id, 2, "less_artist", ("aphex twin", "Aphex Twin"))
         await repo.set_item(
             user_id, playlist_id, 1, "less_artist", ("boards of canada", "Boards of Canada")
         )
 
         assert await repo.avoided_artists(user_id) == ["Boards of Canada", "Aphex Twin"]
         assert await repo.avoided_artists(user_id, limit=1) == ["Boards of Canada"]
+
+
+# --- Sebep kodları (spec 2026-09-03) ----------------------------------------------
+
+
+async def test_reason_only_for_down_CHECK_up_satirini_REDDEDIYOR(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Bu garanti uygulama kodunda DEĞİL şemada: repo'da bir hata olsa bile
+    tutarsız satır oluşmuyor."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        with pytest.raises(IntegrityError):
+            await session.execute(
+                text(
+                    "INSERT INTO user_feedback (id, user_id, playlist_id, feedback_type, reason)"
+                    " VALUES (:id, :user_id, :playlist_id, 'up', 'wrong_stance')"
+                ),
+                {"id": str(uuid.uuid4()), "user_id": user_id, "playlist_id": playlist_id},
+            )
+            await session.commit()
+
+
+async def test_reason_valid_CHECK_bilinmeyen_kodu_REDDEDIYOR(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        with pytest.raises(IntegrityError):
+            await session.execute(
+                text(
+                    "INSERT INTO user_feedback (id, user_id, playlist_id, feedback_type, reason)"
+                    " VALUES (:id, :user_id, :playlist_id, 'down', 'uydurma_kod')"
+                ),
+                {"id": str(uuid.uuid4()), "user_id": user_id, "playlist_id": playlist_id},
+            )
+            await session.commit()
+
+
+async def test_sebep_gercek_postgreste_yazilip_okunuyor(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 1, "down", None, "wrong_track")
+        await repo.set_playlist(user_id, playlist_id, "down", "too_familiar")
+
+        state = await repo.get_for_playlist(user_id, playlist_id)
+
+    assert state.item_reasons[1] == "wrong_track"
+    assert state.playlist_reason == "too_familiar"
+
+
+async def test_down_dan_up_a_gecis_sebebi_temizliyor_SQL(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Repo silip yeniden yazıyor; CHECK aksi hâlde `up` satırını reddederdi."""
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 1, "down", None, "too_random")
+
+        await repo.set_item(user_id, playlist_id, 1, "up", None, None)
+
+        state = await repo.get_for_playlist(user_id, playlist_id)
+
+    assert state.items[1] == "up"
+    assert 1 not in state.item_reasons
+
+
+async def test_sebepsiz_down_SQL_de_yer_tutmuyor(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessionmaker() as session:
+        user_id, playlist_id, _ = await _seed_playlist(session)
+        repo = SqlFeedbackRepository(session)
+        await repo.set_item(user_id, playlist_id, 1, "down", None, None)
+
+        state = await repo.get_for_playlist(user_id, playlist_id)
+
+    assert state.items[1] == "down"
+    assert state.item_reasons == {}
