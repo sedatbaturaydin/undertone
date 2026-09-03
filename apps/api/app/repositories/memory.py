@@ -105,9 +105,22 @@ class InMemoryUserRepository:
 class InMemoryGenerationRepository:
     def __init__(self) -> None:
         self._store: dict[str, dict[str, Generation]] = {}
+        # (user_id, generation_id) -> hattın teşhis sözlüğü. `Generation`
+        # şemasında yok çünkü o şema API yanıtı (protokol notu).
+        self._metadata: dict[tuple[str, str], dict[str, object]] = {}
 
-    async def create(self, user_id: str, generation: Generation) -> Generation:
+    async def create(
+        self,
+        user_id: str,
+        generation: Generation,
+        metadata: dict[str, object] | None = None,
+    ) -> Generation:
         self._store.setdefault(user_id, {})[generation.id] = generation
+        # Teşhis sözlüğü burada da tutuluyor: tek tüketicisi SQL'e karşı koşan
+        # bir script olsa da, iki deponun ŞEKLİ aynı kalmalı — bellek içi depo
+        # sessizce bilgi düşürürse davranış eşitliği testi bir şey kanıtlamaz.
+        if metadata is not None:
+            self._metadata[(user_id, generation.id)] = dict(metadata)
         return generation
 
     async def get(self, user_id: str, generation_id: str) -> Generation | None:

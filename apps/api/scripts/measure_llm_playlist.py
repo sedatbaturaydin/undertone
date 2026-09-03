@@ -27,7 +27,7 @@ import uuid
 from datetime import UTC, datetime
 
 from app.api.dependencies import DEFAULT_LLM_MODEL
-from app.api.v1.generations import _PROFILE_SNAPSHOTS
+from app.api.v1.generations import _PROFILE_SNAPSHOTS, _loggable_metadata
 from app.core.config import get_settings
 from app.core.crypto import build_token_cipher
 from app.db.session import get_sessionmaker
@@ -138,9 +138,7 @@ async def main() -> None:
         if dry_run:
             return
 
-        catalog = SpotifyCatalogProvider(
-            access_token, prefer_ipv4=settings.prefer_ipv4_egress
-        )
+        catalog = SpotifyCatalogProvider(access_token, prefer_ipv4=settings.prefer_ipv4_egress)
         model = settings.llm_model or DEFAULT_LLM_MODEL
         generator = OpenAIPlaylistGenerator(
             settings.openai_api_key, model, prefer_ipv4=settings.prefer_ipv4_egress
@@ -216,6 +214,10 @@ async def main() -> None:
                     parsed_intent=None,
                     is_stub=False,
                 ),
+                # Ucun yaptiginin aynisi (2026-09-03): teshis sozlugu satira da
+                # yaziliyor, yoksa bu turlarin listeleri `measure_feedback.py`nin
+                # capraz tablosuna hic girmez.
+                _loggable_metadata(result.metadata),
             )
 
             row = {"prompt": prompt, "generation_id": generation_id, "toplam_ms": total_ms}

@@ -83,9 +83,7 @@ def _generation(
             id=str(uuid.uuid4()),
             title="liste",
             description="açıklama",
-            items=[
-                PlaylistItem(position=1, track_name="Night Shift", artist_name="Lucy Dacus")
-            ],
+            items=[PlaylistItem(position=1, track_name="Night Shift", artist_name="Lucy Dacus")],
         ),
         retry_of=retry_of,
         retry_variant=retry_variant,
@@ -173,3 +171,69 @@ async def test_taninmayan_varyant_sema_tarafindan_reddediliyor(
                 {"id": request_id, "user_id": user_id},
             )
             await session.commit()
+
+
+# --- Teşhis metadata'sı (migration 0016) ------------------------------------------
+
+
+async def test_metadata_satira_yazilip_SQL_le_okunabiliyor(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Kolonun var oluş sebebi bu sorgu (spec 2026-09-03 §7): sebep kodlarını
+    üretimin koşullarıyla eşleştirmek. Bellek içi repo sözlüğü olduğu gibi
+    tuttuğu için kolon eşlemesini hiç sınamıyor."""
+    async with sessionmaker() as session:
+        user_id = await _seed_user(session)
+        repo = SqlGenerationRepository(session)
+
+        created = await repo.create(
+            user_id,
+            _generation(),
+            {"tanidiklik": "mixed", "dolgu": 4, "sanatci_baskin": 1},
+        )
+
+        okunan = await session.execute(
+            text(
+                "SELECT metadata_json ->> 'tanidiklik' AS t,"
+                " (metadata_json ->> 'dolgu')::int AS d"
+                " FROM generation_requests WHERE id = :id"
+            ),
+            {"id": created.id},
+        )
+        row = okunan.mappings().one()
+
+    assert row["t"] == "mixed"
+    assert row["d"] == 4
+
+
+async def test_metadata_API_YANITINA_girmiyor(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """`Generation` şeması API yanıtı; motorun iç sayaçları istemcinin
+    sözleşmesi değil. Şemaya alan eklemek onları sızdırırdı."""
+    async with sessionmaker() as session:
+        user_id = await _seed_user(session)
+        repo = SqlGenerationRepository(session)
+
+        created = await repo.create(user_id, _generation(), {"tanidiklik": "mixed"})
+        okunan = await repo.get(user_id, created.id)
+
+    assert okunan is not None
+    assert "metadata" not in okunan.model_dump()
+    assert "tanidiklik" not in okunan.model_dump_json()
+
+
+async def test_metadata_verilmezse_kolon_NULL(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """0016 öncesi satırlar da böyle duruyor; ölçüm scripti onları `?` sayıyor."""
+    async with sessionmaker() as session:
+        user_id = await _seed_user(session)
+        created = await SqlGenerationRepository(session).create(user_id, _generation())
+
+        bos = await session.scalar(
+            text("SELECT metadata_json IS NULL FROM generation_requests WHERE id = :id"),
+            {"id": created.id},
+        )
+
+    assert bos is True

@@ -153,7 +153,12 @@ class SqlGenerationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create(self, user_id: str, generation: Generation) -> Generation:
+    async def create(
+        self,
+        user_id: str,
+        generation: Generation,
+        metadata: dict[str, object] | None = None,
+    ) -> Generation:
         request = GenerationRequest(
             id=_to_uuid(generation.id),
             user_id=_to_uuid(user_id),
@@ -172,6 +177,9 @@ class SqlGenerationRepository:
             retry_variant=(
                 generation.retry_variant.value if generation.retry_variant is not None else None
             ),
+            # `_to_schema` bunu GERİ OKUMUYOR: kolon yalnızca ölçüm sorgusu için
+            # var, API yanıtına girmiyor (protokol notu).
+            metadata_json=dict(metadata) if metadata else None,
         )
         if generation.playlist is not None:
             request.playlist = GeneratedPlaylist(

@@ -53,7 +53,22 @@ class UserRepository(Protocol):
 
 
 class GenerationRepository(Protocol):
-    async def create(self, user_id: str, generation: Generation) -> Generation: ...
+    async def create(
+        self,
+        user_id: str,
+        generation: Generation,
+        metadata: dict[str, object] | None = None,
+    ) -> Generation:
+        """`metadata` hattın teşhis sözlüğü; saklanıyor ama DÖNMÜYOR.
+
+        `Generation` şemasında karşılığı YOK ve bilinçli: o şema API yanıtı,
+        motorun iç sayaçları ise istemcinin sözleşmesi değil. Ayrı parametre
+        olmasının sebebi bu — şemaya alan eklemek onları yanıta sızdırırdı.
+
+        Tüketicisi `scripts/measure_feedback.py`: sebep kodlarını üretimin
+        koşullarıyla eşleştiren çapraz tablo (spec 2026-09-03 §7).
+        """
+        ...
 
     async def get(self, user_id: str, generation_id: str) -> Generation | None: ...
 
