@@ -5,11 +5,13 @@ import type {
   FeedbackValue,
   Generation,
   InsufficientCreditsDetail,
+  ItemDownReason,
   ListeningOverview,
   ListeningReport,
   Playlist,
   PlaylistExportInput,
   PlaylistExportResult,
+  PlaylistDownReason,
   PlaylistFeedback,
   PlaylistVerdict,
   RegenerateChoice,
@@ -135,15 +137,27 @@ export const api = {
     request<PlaylistFeedback>(`/playlists/${playlistId}/feedback`),
   // PUT saf "bu değere ayarla": `null` geri bildirimi kaldırıyor. Toggle kararı
   // ekranın işi -- o an hangi değerin seçili olduğunu zaten biliyor.
-  setPlaylistFeedback: (playlistId: string, value: PlaylistVerdict | null) =>
+  setPlaylistFeedback: (
+    playlistId: string,
+    value: PlaylistVerdict | null,
+    reason?: PlaylistDownReason | null,
+  ) =>
     request<PlaylistFeedback>(`/playlists/${playlistId}/feedback`, {
       method: 'PUT',
-      body: JSON.stringify({ value }),
+      // `reason` YALNIZCA `down` ile gönderiliyor: sunucu aksini 422 ile
+      // reddediyor (sessizce düşürmüyor), yani alanı her zaman göndermek
+      // "beğendim"i kırardı.
+      body: JSON.stringify(value === 'down' && reason ? { value, reason } : { value }),
     }),
-  setTrackFeedback: (playlistId: string, position: number, value: FeedbackValue | null) =>
+  setTrackFeedback: (
+    playlistId: string,
+    position: number,
+    value: FeedbackValue | null,
+    reason?: ItemDownReason | null,
+  ) =>
     request<PlaylistFeedback>(`/playlists/${playlistId}/items/${position}/feedback`, {
       method: 'PUT',
-      body: JSON.stringify({ value }),
+      body: JSON.stringify(value === 'down' && reason ? { value, reason } : { value }),
     }),
 
   getCredits: () => request<CreditBalance>('/credits'),
