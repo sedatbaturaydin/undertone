@@ -175,10 +175,35 @@ _READ_DISCOVERY = replace(
     ),
 )
 
+# Karma okuma: kısmi çapa. `discovery` çapayı tamamen kapatıyor (0), `DEFAULT`
+# sınırsız bırakıyor; bu kol ikisinin arasında duruyor.
+#
+# **Neden var (pass 0'ın canlı ölçümü, 2026-08-30).** "Son zamanlarda
+# dinlediklerime yakın ama çoğu yeni olsun" isteği `discovery` okunuyordu ve o
+# kol profil sanatçılarını TAMAMEN kapattığı için isteğin "yakın" yarısı sessizce
+# düşüyordu. Kullanıcı iki şey istemişken motorun elinde tek uç vardı.
+#
+# **Sayılar neden 2 ve %20.** Çapa 2: liste kullanıcıya bağlı kalsın ama gövdesi
+# keşif olsun — `ANCHOR_TARGET` 5'in altında, `discovery`nin 0'ının üstünde.
+# Tavan %20: 25 parçalık listede en çok 5 tanıdık parça, yani "çoğu yeni"
+# iddiasını bozmayan en yüksek değer (`discovery` %10, varsayılan %35).
+_READ_MIXED = Steering(
+    familiar_artists=2,
+    max_known_ratio=0.20,
+    directive=(
+        "The request asks for two things at once: it should stay close to what "
+        "the listener already listens to, but most of it should be new to them. "
+        "Keep a small number of names from their profile as anchors and build "
+        "the body of the list from artists they have never heard."
+    ),
+    excluded_songs=frozenset(),
+)
+
 _BY_READ = {
     FamiliarityRead.familiar: _READ_FAMILIAR,
     FamiliarityRead.default: DEFAULT,
     FamiliarityRead.discovery: _READ_DISCOVERY,
+    FamiliarityRead.mixed: _READ_MIXED,
 }
 
 
