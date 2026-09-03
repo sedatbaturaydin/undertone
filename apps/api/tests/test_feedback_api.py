@@ -174,3 +174,66 @@ def test_someone_elses_feedback_is_not_visible(client, auth_headers, seeded_play
 
 def test_feedback_requires_auth(client, seeded_playlist) -> None:
     assert client.get(f"/api/v1/playlists/{seeded_playlist}/feedback").status_code == 401
+
+
+# --- Sebep kodları (spec 2026-09-03) ----------------------------------------------
+
+
+def test_sebep_kaydediliyor_ve_GET_te_donuyor(client, auth_headers, seeded_playlist) -> None:
+    response = client.put(
+        f"/api/v1/playlists/{seeded_playlist}/items/1/feedback",
+        json={"value": "down", "reason": "wrong_track"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["item_reasons"] == {"1": "wrong_track"}
+
+    again = client.get(f"/api/v1/playlists/{seeded_playlist}/feedback", headers=auth_headers)
+    assert again.json()["item_reasons"] == {"1": "wrong_track"}
+
+
+def test_up_ile_sebep_422(client, auth_headers, seeded_playlist) -> None:
+    """Sessizce düşürmüyoruz: istemci yanlış gövde gönderiyorsa öğrenmeli."""
+    response = client.put(
+        f"/api/v1/playlists/{seeded_playlist}/items/1/feedback",
+        json={"value": "up", "reason": "wrong_track"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_playlist_ucu_wrong_track_422(client, auth_headers, seeded_playlist) -> None:
+    """Bir liste için "sanatçı doğru, şarkı yanlış" anlamsız."""
+    response = client.put(
+        f"/api/v1/playlists/{seeded_playlist}/feedback",
+        json={"value": "down", "reason": "wrong_track"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_playlist_duzeyi_sebep_kaydediliyor(client, auth_headers, seeded_playlist) -> None:
+    response = client.put(
+        f"/api/v1/playlists/{seeded_playlist}/feedback",
+        json={"value": "down", "reason": "too_familiar"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["playlist_reason"] == "too_familiar"
+
+
+def test_sebepsiz_down_hala_calisiyor(client, auth_headers, seeded_playlist) -> None:
+    """Sebep opsiyonel: sebep alanını hiç bilmeyen bir istemci aynen çalışmalı."""
+    response = client.put(
+        f"/api/v1/playlists/{seeded_playlist}/items/1/feedback",
+        json={"value": "down"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == {"1": "down"}
+    assert response.json()["item_reasons"] == {}

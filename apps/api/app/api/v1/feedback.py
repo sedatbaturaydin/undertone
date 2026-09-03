@@ -55,9 +55,13 @@ async def set_playlist_feedback(
     feedback: FeedbackRepoDep,
 ) -> PlaylistFeedback:
     # Gövde tipi `less_artist`i kabul etmiyor: playlist düzeyinde hangi sanatçı
-    # olduğu belli değil. 422 pydantic'ten geliyor, şemada da CHECK var.
+    # olduğu belli değil. Aynı gerekçeyle `wrong_track` sebebini de kabul
+    # etmiyor: bir liste için "sanatçı doğru, şarkı yanlış" anlamsız.
+    # 422 pydantic'ten geliyor, şemada da CHECK var.
     await _owned(playlists, user.id, playlist_id)
-    return await FeedbackService(feedback).set_playlist(user.id, playlist_id, payload.value)
+    return await FeedbackService(feedback).set_playlist(
+        user.id, playlist_id, payload.value, payload.reason
+    )
 
 
 @router.put("/{playlist_id}/items/{position}/feedback", response_model=PlaylistFeedback)
@@ -71,6 +75,8 @@ async def set_item_feedback(
 ) -> PlaylistFeedback:
     playlist = await _owned(playlists, user.id, playlist_id)
     try:
-        return await FeedbackService(feedback).set_item(user.id, playlist, position, payload.value)
+        return await FeedbackService(feedback).set_item(
+            user.id, playlist, position, payload.value, payload.reason
+        )
     except UnknownPosition as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Parça bulunamadı") from exc
