@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 
 import { ExportSuccess } from '@/components/ExportSuccess';
+import { ReasonSheet } from '@/components/ReasonSheet';
 import { RegenerateSheet } from '@/components/RegenerateSheet';
 import { TrackFeedbackSheet } from '@/components/TrackFeedbackSheet';
 import { GeneratingScreen } from '@/components/GeneratingScreen';
@@ -32,13 +33,15 @@ import { Card } from '@/components/ui/Card';
 import { TrackRow } from '@/components/ui/TrackRow';
 import { api, ApiError, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { PLAYLIST_REASONS, REASON_LABEL } from '@/lib/feedback';
 import { nextRefreshLabel, totalDuration } from '@/lib/format';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import type {
   FeedbackValue,
-  ItemDownReason,
   Generation,
+  ItemDownReason,
+  PlaylistDownReason,
   PlaylistExportResult,
   PlaylistFeedback,
   PlaylistVerdict,
@@ -100,6 +103,9 @@ export default function ResultScreen() {
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   // Menüsü açık parçanın sırası; `null` = menü kapalı.
   const [sheetPosition, setSheetPosition] = useState<number | null>(null);
+  // Playlist düzeyi sebep sayfası. Parça menüsündeki gibi bir "ikinci adım"
+  // olamıyor: orada ortada açık bir sayfa var, burada satır içi iki ikon.
+  const [playlistReasonOpen, setPlaylistReasonOpen] = useState(false);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: userKey(userId, 'generation', id),
@@ -154,14 +160,19 @@ export default function ResultScreen() {
     queryClient.setQueryData(feedbackKey, context?.previous);
 
   const playlistFeedback = useMutation({
-    mutationFn: (value: PlaylistVerdict | null) =>
-      api.setPlaylistFeedback(playlistId as string, value),
-    onMutate: (value) =>
+    mutationFn: ({
+      value,
+      reason,
+    }: {
+      value: PlaylistVerdict | null;
+      reason?: PlaylistDownReason | null;
+    }) => api.setPlaylistFeedback(playlistId as string, value, reason),
+    onMutate: ({ value, reason }) =>
       optimistic((previous) => ({
         playlist: value,
-        // Sebep bu eksende henüz sorulmuyor (yalnızca parça menüsünde);
-        // değer değişince eski sebep düşüyor, sunucudaki CHECK'le aynı kural.
-        playlist_reason: null,
+        // Sebep her yazmada sıfırlanıyor: `down` -> `up` geçişinde bayat sebep
+        // kalmasın (sunucuda `reason_only_for_down` CHECK'i aynı şeyi yapıyor).
+        playlist_reason: value === 'down' && reason ? reason : null,
         items: previous?.items ?? {},
         item_reasons: previous?.item_reasons ?? {},
       }))(),
@@ -259,6 +270,7 @@ export default function ResultScreen() {
   const { playlist } = data;
   const sheetTrack = playlist.items.find((item) => item.position === sheetPosition) ?? null;
   const verdict = feedback.data?.playlist ?? null;
+  const playlistReason = feedback.data?.playlist_reason ?? null;
   const exported = exportMutation.data;
 
   if (exported) {
@@ -362,7 +374,20 @@ export default function ResultScreen() {
               accessibilityState={{ selected: verdict === value }}
               accessibilityLabel={value === 'up' ? 'Beğendim' : 'Beğenmedim'}
               hitSlop={8}
-              onPress={() => playlistFeedback.mutate(verdict === value ? null : value)}
+              onPress={() => {
+                // Seçiliye dokunmak KALDIRIYOR; parça menüsündeki sözleşmenin
+                // aynısı ve sebep sorulmuyor.
+                if (verdict === value) {
+                  playlistFeedback.mutate({ value: null });
+                  return;
+                }
+                // Yalnızca `down` sebep soruyor (spec 2026-09-03 §6).
+                if (value === 'down') {
+                  setPlaylistReasonOpen(true);
+                  return;
+                }
+                playlistFeedback.mutate({ value });
+              }}
             >
               <Text
                 style={[
@@ -374,6 +399,14 @@ export default function ResultScreen() {
               </Text>
             </Pressable>
           ))}
+          {/* Seçilen sebep yalnızca GÖSTERİLİYOR (parça menüsüyle aynı karar).
+              `textMuted`, `textFaint` değil: bilgi taşıyan metin — koyu temada
+              `textFaint` AA'nın altında kalıyor. */}
+          {verdict === 'down' && playlistReason && (
+            <Text style={[type.micro, { color: palette.textMuted }]}>
+              {REASON_LABEL[playlistReason]}
+            </Text>
+          )}
         </View>
         {playlistFeedback.isError && (
           <Text style={[type.micro, { color: palette.danger }]}>
@@ -435,6 +468,23 @@ export default function ResultScreen() {
           regenerate.mutate(choice);
         }}
       />
+
+      {playlistReasonOpen && (
+        <ReasonSheet
+          visible
+          subject="bu liste"
+          reasons={PLAYLIST_REASONS}
+          onSelect={(reason) => {
+            setPlaylistReasonOpen(false);
+            playlistFeedback.mutate({ value: 'down', reason });
+          }}
+          // Vazgeçmek İŞARET DE YAZMIYOR: kullanıcı henüz `✕`e dokunmuş ama
+          // sebep sayfasından çıkmayı seçti. "beğenmedim"i yazıp sebebi boş
+          // bırakmanın yolu "sebep belirtmeden geç" satırı; ikisini aynı şeye
+          // bağlamak o satırı anlamsız kılardı.
+          onClose={() => setPlaylistReasonOpen(false)}
+        />
+      )}
 
       {sheetTrack && (
         <TrackFeedbackSheet
