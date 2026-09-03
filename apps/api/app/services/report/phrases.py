@@ -19,10 +19,14 @@ JSON örneği alanı `dayanak` diye yazıyordu; burada `basis` — istem İngili
 
 from __future__ import annotations
 
+import logging
+import re
 from dataclasses import dataclass, field
 
 from app.schemas.report import ReportFacts, ReportPhrase, ReportTag
 from app.services.llm.usage import LlmUsage
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM = """You write a few short free-form phrases that name what someone's
 listening looked like over the last four weeks.
@@ -33,6 +37,12 @@ lists (genres and moods). Everything you write must rest on those facts.
 Write 3-5 phrases. A phrase is short — two or three words, lowercase, the way
 someone would describe a mood to a friend: `twin peaks`, `alone walk`,
 `late shift`. Not a sentence, not a genre name repeated back, not a compliment.
+
+The phrase itself must NOT contain any of the tag names you were given. Naming
+the shape of a period is the whole job; repeating its label back is the one way
+to fail it. `slowcore nights` and `dream pop drift` are wrong answers —
+`quiet afternoons` and `early twilight` are right ones. This is checked: a
+phrase containing a tag name is discarded.
 
 For every phrase, return `basis`: the tags it rests on. Each entry MUST be one
 of the tags you were given, copied exactly. A phrase whose basis is not in that
@@ -118,6 +128,31 @@ def build_report_messages(facts: ReportFacts) -> list[dict]:
     ]
 
 
+def echoes_a_tag(text: str, allowed: set[str]) -> bool:
+    """İfade sayılmış etiketlerden birini olduğu gibi geri söylüyor mu.
+
+    **Neden deterministik (ölçüm 2026-08-30).** İstem `not a genre name repeated
+    back` diyor ve ikinci tur `slowcore nights` / `dream pop drift` yazdı.
+    `basis` doğrulaması bunu göremiyor çünkü dayanak DOĞRU — kusur ifadenin
+    kendisinde. Bu projede istem tek başına asla yeterli sayılmıyor.
+
+    **Etiketin TAMAMI aranıyor, tek kelimesi değil.** `dream_pop`un "dream"i
+    yüzünden `dream logic` atılırsa istenen ifadelerin yarısı da giderdi; ölçülen
+    kusur zaten tam etiketin geri söylenmesi. Alt çizgi boşluğa çevriliyor:
+    etiket `dream_pop`, ifade `dream pop`. Kelime sınırı şart, yoksa `slowcore`
+    etiketi `slowcoreans`ı da yakalar.
+
+    Ruh hâli etiketleri de kapsam içinde: etiketi tekrarlamak dönemi
+    ADLANDIRMAK değil, iki tarafta da aynı kusur.
+    """
+    lowered = text.casefold()
+    for tag in allowed:
+        spaced = tag.replace("_", " ").casefold().strip()
+        if spaced and re.search(rf"\b{re.escape(spaced)}\b", lowered):
+            return True
+    return False
+
+
 def to_phrases(raw: object, *, allowed: set[str]) -> list[ReportPhrase]:
     """Yanıtı doğrular. Kurallar sessizce uygulanıyor, tur düşmüyor.
 
@@ -126,12 +161,19 @@ def to_phrases(raw: object, *, allowed: set[str]) -> list[ReportPhrase]:
     - `basis`in HER öğesi verilen etiketlerden biri olmalı. Bir tanesi bile
       uydurulmuşsa ifade atılır — "çoğu doğruysa geçer" kuralı, uydurmayı
       doğruların arasına saklamayı ödüllendirirdi.
+    - `text` etiketlerden birini geri söylüyorsa ifade atılır (`echoes_a_tag`).
+
+    Kaç ifadenin hangi sebeple düştüğü LOGLANIYOR: iki süzgeç de sessiz çalışıyor
+    ve rapor cache'lendiği için kusurlu bir istem fark edilmeden aylarca
+    durabilir.
     """
     entries = raw.get("phrases") if isinstance(raw, dict) else None
     if not isinstance(entries, list):
         return []
 
     phrases: list[ReportPhrase] = []
+    dropped_basis = 0
+    dropped_echo = 0
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -141,6 +183,17 @@ def to_phrases(raw: object, *, allowed: set[str]) -> list[ReportPhrase]:
             continue
         basis = [str(b).strip() for b in basis_raw]
         if not all(b in allowed for b in basis):
+            dropped_basis += 1
+            continue
+        if echoes_a_tag(text, allowed):
+            dropped_echo += 1
             continue
         phrases.append(ReportPhrase(text=text, basis=basis))
+    if dropped_basis or dropped_echo:
+        logger.info(
+            "Rapor ifadesi düştü: dayanak=%d etiket_tekrari=%d, kalan=%d",
+            dropped_basis,
+            dropped_echo,
+            len(phrases),
+        )
     return phrases
