@@ -26,27 +26,27 @@ import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { relativeTime, swatchIndexFor } from '@/lib/format';
+import { swatchIndexFor } from '@/lib/format';
+import { useT, type TFunction } from '@/lib/i18n';
+import { useLabels } from '@/lib/labels';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
-// result/[id].tsx'tekiyle aynı metin ve akış; route dosyaları arası import
-// expo-router'da kirli bir desen olduğu için kopya bilinçli.
-const DELETE_CONFIRM_MESSAGE =
-  "Bu playlist uygulamadan silinecek. Spotify'a aktardıysan oradaki kopyası durur.";
-
-function confirmDelete(onConfirm: () => void) {
+// result/[id].tsx'tekiyle aynı akış ve aynı sözlük anahtarları; route dosyaları
+// arası import expo-router'da kirli bir desen olduğu için fonksiyon kopya.
+function confirmDelete(t: TFunction, onConfirm: () => void) {
+  const body = t('result.deleteConfirmBody');
   if (Platform.OS === 'web') {
     // RN Web'de Alert.alert butonları desteklemiyor; window.confirm tek seçenek.
-    if (window.confirm(DELETE_CONFIRM_MESSAGE)) onConfirm();
+    if (window.confirm(body)) onConfirm();
     return;
   }
-  Alert.alert('Playlist silinsin mi?', DELETE_CONFIRM_MESSAGE, [
-    { text: 'Vazgeç', style: 'cancel' },
-    { text: 'Sil', style: 'destructive', onPress: onConfirm },
+  Alert.alert(t('result.deleteConfirmTitle'), body, [
+    { text: t('common.cancel'), style: 'cancel' },
+    { text: t('result.deleteConfirmYes'), style: 'destructive', onPress: onConfirm },
   ]);
 }
 
@@ -56,7 +56,11 @@ export default function ArchiveScreen() {
   const userId = session?.user?.id ?? null;
   const router = useRouter();
   const { palette } = useTheme();
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { t } = useT();
+  const labels = useLabels();
+  // Hata METNİ değil VARLIĞI tutuluyor: metin render sırasında çevriliyor, yani
+  // kullanıcı bu arada dili değiştirirse cümle bayat dilde kalmıyor.
+  const [deleteFailed, setDeleteFailed] = useState(false);
 
   const history = useQuery({
     queryKey: userKey(userId, 'generations'),
@@ -67,17 +71,17 @@ export default function ArchiveScreen() {
   const removeGeneration = useMutation({
     mutationFn: api.deleteGeneration,
     onSuccess: () => {
-      setDeleteError(null);
+      setDeleteFailed(false);
       void history.refetch();
     },
     onError: (err) => {
       // Zaten silinmişse (404) sessizce tazele; başarı ile aynı sonuç.
       if (err instanceof ApiError && err.status === 404) {
-        setDeleteError(null);
+        setDeleteFailed(false);
         void history.refetch();
         return;
       }
-      setDeleteError('Silinemedi, tekrar dene.');
+      setDeleteFailed(true);
     },
   });
 
@@ -91,13 +95,13 @@ export default function ArchiveScreen() {
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Geri"
+            accessibilityLabel={t('a11y.back')}
             onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
             <Icon name="back" color={palette.text} />
           </Pressable>
-          <Overline>Arşiv</Overline>
+          <Overline>{t('archive.title')}</Overline>
           {/* Sağda boş kutu: overline ortada kalsın. */}
           <View style={styles.iconButton} />
         </View>
@@ -107,23 +111,22 @@ export default function ArchiveScreen() {
             <ActivityIndicator color={palette.textMuted} />
             {/* Göstergenin yanına metin: tek başına dönen bir daire ekran
                 okuyucuya donmuş bir sayfa gibi geliyor. */}
-            <Text style={[type.small, { color: palette.textMuted }]}>arşiv yükleniyor</Text>
+            <Text style={[type.small, { color: palette.textMuted }]}>{t('archive.loading')}</Text>
           </View>
         )}
         {history.isError && (
           <Text style={[type.body, { color: palette.danger }]}>
-            Arşiv yüklenemedi. Bağlantını kontrol edip tekrar dene.
+            {t('archive.loadFailed')}
           </Text>
         )}
         {/* Boş durum SEBEBİ ve SIRADAKİ EYLEMİ yazıyor, "veri yok" demiyor. */}
         {history.data?.length === 0 && (
           <Text style={[type.body, { color: palette.textMuted }]}>
-            Henüz üretim yok. Ana ekranda nasıl bir şey dinlemek istediğini yaz, ilk listen buraya
-            düşecek.
+            {t('archive.empty')}
           </Text>
         )}
-        {deleteError !== null && (
-          <Text style={[type.small, { color: palette.danger }]}>{deleteError}</Text>
+        {deleteFailed && (
+          <Text style={[type.small, { color: palette.danger }]}>{t('archive.deleteFailed')}</Text>
         )}
 
         {/* Liste kendi kabında: kartlar arası boşluk (sm), başlıkla liste arası
@@ -148,18 +151,20 @@ export default function ArchiveScreen() {
                     {gen.prompt}
                   </Text>
                   <Text style={[type.small, { color: palette.textFaint }]}>
-                    {`${gen.playlist?.items.length ?? 0} şarkı · ${relativeTime(gen.created_at)}`}
+                    {[labels.songs(gen.playlist?.items.length ?? 0), labels.relativeTime(gen.created_at)]
+                      .filter((part): part is string => part !== null)
+                      .join(' · ')}
                   </Text>
                 </View>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Playlist'i sil"
+                accessibilityLabel={t('a11y.deletePlaylist')}
                 disabled={removeGeneration.isPending}
-                onPress={() => confirmDelete(() => removeGeneration.mutate(gen.id))}
+                onPress={() => confirmDelete(t, () => removeGeneration.mutate(gen.id))}
                 style={styles.deleteButton}
               >
-                <Text style={[type.small, { color: palette.danger }]}>sil</Text>
+                <Text style={[type.small, { color: palette.danger }]}>{t('archive.delete')}</Text>
               </Pressable>
             </Card>
           ))}

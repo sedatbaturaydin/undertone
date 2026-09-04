@@ -9,11 +9,16 @@
  * Saf veri, bileşen değil: `src/lib`e konuyor çünkü tema/render bilmiyor.
  */
 
+import type { TxKey } from './i18n';
 import type { ItemDownReason, PlaylistDownReason } from './types';
 
 export interface ReasonOption<R extends string> {
   value: R;
-  label: string;
+  /**
+   * Görünen metnin ANAHTARI, metnin kendisi değil (2026-09-05): bu dosya saf
+   * veri ve dil bilmiyor; çeviriyi çağıran bileşen `t()` ile yapıyor.
+   */
+  labelKey: TxKey;
 }
 
 /**
@@ -21,11 +26,11 @@ export interface ReasonOption<R extends string> {
  * sonda.
  */
 export const ITEM_REASONS: ReasonOption<ItemDownReason>[] = [
-  { value: 'wrong_stance', label: 'isteğime uymadı' },
-  { value: 'wrong_track', label: 'sanatçı doğru, şarkı yanlış' },
-  { value: 'too_familiar', label: 'bunu zaten dinliyorum' },
-  { value: 'too_random', label: 'alakasız geldi' },
-  { value: 'not_for_me', label: 'sadece sevmedim' },
+  { value: 'wrong_stance', labelKey: 'feedback.reasons.wrongStance' },
+  { value: 'wrong_track', labelKey: 'feedback.reasons.wrongTrack' },
+  { value: 'too_familiar', labelKey: 'feedback.reasons.tooFamiliar' },
+  { value: 'too_random', labelKey: 'feedback.reasons.tooRandom' },
+  { value: 'not_for_me', labelKey: 'feedback.reasons.notForMe' },
 ];
 
 /**
@@ -36,6 +41,7 @@ export const PLAYLIST_REASONS: ReasonOption<PlaylistDownReason>[] = ITEM_REASONS
   (option): option is ReasonOption<PlaylistDownReason> => option.value !== 'wrong_track',
 );
 
-export const REASON_LABEL = Object.fromEntries(
-  ITEM_REASONS.map((option) => [option.value, option.label]),
-) as Record<ItemDownReason, string>;
+/** Sebep kodundan çeviri anahtarına; seçilmiş sebebi göstermek için. */
+export const REASON_LABEL_KEY = Object.fromEntries(
+  ITEM_REASONS.map((option) => [option.value, option.labelKey]),
+) as Record<ItemDownReason, TxKey>;

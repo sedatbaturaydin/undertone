@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
+import { useT } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
 
@@ -22,6 +23,7 @@ const CYCLE_MS = 1400;
 
 export function ProgressBar() {
   const { palette } = useTheme();
+  const { t } = useT();
   // `useRef(...).current` yerine lazy `useState`: değer render sırasında
   // `interpolate` ile okunuyor ve React Compiler ref okumasını render'da yasaklıyor.
   const [progress] = useState(() => new Animated.Value(0));
@@ -52,7 +54,7 @@ export function ProgressBar() {
     <View
       accessibilityRole="progressbar"
       // Değer verilmiyor: belirsiz olduğu ekran okuyucuya da böyle bildirilmeli.
-      accessibilityLabel="Playlist üretiliyor"
+      accessibilityLabel={t('a11y.generating')}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       style={[styles.track, { backgroundColor: palette.border }]}
     >

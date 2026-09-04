@@ -21,7 +21,9 @@ import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { nextRefreshLabel } from '@/lib/format';
+import { lowerFor } from '@/lib/format';
+import { useT, type AppLocale, type TxKey } from '@/lib/i18n';
+import { useLabels } from '@/lib/labels';
 import { userKey } from '@/lib/query';
 import type { Generation, SpotifyStatus } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -32,31 +34,36 @@ import { type } from '@/theme/typography';
  * Chip'ler CÜMLE PARÇASI, tam cümle değil: basmak prompt'a EKLER, tamamını ezmez.
  * Eskiden tam cümleler vardı ve chip prompt'u değiştiriyordu; parça semantiği
  * eklemeyi doğru kılıyor (spec §4.1).
+ *
+ * Metin değil ANAHTAR tutuluyor: chip'in kendisi de çevriliyor ve prompt'a
+ * kullanıcının dilinde ekleniyor.
  */
-const SUGGESTIONS = [
-  'gece yürüyüşü',
-  'tanımadığım şarkılar',
-  'sonlara doğru yoğunlaşan',
-  'pazar sabahı',
-];
-
-const PLACEHOLDER = 'Bugün nasıl bir şey dinlemek istiyorsun?\nBirkaç kelime yeter.';
+const SUGGESTION_KEYS = [
+  'home.suggestions.nightWalk',
+  'home.suggestions.unknownSongs',
+  'home.suggestions.buildsUp',
+  'home.suggestions.sundayMorning',
+] as const satisfies readonly TxKey[];
 
 /** `Icon`in varsayılanıyla aynı; durum rozetinin çapası bu kutu (bkz. `iconBox`). */
 const ICON_SIZE = 20;
 
-function appendSuggestion(current: string, suggestion: string): string {
+/** Aylık yenilemede eklenen kredi; metinde yazıyor, o yüzden tek yerden. */
+const MONTHLY_CREDITS = 10;
+
+function appendSuggestion(current: string, suggestion: string, locale: AppLocale): string {
   const trimmed = current.trim();
   if (trimmed.length === 0) return suggestion;
   // Zaten varsa iki kez eklemek anlamsız; kullanıcı yanlışlıkla iki basmış olabilir.
-  if (trimmed.toLocaleLowerCase('tr').includes(suggestion.toLocaleLowerCase('tr'))) return current;
+  // Karşılaştırma DİLE duyarlı: `lowerFor` Türkçe'de "İ/I"yı doğru indiriyor.
+  if (lowerFor(locale, trimmed).includes(lowerFor(locale, suggestion))) return current;
   return `${trimmed}, ${suggestion}`;
 }
 
-function statusLabel(status: SpotifyStatus | undefined): string {
-  if (!status) return 'kontrol ediliyor';
-  if (!status.configured) return 'yapılandırılmamış';
-  return status.connected ? 'bağlı' : 'bağlı değil';
+function statusKey(status: SpotifyStatus | undefined): TxKey {
+  if (!status) return 'home.spotifyStatus.checking';
+  if (!status.configured) return 'home.spotifyStatus.notConfigured';
+  return status.connected ? 'home.spotifyStatus.connected' : 'home.spotifyStatus.disconnected';
 }
 
 export default function HomeScreen() {
@@ -66,6 +73,8 @@ export default function HomeScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { palette } = useTheme();
+  const { t, locale } = useT();
+  const labels = useLabels();
   const [prompt, setPrompt] = useState('');
   const [focused, setFocused] = useState(false);
   // Gönderilen prompt ayrı tutuluyor: `onSuccess` girdiyi temizliyor ve "Üretiliyor"
@@ -122,7 +131,7 @@ export default function HomeScreen() {
 
   const status = spotify.data;
   const outOfCredits = credits.data !== undefined && credits.data.total < 1;
-  const refreshLabel = credits.data ? nextRefreshLabel(credits.data.next_refresh_at) : null;
+  const refreshDate = credits.data ? labels.dayMonth(credits.data.next_refresh_at) : null;
   const creditsErrorDetail = create.isError ? insufficientCredits(create.error) : null;
   const dotColor = !status
     ? palette.textFaint
@@ -147,7 +156,7 @@ export default function HomeScreen() {
                 söylüyor -- ekran okuyucu için tek bilgi kaynağı o. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Ayarlar (Spotify ${statusLabel(status)})`}
+              accessibilityLabel={t('a11y.settings', { status: t(statusKey(status)) })}
               onPress={() => router.push('/settings/integrations')}
               hitSlop={8}
               style={styles.iconButton}
@@ -168,7 +177,7 @@ export default function HomeScreen() {
                 rapor = bir dilimi dolu disk. */}
             <Pressable
               accessibilityRole="link"
-              accessibilityLabel="Arşiv"
+              accessibilityLabel={t('a11y.archive')}
               onPress={() => router.push('/archive')}
               hitSlop={8}
               style={styles.iconButton}
@@ -177,7 +186,7 @@ export default function HomeScreen() {
             </Pressable>
             <Pressable
               accessibilityRole="link"
-              accessibilityLabel="Dinleme raporu"
+              accessibilityLabel={t('a11y.report')}
               onPress={() => router.push('/report')}
               hitSlop={8}
               style={styles.iconButton}
@@ -190,9 +199,9 @@ export default function HomeScreen() {
         {/* Başlık bloğu: bakiye satırı başlığa AİT, o yüzden aralarındaki boşluk
             bölümler arası boşluktan küçük (`DESIGN.md` §1, RİTİM 2). */}
         <View style={styles.headingBlock}>
-          <Text style={[type.display, { color: palette.text }]}>ne hissediyorsun?</Text>
+          <Text style={[type.display, { color: palette.text }]}>{t('home.heading')}</Text>
           {credits.data ? (
-            <Overline tone="muted">{`${credits.data.total} kredi`}</Overline>
+            <Overline tone="muted">{labels.credits(credits.data.total)}</Overline>
           ) : null}
         </View>
 
@@ -207,33 +216,36 @@ export default function HomeScreen() {
             onChangeText={setPrompt}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={PLACEHOLDER}
+            placeholder={t('home.placeholder')}
             placeholderTextColor={palette.textFaint}
             multiline
           />
         </Card>
 
         <View style={styles.chips}>
-          {SUGGESTIONS.map((suggestion) => (
-            <Chip
-              key={suggestion}
-              label={suggestion}
-              onPress={() => setPrompt((current) => appendSuggestion(current, suggestion))}
-            />
-          ))}
+          {SUGGESTION_KEYS.map((key) => {
+            const phrase = t(key);
+            return (
+              <Chip
+                key={key}
+                label={phrase}
+                onPress={() => setPrompt((current) => appendSuggestion(current, phrase, locale))}
+              />
+            );
+          })}
         </View>
 
         {create.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
             {creditsErrorDetail
-              ? `Kredin bitti. ${nextRefreshLabel(creditsErrorDetail.next_refresh_at) ?? 'Yenileme tarihinde'} yenilenecek.`
-              : `Üretim başarısız: ${String(create.error)}`}
+              ? labels.outOfCredits(creditsErrorDetail.next_refresh_at)
+              : t('home.createFailed')}
           </Text>
         )}
 
         <View style={styles.cta}>
           <Button
-            label="playlist oluştur"
+            label={t('home.cta')}
             disabled={!prompt.trim() || outOfCredits || create.isPending}
             onPress={() => {
               const text = prompt.trim();
@@ -241,13 +253,13 @@ export default function HomeScreen() {
               create.mutate(text);
             }}
           />
-          {outOfCredits && refreshLabel ? (
+          {outOfCredits && refreshDate ? (
             <Text style={[type.small, { color: palette.textMuted }]}>
-              {`Kredin bitti. ${refreshLabel} tarihinde 10 kredi yenilenecek.`}
+              {t('home.outOfCredits', { date: refreshDate, amount: MONTHLY_CREDITS })}
             </Text>
           ) : (
             <Text style={[type.micro, styles.note, { color: palette.textFaint }]}>
-              Son 4 haftalık dinleme geçmişiyle harmanlanır
+              {t('home.note')}
             </Text>
           )}
         </View>

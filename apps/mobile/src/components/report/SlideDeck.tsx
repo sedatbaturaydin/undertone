@@ -23,6 +23,7 @@ import { SlideBody } from '@/components/report/SlideBody';
 import { SLIDE_ASPECT, SlideCard } from '@/components/report/SlideCard';
 import type { Slide } from '@/lib/report-slides';
 import { slideId } from '@/lib/report-slides';
+import { useT, type TxKey } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -41,8 +42,10 @@ interface SlideDeckProps {
 
 export function SlideDeck({ slides, screenWidth, cardWidth }: SlideDeckProps) {
   const { palette } = useTheme();
+  const { t } = useT();
   const [index, setIndex] = useState(0);
-  const [shareError, setShareError] = useState<string | null>(null);
+  // Metin değil ANAHTAR: çeviri render sırasında yapılıyor (bkz. login.tsx).
+  const [shareError, setShareError] = useState<TxKey | null>(null);
   const cardRefs = useRef<(View | null)[]>([]);
 
   const cardHeight = cardWidth / SLIDE_ASPECT;
@@ -63,18 +66,18 @@ export function SlideDeck({ slides, screenWidth, cardWidth }: SlideDeckProps) {
         result: 'tmpfile',
       });
       if (!(await Sharing.isAvailableAsync())) {
-        setShareError('bu cihazda paylaşım açık değil.');
+        setShareError('report.shareUnavailable');
         return;
       }
       setShareError(null);
       await Sharing.shareAsync(uri, {
         mimeType: 'image/png',
-        dialogTitle: 'raporu paylaş',
+        dialogTitle: t('report.shareDialogTitle'),
         UTI: 'public.png',
       });
     } catch {
       // Paylaşım bir kalite katmanı: başarısız olması ekranı bozmamalı.
-      setShareError('kare üretilemedi, tekrar dene.');
+      setShareError('report.shareFailed');
     }
   };
 
@@ -126,12 +129,12 @@ export function SlideDeck({ slides, screenWidth, cardWidth }: SlideDeckProps) {
           çalışmayan bir düğme göstermektense hiç göstermemek doğru. */}
       {Platform.OS !== 'web' && (
         <Pressable accessibilityRole="button" onPress={share} style={styles.shareButton}>
-          <Text style={[type.body, { color: palette.text }]}>paylaş</Text>
+          <Text style={[type.body, { color: palette.text }]}>{t('report.share')}</Text>
         </Pressable>
       )}
 
       {shareError !== null && (
-        <Text style={[type.small, styles.error, { color: palette.danger }]}>{shareError}</Text>
+        <Text style={[type.small, styles.error, { color: palette.danger }]}>{t(shareError)}</Text>
       )}
     </>
   );

@@ -127,3 +127,21 @@ gövdesiyle aynı. İki ikon üründen türüyor, genel bir glif değil:
 
 - **arşiv** = üst üste iki kılıf (arşiv gerçekten üst üste duran listeler).
 - **rapor** = bir dilimi dolu disk (ayın bir "payı", ve disk uygulamanın nesnesi).
+
+## 7. İki dil
+
+Arayüz Türkçe ve İngilizce konuşuyor (spec:
+`docs/superpowers/specs/2026-09-05-yerellestirme-design.md`). Ekran dosyaları
+metin taşımıyor, tıpkı hex taşımadıkları gibi: bütün sözler
+`src/locales/tr.ts` ve `en.ts`te.
+
+**Küçük harf sesi iki dilde de korunuyor:** etiketler, başlıklar ve düğmeler
+küçük ("playlist oluştur" / "create playlist"), gövde cümleleri normal yazımda.
+Öneri chip'leri İngilizce'de de küçük harf ("sunday morning"), çünkü onlar
+kullanıcının kendi cümlesine düşen parçalar ve satırın tek bir ses gibi okunması
+gerekiyor.
+
+Küçültmenin kendisi de dile bağlı: Türkçe'de "İ → i" ve "I → ı" elle yapılıyor,
+İngilizce'de standart çeviri. Aynı şekilde tarih sırası ("1 Eylül" /
+"September 1") ve çoğul uyumu (İngilizce'de var, Türkçe'de yok) sözlüklerde
+kalıp olarak duruyor, kodda değil.

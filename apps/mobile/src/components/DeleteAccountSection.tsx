@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useT, type TxKey } from '@/lib/i18n';
+import { useLabels } from '@/lib/labels';
 import { userKey } from '@/lib/query';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
@@ -30,15 +32,15 @@ import { type } from '@/theme/typography';
  * kullanıcının verisi GERÇEKTEN silinmiş oluyor; "bir hata oldu, tekrar dene"
  * demek onu duran bir hesabı olduğuna inandırırdı.
  */
-function deleteErrorMessage(error: Error): string {
-  if (error instanceof ApiError && error.status === 500) {
-    return 'Verilerin silindi ama giriş kaydın kaldı. Çıkış yapıldı; kaydın tamamen silinmesi için bize yaz.';
-  }
-  return 'Hesap silinemedi, tekrar dene.';
+function deleteErrorKey(error: Error): TxKey {
+  if (error instanceof ApiError && error.status === 500) return 'deleteAccount.partial';
+  return 'deleteAccount.failed';
 }
 
 export function DeleteAccountSection() {
   const { palette } = useTheme();
+  const { t } = useT();
+  const labels = useLabels();
   const router = useRouter();
   const queryClient = useQueryClient();
   const signOut = useAuth((s) => s.signOut);
@@ -71,7 +73,9 @@ export function DeleteAccountSection() {
   });
 
   if (remove.isPending) {
-    return <Text style={[type.body, { color: palette.textMuted }]}>hesabın siliniyor…</Text>;
+    return (
+      <Text style={[type.body, { color: palette.textMuted }]}>{t('deleteAccount.deleting')}</Text>
+    );
   }
 
   if (!confirming) {
@@ -82,11 +86,11 @@ export function DeleteAccountSection() {
           onPress={() => setConfirming(true)}
           style={styles.trigger}
         >
-          <Text style={[type.body, { color: palette.danger }]}>hesabı sil</Text>
+          <Text style={[type.body, { color: palette.danger }]}>{t('deleteAccount.trigger')}</Text>
         </Pressable>
         {remove.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
-            {deleteErrorMessage(remove.error)}
+            {t(deleteErrorKey(remove.error))}
           </Text>
         )}
       </>
@@ -95,28 +99,28 @@ export function DeleteAccountSection() {
 
   return (
     <Card style={styles.confirm}>
-      <Text style={[type.body, { color: palette.text }]}>hesabın kalıcı olarak silinsin mi?</Text>
+      <Text style={[type.body, { color: palette.text }]}>{t('deleteAccount.confirmTitle')}</Text>
       <Text style={[type.small, { color: palette.textMuted }]}>
         {count === null
-          ? 'Ürettiğin playlist’ler, dinleme profilin ve geri bildirimlerin silinecek.'
-          : `${count} playlist, dinleme profilin ve geri bildirimlerin silinecek.`}
+          ? t('deleteAccount.whatGoesUnknown')
+          : t('deleteAccount.whatGoes', { playlists: labels.playlists(count) })}
       </Text>
       {/* Spotify'daki kopyalar BİZİM veritabanımızda değil; sildiğimizi iddia
           etmemek dürüstlük meselesi. */}
       <Text style={[type.small, { color: palette.textMuted }]}>
-        Spotify’a gönderdiğin listeler Spotify hesabında kalır. Bu işlem geri alınamaz.
+        {t('deleteAccount.spotifyStays')}
       </Text>
       <View style={styles.actions}>
         <Button
           style={styles.action}
           variant="outline"
-          label="vazgeç"
+          label={t('common.cancel')}
           onPress={() => setConfirming(false)}
         />
         <Button
           style={styles.action}
           variant="danger"
-          label="evet, hesabımı sil"
+          label={t('deleteAccount.confirmYes')}
           onPress={() => remove.mutate()}
         />
       </View>
