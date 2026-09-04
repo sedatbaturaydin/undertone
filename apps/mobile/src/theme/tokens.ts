@@ -1,5 +1,6 @@
 /**
- * Semantik renk token'ları (spec: arayuz-yenileme §3.2).
+ * Semantik renk token'ları (yön: `DESIGN.md`, spec: arayuz-yenileme §3.2,
+ * arayuz-pastel §2).
  *
  * Bu dosya ve `ThemeProvider` dışında hiçbir yerde renk sabiti YOK. Bu, koyu tema
  * varyantının "ikinci bir stil sayfası" olmadan çalışmasının tek yolu ve tasarım
@@ -7,39 +8,47 @@
  *
  * Palet nesneleri değil, `Palette` arayüzünün iki örneği: yeni bir token eklemek
  * her iki temada da doldurulmasını zorunlu kılıyor.
+ *
+ * **Palet iki çekirdek + bir vurgu** (`DESIGN.md` §2): lila (yapı), elma yeşili
+ * (olumlu), kil (dikkat). Nötr mürekkep bunlara ek. Eskiden chip'ler ve kareler
+ * altı ayrı hue taşıyordu; renk artık yalnızca KİMLİK anlatıyor (sanatçı karesi),
+ * o yüzden chip'ler tek tonda ve kare seti bu üç rengin iki tonundan kurulu.
  */
 
-/** Chip ve swatch dizilerinin uzunluğu; `swatchIndexFor` modülüsü bunu kullanır. */
+/** Sanatçı karesi dizisinin uzunluğu; `swatchIndexFor` modülüsü bunu kullanır. */
 export const SWATCH_COUNT = 6;
-export const CHIP_COUNT = 6;
 
 export interface Palette {
-  /** sayfa zemini */
+  /** sayfa zemini: lila kırıklı kâğıt */
   bg: string;
-  /** prompt kartı, liste satırı */
+  /** liste satırı, sayfa üstünde duran düz yüzey */
   surface: string;
-  /** yükseltilmiş kart */
+  /** yükseltilmiş kart (prompt kartı) */
   surfaceElevated: string;
-  /**
-   * Modal sayfa yüzeyi — **opak olmak zorunda** (2026-08-29'da koyu temada
-   * görüldü).
-   *
-   * `surfaceElevated` koyu temada `rgba(255,255,255,0.07)`: uygulamanın kendi
-   * gradyanı üstünde duran satır içi kartlar için doğru, ama bir `Modal` içinde
-   * altındaki parça listesi kartın İÇİNDEN geçiyor ve seçenekler okunamıyor.
-   * Açık temada sorun görünmüyordu çünkü orada `surfaceElevated` zaten `#FFFFFF`.
-   *
-   * Koyu değer, saydam kartın düz zemin (`bg`) üstündeki bileşkesi: görünüm
-   * korunuyor, saydamlık kalkıyor.
-   */
+  /** modal sayfa yüzeyi */
   sheetBg: string;
-  /** kart/buton kenarı */
+  /**
+   * Kart/yüzey kenarı. Yalnızca AYIRICI: bilgi taşımıyor, o yüzden 3:1 aranmıyor.
+   * Basılabilir bir sınır (outline buton, odak) `borderStrong` kullanır.
+   */
   border: string;
+  /**
+   * Basılabilir sınır ve odak göstergesi. Zemine karşı **en kötü noktada 3:1**
+   * (WCAG 1.4.11): outline butonun kenarı o butonun var olduğunu söyleyen tek
+   * şey, `border` tonu bunun için fazla soluk.
+   */
+  borderStrong: string;
   /** birincil metin */
   text: string;
   /** ikincil metin, sanatçı adı */
   textMuted: string;
-  /** overline, mikro not, süre */
+  /**
+   * Üçüncül metin: overline, mikro not, süre.
+   *
+   * 11px'te de bilgi taşıyor, o yüzden AA'yı **en kötü zeminde** geçmek zorunda:
+   * iki gradyan katmanının üst üste bindiği yer dâhil (ölçüm spec arayuz-pastel
+   * §2). Eski değer (`#A29EA8` / `#6E6A75`) düz zeminde bile AA'nın altındaydı.
+   */
   textFaint: string;
   /** birincil CTA zemini */
   inkButtonBg: string;
@@ -50,139 +59,156 @@ export interface Palette {
   /**
    * Spotify butonunun yazısı. Spec §3.2 tablosunda yok ama gerekli: aksi halde
    * `Button` içinde tek bir `#FFFFFF` kalırdı ve "hiçbir bileşen hex görmez"
-   * değişmezi delinirdi. `inkButtonText`'in Spotify karşılığı.
+   * değişmezi delinirdi.
+   *
+   * İKİ TEMADA DA KOYU: `#FFFFFF` Spotify yeşilinin üstünde 2,3:1 veriyor, yani
+   * açık temada da AA'nın altındaydı (2026-09-04 ölçümü). Koyu yeşil yazı 6,4:1.
    */
   spotifyText: string;
-  /**
-   * Yıkıcı butonun yazısı. `spotifyText` ile aynı gerekçe: `danger` zemininin
-   * üstüne bir renk gerekiyor ve bileşenin hex görmemesi gerekiyor.
-   */
+  /** Yıkıcı butonun yazısı; `spotifyText` ile aynı gerekçe. */
   dangerText: string;
-  /** "henüz Spotify'da yok" rozeti zemini */
+  /** vurgu: dikkat isteyen tek durum ("henüz Spotify'da yok") */
   warnBg: string;
-  /** "henüz Spotify'da yok" rozeti yazısı */
   warn: string;
   /** silme, hata */
   danger: string;
-  /** ✓ dairesi */
+  /** ✓ dairesi, "bağlı" noktası */
   success: string;
-  /** zemin blob'ları */
+  /**
+   * Zemin yıkaması: iki katman, iki ÇEKİRDEK renk (lila + elma yeşili).
+   *
+   * Üçüncü katman (`gradientC`, pembe) KALDIRILDI: üç hue'lu tam sayfa bir mesh,
+   * amacı yazılamayan bir dekordu ve paleti gökkuşağına çeviriyordu. Kalan iki
+   * katmanın işi ekranın AĞIRLIK MERKEZİNİ göstermek (bkz. `Gradient.tsx`).
+   */
   gradientA: string;
   gradientB: string;
-  gradientC: string;
-  /** öneri chip'leri — uzunluk `CHIP_COUNT` */
-  chipBg: readonly string[];
-  chipText: string;
-  /** parça satırı karesi — uzunluk `SWATCH_COUNT` */
-  swatch: readonly string[];
   /**
-   * `surfaceElevated`'in light temadaki gölgesi (spec §3.2: "#FFFFFF + gölge").
-   * Koyu temada gölge görünmez; orada yükseklik zemin opaklığıyla anlatılıyor.
+   * Yıkama katmanlarının ÜST SINIRI. Temaya bağlı, çünkü koyu zeminde aynı
+   * opaklık görünmüyor, açık zeminde ise metnin altındaki tonu AA sınırının
+   * altına indiriyor. Katmanlar bu değeri bir AĞIRLIKLA çarpıyor, yani iki
+   * katman üst üste binse bile en kötü zemin bu değerle sınırlı ve ölçülmüş
+   * (spec arayuz-pastel §2).
    */
+  washOpacity: number;
+  /** öneri chip'i: tek ton, çünkü chip bir kimlik taşımıyor (`DESIGN.md` §2) */
+  chipBg: string;
+  chipText: string;
+  /**
+   * Sanatçı karesi: üç çekirdek rengin iki tonu (uzunluk `SWATCH_COUNT`).
+   *
+   * Zemine karşı 3:1 ARANMIYOR: kare bilgi taşımıyor, yanındaki sanatçı adı
+   * taşıyor. Kare yalnızca aynı sanatçıyı listede tanınır kılıyor.
+   */
+  swatch: readonly string[];
+  /** Yükseltilmiş yüzeyin gölgesi. */
   shadow: string;
-  /** Yükseltilmiş yüzeyin gölge yoğunluğu; koyu temada 0. */
+  /** Gölge yoğunluğu; koyu temada 0 (siyah üstünde siyah gölge görünmez). */
   shadowOpacity: number;
   /**
    * Maskot (discman) renkleri. Bileşen hex görmüyor (§3.1 değişmezi) ve maskot
-   * temayla birlikte değişiyor: açık temada gümüş bir cihaz, koyu temada koyu
-   * gövde. LCD ekranı iki tonu 90'ların yeşil sıvı kristalini taklit ediyor —
-   * yüzün orada yaşaması BMO göndermesinin da taşıyıcısı.
+   * temayla birlikte değişiyor. LCD ekranı ÇEKİRDEK 2'nin tonunda: 90'ların yeşil
+   * sıvı kristali zaten elma yeşilinin komşusu, yani maskot palete bağlanıyor.
    */
   deviceBody: string;
   deviceEdge: string;
   screenBg: string;
   screenInk: string;
   cable: string;
-  /**
-   * Modal arkasındaki karartma. Koyu temada daha yoğun: zaten koyu bir zeminin
-   * üstünde ince bir perde, altındaki ekranı hâlâ okunur bırakır ve menünün
-   * odağı ele aldığı anlaşılmaz.
-   */
+  /** Modal arkasındaki karartma. */
   scrim: string;
 }
 
 export const lightPalette: Palette = {
-  bg: '#FBFAF9',
-  surface: '#FFFFFF',
+  bg: '#F4F1F8',
+  surface: '#FCFBFE',
   surfaceElevated: '#FFFFFF',
   sheetBg: '#FFFFFF',
-  border: '#ECE9E6',
-  text: '#1B1A20',
-  textMuted: '#6E6A75',
-  textFaint: '#A29EA8',
-  inkButtonBg: '#22212A',
-  inkButtonText: '#FBFAF9',
+  border: '#E4DEEF',
+  borderStrong: '#7C7591',
+  text: '#221F2B',
+  textMuted: '#544F66',
+  textFaint: '#66607A',
+  inkButtonBg: '#241F33',
+  inkButtonText: '#F7F4FB',
   spotify: '#1DB954',
-  spotifyText: '#FFFFFF',
+  spotifyText: '#08240F',
   dangerText: '#FFFFFF',
-  warnBg: '#FDF3DA',
-  warn: '#8A6A18',
-  danger: '#CF222E',
-  success: '#1F9254',
-  gradientA: '#C9BFE8',
-  gradientB: '#C7E3CE',
-  gradientC: '#F3D9D4',
-  chipBg: ['#EDE7F8', '#E2F0E6', '#FBEAE4', '#E6EEF8', '#F8F0DC', '#F4E6F1'],
-  chipText: '#3A3646',
-  swatch: ['#C9BFE8', '#C7E3CE', '#F3D9D4', '#CBD9EC', '#EFE0B8', '#E5CFE2'],
-  shadow: '#1B1A20',
-  shadowOpacity: 0.06,
-  deviceBody: '#D9D5D1',
-  deviceEdge: '#8F8A85',
-  screenBg: '#33453A',
-  screenInk: '#CFE8C4',
-  cable: '#4A4750',
-  scrim: 'rgba(27, 26, 32, 0.35)',
+  warnBg: '#F7E4D4',
+  warn: '#7E4620',
+  danger: '#B3243A',
+  success: '#2E6B33',
+  gradientA: '#CFC0EE',
+  gradientB: '#CDE3B4',
+  washOpacity: 0.3,
+  chipBg: '#E8E0F7',
+  chipText: '#3A3450',
+  swatch: ['#CFC0EE', '#B3A0DE', '#D7E9BE', '#B6D493', '#F2DCC8', '#E2BC9C'],
+  shadow: '#241F33',
+  shadowOpacity: 0.07,
+  deviceBody: '#DAD3E4',
+  deviceEdge: '#7C7591',
+  screenBg: '#2E3F33',
+  screenInk: '#CDE8BC',
+  cable: '#4A4458',
+  scrim: 'rgba(34, 31, 43, 0.38)',
 };
 
 /**
  * Koyu tema.
  *
- * Birincil CTA TERS ÇEVRİLİR (spec §3.2): light'ta koyu lacivert buton açık zeminde
- * güçlü bir çapa, koyu temada aynı buton neredeyse siyah zemine gömülür ve
+ * **Yüzeyler OPAK** (eskiden `rgba(255,255,255,.045)` idi). İki gerekçe:
+ * saydam kart + altındaki renkli zemin birleşince metnin gerçek zemini
+ * hesaplanamıyor ve `textFaint` AA'nın altına düşüyordu (2026-09-04 ölçümü,
+ * en kötü nokta 3,28:1); ayrıca saydam yüzey kartı cam yapıyor, kimlik ise
+ * kâğıt istiyor (`DESIGN.md` §1). `sheetBg`in opak olması zaten 2026-08-29'da
+ * bu yüzden zorunlu olmuştu, kural şimdi bütün yüzeylere yayıldı.
+ *
+ * Birincil CTA TERS ÇEVRİLİR (spec §3.2): light'ta koyu buton açık zeminde güçlü
+ * bir çapa, koyu temada aynı buton neredeyse siyah zemine gömülür ve
  * tıklanabilirlik sinyali kaybolur.
  *
- * Spotify yeşili iki temada da yeşil; ton bir kademe açılıyor (#1ED760 — Spotify'ın
- * kendi koyu tema değeri) ama hue korunuyor.
+ * Spotify yeşili iki temada da yeşil; ton bir kademe açılıyor (#1ED760,
+ * Spotify'ın kendi koyu tema değeri) ama hue korunuyor.
  *
- * `chipBg` ve `swatch` ayrı, doygunluğu düşürülmüş setler: light pastelleri koyu
- * zeminde üzerindeki metni okunamaz hale getiriyor (spec §9 riski).
+ * `swatch` ayrı ve doygunluğu düşürülmüş set: light pastelleri koyu zeminde
+ * parlıyor ve listenin sakinliğini bozuyor.
  */
 export const darkPalette: Palette = {
-  bg: '#0E0E12',
-  surface: 'rgba(255,255,255,0.045)',
-  surfaceElevated: 'rgba(255,255,255,0.07)',
-  sheetBg: '#1F1F23',
-  border: 'rgba(255,255,255,0.09)',
-  text: '#F2F0EE',
-  textMuted: '#A7A3AD',
-  textFaint: '#6E6A75',
-  inkButtonBg: '#EDEBE8',
-  inkButtonText: '#141318',
+  bg: '#141019',
+  surface: '#1C1825',
+  surfaceElevated: '#232030',
+  sheetBg: '#262232',
+  border: '#302B3D',
+  borderStrong: '#807A94',
+  text: '#F1EEF7',
+  textMuted: '#ABA4B9',
+  textFaint: '#928BA2',
+  inkButtonBg: '#EDE9F5',
+  inkButtonText: '#1A1622',
   spotify: '#1ED760',
-  // Açılmış yeşilin üstünde beyaz kontrastı düşürüyor; koyu yazı okunur kalıyor.
-  spotifyText: '#0B1F12',
-  // Koyu temanın `danger`ı açılmış bir kırmızı (#FF6B6B); üstünde beyaz kontrastı
-  // düşük kalıyor, koyu yazı okunur -- `spotifyText` ile aynı gerekçe.
-  dangerText: '#2A0F0F',
-  warnBg: '#2A2412',
-  warn: '#D9BE72',
-  danger: '#FF6B6B',
-  success: '#4ED88A',
-  gradientA: '#2A2440',
-  gradientB: '#1E3028',
-  gradientC: '#33262A',
-  chipBg: ['#2C2740', '#1F2E26', '#33262A', '#222C38', '#332E20', '#2F2530'],
-  chipText: '#DCD8E2',
-  swatch: ['#5A4E7A', '#3E5C48', '#6B4A44', '#44536B', '#6B5C34', '#5E4658'],
+  spotifyText: '#08240F',
+  // Koyu temanın `danger`ı açılmış bir kırmızı; üstünde beyaz kontrastı düşük
+  // kalıyor, koyu yazı okunur (`spotifyText` ile aynı gerekçe).
+  dangerText: '#2A0A11',
+  warnBg: '#33251A',
+  warn: '#E4B78F',
+  danger: '#FF7A85',
+  success: '#7FCB7C',
+  gradientA: '#2E2549',
+  gradientB: '#243620',
+  washOpacity: 0.45,
+  chipBg: '#2B2440',
+  chipText: '#DDD6EE',
+  swatch: ['#5A4C82', '#43356B', '#4C6640', '#3A5232', '#7A5C44', '#5F4432'],
   shadow: '#000000',
   shadowOpacity: 0,
-  deviceBody: '#3A3740',
-  deviceEdge: '#8C8794',
-  screenBg: '#0E1A12',
-  screenInk: '#7ED9A0',
-  cable: '#9A94A2',
-  scrim: 'rgba(0, 0, 0, 0.6)',
+  deviceBody: '#3B3546',
+  deviceEdge: '#928BA2',
+  screenBg: '#101A12',
+  screenInk: '#8FDC93',
+  cable: '#9A93A8',
+  scrim: 'rgba(0, 0, 0, 0.62)',
 };
 
 /** Çözümlenmiş tema adı — sistem modu her zaman bu ikisinden birine düşer. */
@@ -196,14 +222,30 @@ export const palettes: Record<ThemeName, Palette> = {
   dark: darkPalette,
 };
 
-/** Ortak yerleşim ölçüleri; renk gibi bunlar da tek yerden gelmeli. */
+/**
+ * Yarıçap ölçeği. Süs değil **hiyerarşi aracı** (`DESIGN.md` §3): her şey pill
+ * olursa şekil hiçbir şey söylemiyor.
+ *
+ * `pill` YALNIZCA dolu buton ve chip'te. Outline buton `md` alıyor: pill "buna
+ * basılır" demek, ve birincil eylemin ikincilden şekille de ayrılması gerekiyor.
+ */
 export const radius = {
+  /** sanatçı karesi, ilerleme çubuğu: yapıştırılmış bir renk etiketi */
+  xs: 4,
+  /** rozet */
   sm: 8,
-  md: 14,
-  lg: 20,
+  /** menü, ikincil buton, sayfa satırı */
+  md: 12,
+  /** kart */
+  lg: 18,
+  /** dolu buton ve chip */
   pill: 999,
 } as const;
 
+/**
+ * Boşluk ölçeği. Ritim bir araç: bölümler arası boşluk (`xxxl`) ile bölüm içi
+ * boşluk (`md`) aynı olursa sayfa tek düz bir şerit gibi okunuyor.
+ */
 export const space = {
   xs: 4,
   sm: 8,
@@ -211,4 +253,6 @@ export const space = {
   lg: 16,
   xl: 24,
   xxl: 32,
+  /** bölüm ayıracı: başlık bloğu ile eylemler, eylemler ile liste arası */
+  xxxl: 40,
 } as const;

@@ -1,10 +1,14 @@
 /**
  * Kart yüzeyi (spec: arayuz-yenileme §5).
  *
- * `elevated` light temada gölge ekler (`surfaceElevated` = "#FFFFFF + gölge",
- * spec §3.2); koyu temada `shadowOpacity` 0 olduğu için gölge kaybolur ve
- * yükseklik yalnızca zemin opaklığıyla anlatılır — siyah üstünde siyah gölge
- * görünmez, orada elevation'ı taklit etmek kirli bir hile olurdu.
+ * `elevated` light temada gölge ekler; koyu temada `shadowOpacity` 0 olduğu için
+ * gölge kaybolur ve yükseklik bir kademe AÇIK bir yüzeyle anlatılır: siyah
+ * üstünde siyah gölge görünmez, orada elevation'ı taklit etmek kirli bir hile
+ * olurdu.
+ *
+ * Gölge yalnızca gerçekten YÜZEN iki şeyde var (prompt kartı, modal sayfalar);
+ * liste kartları zeminde durup kenarla ayrılıyor. Her şey gölge taşırsa
+ * yükseklik bir şey anlatmıyor (`DESIGN.md` §3).
  */
 
 import { StyleSheet, View } from 'react-native';
@@ -17,12 +21,13 @@ interface CardProps {
   children: React.ReactNode;
   elevated?: boolean;
   /**
-   * `Modal` içindeki sayfalar için OPAK yüzey (`sheetBg`).
+   * `Modal` içindeki sayfalar için bir kademe daha açık yüzey (`sheetBg`).
    *
-   * Koyu temada `surfaceElevated` yarı saydam ve uygulamanın kendi gradyanı
-   * üstünde doğru duruyor; bir modal'ın içindeyse altındaki liste kartın
-   * İÇİNDEN geçiyor ve seçenekler okunamıyor (2026-08-29'da görüldü). Açık
-   * temada fark yok — orada iki token da `#FFFFFF`.
+   * 2026-08-29'da bu prop SAYDAMLIK yüzünden gerekmişti: koyu temada
+   * `surfaceElevated` yarı saydamdı ve modal'ın altındaki liste kartın İÇİNDEN
+   * geçiyordu. Yüzeyler 2026-09-04'te tamamen opak oldu, yani o hata sınıfı
+   * kapandı; prop kalıyor çünkü modal her şeyin ÜSTÜNDE duruyor ve bir kademe
+   * daha açık yüzey bunu söylüyor.
    */
   sheet?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -46,8 +51,12 @@ export function Card({ children, elevated = false, sheet = false, style }: CardP
         elevated && {
           shadowColor: palette.shadow,
           shadowOpacity: palette.shadowOpacity,
-          shadowRadius: 18,
-          shadowOffset: { width: 0, height: 8 },
+          // Daha SIKI gölge (eskiden 18 yarıçap / 8 offset): geniş yumuşak gölge
+          // kartı sayfanın üstünde yüzdürüyordu ve `elevated` yalnızca iki yerde
+          // var (prompt kartı, modal sayfalar). Yükseklik bir işaret olmalı, bir
+          // his değil (`DESIGN.md` §3).
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 4 },
           // Android gölgeyi shadow* ile değil elevation ile çiziyor.
           elevation: palette.shadowOpacity > 0 ? 3 : 0,
         },

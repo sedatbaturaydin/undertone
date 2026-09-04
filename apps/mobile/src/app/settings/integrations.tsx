@@ -24,6 +24,7 @@ import {
 import { DeleteAccountSection } from '@/components/DeleteAccountSection';
 import { useGradientOrigin } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
+import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -58,7 +59,7 @@ const STORED_DATA: readonly string[] = [
 /** `2026-08-02T12:33:40Z` -> `2 Ağustos 2026`. */
 function formatMemberSince(iso: string): string {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return 'bilinmiyor';
   return date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
@@ -138,7 +139,9 @@ function ThemePicker() {
             style={[
               styles.segment,
               {
-                borderColor: palette.border,
+                // Basılabilir sınır: `borderStrong` zemine karşı 3:1 tutuyor,
+                // `border` tonu bir segmenti görünür kılmak için fazla soluk.
+                borderColor: active ? palette.borderStrong : palette.border,
                 backgroundColor: active ? palette.surfaceElevated : 'transparent',
               },
             ]}
@@ -228,7 +231,7 @@ export default function IntegrationsScreen() {
         onPress={() => goBackOr(router)}
         style={styles.iconButton}
       >
-        <Text style={[styles.icon, { color: palette.text }]}>←</Text>
+        <Icon name="back" color={palette.text} />
       </Pressable>
       <Overline>Ayarlar</Overline>
       <View style={styles.iconButton} />
@@ -259,7 +262,7 @@ export default function IntegrationsScreen() {
         <Text style={[type.sectionTitle, { color: palette.text }]}>hesap</Text>
         {/* Kimlik Supabase oturumundan geliyor; bunun için ayrı bir uç açmak
             gereksiz bir ağ turu olurdu. */}
-        <Text style={[type.body, { color: palette.text }]}>{email ?? '—'}</Text>
+        <Text style={[type.body, { color: palette.text }]}>{email ?? 'e-posta bilinmiyor'}</Text>
         {memberSince !== null && (
           <Text style={[type.small, { color: palette.textMuted }]}>
             {`Üyelik: ${formatMemberSince(memberSince)}`}
@@ -277,7 +280,7 @@ export default function IntegrationsScreen() {
         ) : connected ? (
           <>
             <Text style={[type.body, { color: palette.success }]}>
-              {`Bağlı — ${status.data?.provider_user_id}`}
+              {`Bağlı: ${status.data?.provider_user_id}`}
             </Text>
             <Text style={[type.small, { color: palette.textMuted }]}>
               Uygulamanın Spotify yetkisini tamamen kaldırmak için Spotify hesap ayarlarını da
@@ -340,7 +343,7 @@ export default function IntegrationsScreen() {
                 </Text>
                 {overview.data.top_tracks.slice(0, 5).map((t) => (
                   <Text key={t.provider_track_id} style={[type.small, { color: palette.text }]}>
-                    {`${t.rank}. ${t.name}${t.artist_name ? ` — ${t.artist_name}` : ''}`}
+                    {`${t.rank}. ${t.name}${t.artist_name ? ` · ${t.artist_name}` : ''}`}
                   </Text>
                 ))}
               </>
@@ -472,8 +475,7 @@ const styles = StyleSheet.create({
   },
   center: { paddingVertical: space.xxl, alignItems: 'center' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
-  icon: { fontSize: 22, lineHeight: 26 },
+  iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   subheading: { marginTop: space.sm, fontWeight: '600' },
   // Bölüm başlığı serif ve ağırlıksız; nefes alanı hiyerarşiyi ağırlık yerine
   // boşlukla anlatıyor.
@@ -484,7 +486,7 @@ const styles = StyleSheet.create({
   segment: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: radius.pill,
+    borderRadius: radius.md,
     paddingVertical: space.md,
     alignItems: 'center',
   },

@@ -13,6 +13,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-na
 
 import { useGradientOrigin } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
+import { Icon } from '@/components/ui/Icon';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PlaylistExportResult, SkipReason } from '@/lib/types';
 import { radius, space } from '@/theme/tokens';
@@ -43,7 +44,7 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.hero}>
           <View style={[styles.check, { borderColor: palette.success }]}>
-            <Text style={[styles.checkMark, { color: palette.success }]}>✓</Text>
+            <Icon name="check" size={30} color={palette.success} />
           </View>
           <Text style={[type.display, styles.centered, { color: palette.text }]}>
             {'Spotify’a gönderildi'}
@@ -55,14 +56,22 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
 
         {skippedCount > 0 && (
           <View style={[styles.panel, { borderColor: palette.border }]}>
+            {/* Açılır başlık: yön ikonla anlatılıyor, metnin içine tire
+                koymakla değil (`DESIGN.md` §5). */}
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded: showSkipped }}
               onPress={() => setShowSkipped((open) => !open)}
+              style={styles.panelHead}
             >
-              <Text style={[type.small, { color: palette.text }]}>
-                {`${skippedCount} şarkı Spotify’da bulunamadı${showSkipped ? '' : ' — ayrıntı'}`}
+              <Text style={[type.small, styles.panelTitle, { color: palette.text }]}>
+                {`${skippedCount} şarkı Spotify’da bulunamadı`}
               </Text>
+              <Icon
+                name={showSkipped ? 'chevronUp' : 'chevronDown'}
+                size={18}
+                color={palette.textMuted}
+              />
             </Pressable>
             {showSkipped &&
               result.skipped.map((skipped) => (
@@ -70,7 +79,7 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
                   key={skipped.position}
                   style={[type.micro, { color: palette.textFaint }]}
                 >
-                  {`${skipped.track_name} — ${SKIP_REASONS[skipped.reason]}`}
+                  {`${skipped.track_name}: ${SKIP_REASONS[skipped.reason]}`}
                 </Text>
               ))}
           </View>
@@ -114,8 +123,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkMark: { fontSize: 28, lineHeight: 34 },
   centered: { textAlign: 'center' },
   panel: { borderWidth: 1, borderRadius: radius.md, padding: space.md, gap: space.xs },
+  // 44pt: açılır başlık bir dokunma hedefi, satır yüksekliği kadar değil (R-03).
+  panelHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  panelTitle: { flex: 1 },
   actions: { gap: space.md },
 });

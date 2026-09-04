@@ -8,6 +8,7 @@
 
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Icon, type IconName } from '@/components/ui/Icon';
 import { formatDuration, swatchIndexFor } from '@/lib/format';
 import type { FeedbackValue } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -25,10 +26,10 @@ interface TrackRowProps {
 }
 
 /** Verilen geri bildirimin satırdaki karşılığı. */
-const MARK: Record<FeedbackValue, string> = {
-  up: '♥',
-  down: '✕',
-  less_artist: '↓',
+const MARK: Record<FeedbackValue, IconName> = {
+  up: 'heart',
+  down: 'cross',
+  less_artist: 'arrowDown',
 };
 
 const SWATCH_SIZE = 38;
@@ -73,9 +74,10 @@ export function TrackRow({
         <Text style={[type.micro, styles.duration, { color: palette.textFaint }]}>{duration}</Text>
       )}
       {/* Verilen geri bildirim satırda görünüyor: kullanıcı ne verdiğini
-          hatırlamak zorunda kalmamalı. */}
+          hatırlamak zorunda kalmamalı. Kalp DOLU çiziliyor: 15px'te boş kalp
+          küçük bir lekeye dönüyor ve ✕ ile ayırt edilmiyor. */}
       {feedback != null && (
-        <Text style={[type.small, { color: palette.textMuted }]}>{MARK[feedback]}</Text>
+        <Icon name={MARK[feedback]} size={15} color={palette.textMuted} filled />
       )}
       {onMenu !== undefined && (
         <Pressable
@@ -85,7 +87,7 @@ export function TrackRow({
           hitSlop={8}
           style={styles.menuButton}
         >
-          <Text style={[styles.menuIcon, { color: palette.textFaint }]}>⋯</Text>
+          <Icon name="more" size={18} color={palette.textFaint} />
         </Pressable>
       )}
     </View>
@@ -99,15 +101,17 @@ const styles = StyleSheet.create({
     gap: space.md,
     paddingVertical: space.sm,
   },
+  // `xs` yarıçap: kare yapıştırılmış bir renk etiketi gibi okunsun (`DESIGN.md`
+  // §3). Yumuşak köşe onu genel bir "avatar" yapıyordu.
   swatch: {
     width: SWATCH_SIZE,
     height: SWATCH_SIZE,
-    borderRadius: radius.sm,
+    borderRadius: radius.xs,
   },
   body: { flex: 1, gap: 2 },
   // tabular-nums: süreler sağda hizalı kalsın, rakam genişliği değişmesin.
   duration: { fontVariant: ['tabular-nums'] },
-  // 32pt: dokunma hedefi parmak için yeterli, satır yüksekliğini büyütmüyor.
-  menuButton: { minWidth: 32, minHeight: 32, alignItems: 'flex-end', justifyContent: 'center' },
-  menuIcon: { fontSize: 20, lineHeight: 22 },
+  // 44pt: asgari dokunma hedefi (R-03). Satır zaten kare (38) + dolgu ile 54pt,
+  // yani 44'lük hedef satırı büyütmüyor; `hitSlop` web'de güvenilir değil.
+  menuButton: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
 });

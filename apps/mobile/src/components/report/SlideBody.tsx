@@ -9,9 +9,10 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { Overline } from '@/components/ui/Overline';
+import { swatchIndexFor } from '@/lib/format';
 import type { Slide } from '@/lib/report-slides';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radius, space } from '@/theme/tokens';
+import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
 const AVATAR_SIZE = 44;
@@ -109,7 +110,18 @@ export function SlideBody({ slide }: { slide: Slide }) {
                 {slide.artist.image_url ? (
                   <Image source={{ uri: slide.artist.image_url }} style={styles.smallAvatar} />
                 ) : (
-                  <View style={[styles.smallAvatar, { backgroundColor: palette.chipBg[0] }]} />
+                  // Kapak yoksa SANATÇI KARESİ: renk bu uygulamada kimlik
+                  // anlatıyor, o yüzden yer tutucu da sanatçı adından türüyor ve
+                  // uygulamanın her yerinde aynı çıkıyor (`DESIGN.md` §2).
+                  <View
+                    style={[
+                      styles.smallAvatar,
+                      {
+                        backgroundColor:
+                          palette.swatch[swatchIndexFor(slide.artist.name, SWATCH_COUNT)],
+                      },
+                    ]}
+                  />
                 )}
                 <Text style={[type.body, styles.grow, { color: palette.text }]}>
                   {slide.artist.name}
@@ -144,7 +156,12 @@ export function SlideBody({ slide }: { slide: Slide }) {
               {artist.image_url ? (
                 <Image source={{ uri: artist.image_url }} style={styles.avatar} />
               ) : (
-                <View style={[styles.avatar, { backgroundColor: palette.chipBg[0] }]} />
+                <View
+                  style={[
+                    styles.avatar,
+                    { backgroundColor: palette.swatch[swatchIndexFor(artist.name, SWATCH_COUNT)] },
+                  ]}
+                />
               )}
               <Text style={[type.bodyL, styles.grow, { color: palette.text }]}>{artist.name}</Text>
               <Text style={[type.small, { color: palette.textFaint }]}>{artist.rank}</Text>
@@ -183,12 +200,15 @@ const styles = StyleSheet.create({
   summary: { gap: space.md },
   summaryRow: { flexDirection: 'row', gap: space.md },
   box: { borderWidth: 1, borderRadius: radius.md, padding: space.md, gap: space.xs },
-  smallAvatar: { width: 28, height: 28, borderRadius: radius.pill },
+  // KARE, daire değil: renkli kare bu uygulamada sanatçı kimliği (`DESIGN.md`
+  // §2) ve parça satırı da aynı dili kullanıyor. Daire onu genel bir "profil
+  // fotoğrafı" yapıyordu.
+  smallAvatar: { width: 28, height: 28, borderRadius: radius.xs },
   section: { gap: space.lg },
   rows: { gap: space.md },
   artistRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   trackRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   rank: { minWidth: 16 },
   grow: { flex: 1 },
-  avatar: { width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: radius.pill },
+  avatar: { width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: radius.xs },
 });

@@ -1,12 +1,19 @@
 /**
- * Katmanlı gradyan zemin (spec: arayuz-yenileme §3.3).
+ * Zemin yıkaması (yön: `DESIGN.md` §2, spec: arayuz-yenileme §3.3).
  *
- * Üst üste bindirilmiş üç `expo-linear-gradient`, her biri farklı açıda ve şeffaf
- * duraklarla. Gerçek radyal blob DEĞİL; kabul edilen yaklaşım (spec §2). Renkler
- * `gradientA/B/C` token'larından geldiği için koyu tema ek kod istemiyor.
+ * **İki katman, üç değil.** Eskiden üç `expo-linear-gradient` üst üste biniyordu
+ * (lila + yeşil + pembe) ve sonuç tam sayfa bir mesh gradyandı: amacı
+ * yazılamayan bir dekor, üstelik paleti üç hue'ya çıkarıyordu. Kalan iki katman
+ * iki ÇEKİRDEK renk ve tek bir iş yapıyor: ekranın ağırlık merkezini göstermek.
  *
- * Tutmazsa `react-native-svg` radyal blob'a geçiş yalnızca bu dosyayı değiştirir,
- * token katmanını değiştirmez (spec §9).
+ * **Renk artık kâğıdın kendisinde.** Sayfa zemini (`bg`) lila kırıklı; yıkama
+ * onun üstünde bir kat daha, tam sayfayı boyayan bir perde değil. `fade` bu
+ * yüzden 0,45'i geçmiyor: rengin bittiği yer ekranın yarısı, alt yarı düz kâğıt.
+ *
+ * Katman opaklığı `palette.washOpacity` ile SINIRLI ve bu bilinçli: metnin
+ * altındaki en kötü zemin ölçülebilir kalıyor ve `textFaint` orada da AA'yı
+ * geçiyor (ölçüm spec arayuz-pastel §2). İki katman üst üste binse bile tavan
+ * aynı.
  */
 
 import { LinearGradient } from 'expo-linear-gradient';
@@ -23,32 +30,29 @@ interface Layer {
   /** Gradyanın başlangıç köşesi (0-1 birim kare). */
   start: { x: number; y: number };
   end: { x: number; y: number };
-  /** Rengin nerede tamamen kaybolduğu; küçük değer = dar, yoğun leke. */
+  /** Rengin tamamen kaybolduğu yer; 0,45 tavanı "alt yarı düz kâğıt" demek. */
   fade: number;
-  opacity: number;
+  /** `washOpacity` tavanının kaçı: ikinci katman her zaman daha sessiz. */
+  weight: number;
 }
 
 /**
- * Üç katmanın origin'e göre yerleşimi. Katman sırası A → B → C; renkler paletten.
- *
- * `fade` ve `opacity` elle ayarlandı: tek katmanlı lineer gradyan mockup'ın
- * yumuşaklığını tutmuyordu, üç dar durak üst üste binince mesh izlenimi doğuyor.
+ * İki katmanın origin'e göre yerleşimi: lila (`gradientA`) ağırlığı taşıyor,
+ * elma yeşili (`gradientB`) karşı köşeden daha sessiz giriyor. İkinci katmanın
+ * işi rengi tek yönlü bir dilim olmaktan çıkarıp yüzeye yaymak.
  */
-const LAYERS: Record<GradientOrigin, [Layer, Layer, Layer]> = {
+const LAYERS: Record<GradientOrigin, [Layer, Layer]> = {
   top: [
-    { start: { x: 0, y: 0 }, end: { x: 0.9, y: 0.75 }, fade: 0.5, opacity: 0.55 },
-    { start: { x: 1, y: 0 }, end: { x: 0.1, y: 0.85 }, fade: 0.45, opacity: 0.45 },
-    { start: { x: 0.35, y: 0 }, end: { x: 0.65, y: 1 }, fade: 0.35, opacity: 0.3 },
+    { start: { x: 0.1, y: 0 }, end: { x: 0.85, y: 0.7 }, fade: 0.42, weight: 1 },
+    { start: { x: 1, y: 0 }, end: { x: 0.15, y: 0.8 }, fade: 0.34, weight: 0.7 },
   ],
   center: [
-    { start: { x: 0, y: 0.15 }, end: { x: 1, y: 0.85 }, fade: 0.6, opacity: 0.45 },
-    { start: { x: 1, y: 0.1 }, end: { x: 0, y: 0.9 }, fade: 0.6, opacity: 0.4 },
-    { start: { x: 0.5, y: 1 }, end: { x: 0.5, y: 0 }, fade: 0.55, opacity: 0.3 },
+    { start: { x: 0, y: 0.2 }, end: { x: 1, y: 0.8 }, fade: 0.45, weight: 0.9 },
+    { start: { x: 1, y: 0.25 }, end: { x: 0, y: 0.75 }, fade: 0.4, weight: 0.65 },
   ],
   bottom: [
-    { start: { x: 0, y: 1 }, end: { x: 0.9, y: 0.2 }, fade: 0.5, opacity: 0.5 },
-    { start: { x: 1, y: 1 }, end: { x: 0.1, y: 0.15 }, fade: 0.45, opacity: 0.45 },
-    { start: { x: 0.5, y: 1 }, end: { x: 0.5, y: 0 }, fade: 0.4, opacity: 0.3 },
+    { start: { x: 0.1, y: 1 }, end: { x: 0.85, y: 0.3 }, fade: 0.42, weight: 1 },
+    { start: { x: 1, y: 1 }, end: { x: 0.15, y: 0.2 }, fade: 0.34, weight: 0.7 },
   ],
 };
 
@@ -63,7 +67,7 @@ const useGradientStore = create<GradientState>((set) => ({
 }));
 
 /**
- * Ekranın gradyan yönünü bildirir. `<Gradient origin="..." />` render etmenin
+ * Ekranın yıkama yönünü bildirir. `<Gradient origin="..." />` render etmenin
  * yerini aldı (2026-08-29).
  *
  * **Neden bir hook, neden bileşen değil:** zemin artık `_layout`ta, kök `View`in
@@ -86,7 +90,7 @@ export function useGradientOrigin(origin: GradientOrigin = 'top'): void {
 /** Zemin. YALNIZCA `_layout` render eder; ekranlar `useGradientOrigin` kullanır. */
 export function Gradient() {
   const { palette } = useTheme();
-  const colors = [palette.gradientA, palette.gradientB, palette.gradientC];
+  const colors = [palette.gradientA, palette.gradientB];
   const origin = useGradientStore((s) => s.origin);
   const layers = LAYERS[origin];
 
@@ -103,7 +107,7 @@ export function Gradient() {
           locations={[0, layer.fade]}
           start={layer.start}
           end={layer.end}
-          style={[styles.layer, { opacity: layer.opacity }]}
+          style={[styles.layer, { opacity: layer.weight * palette.washOpacity }]}
         />
       ))}
     </View>

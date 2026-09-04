@@ -26,6 +26,7 @@ import { useGradientOrigin } from '@/components/Gradient';
 import { SLIDE_ASPECT } from '@/components/report/SlideCard';
 import { SlideDeck } from '@/components/report/SlideDeck';
 import { Card } from '@/components/ui/Card';
+import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -81,7 +82,7 @@ export default function ReportScreen() {
           onPress={() => goBackOr(router)}
           style={styles.iconButton}
         >
-          <Text style={[styles.icon, { color: palette.text }]}>←</Text>
+          <Icon name="back" color={palette.text} />
         </Pressable>
         {/* Ekranın başlığı DÖNEM etiketi olarak kalıyor (2026-08-30 düzeltmesi).
             Dönemin adı (`periodName`) yalnızca özet slaytının içinde duruyor:
@@ -92,7 +93,14 @@ export default function ReportScreen() {
         <View style={styles.iconButton} />
       </View>
 
-      {report.isLoading && <ActivityIndicator color={palette.textMuted} />}
+      {/* Göstergenin yanına NE yüklendiği: tek başına dönen bir daire ekran
+          okuyucuya donmuş bir sayfa gibi geliyor. */}
+      {report.isLoading && (
+        <View style={styles.loading}>
+          <ActivityIndicator color={palette.textMuted} />
+          <Text style={[type.small, { color: palette.textMuted }]}>rapor hazırlanıyor</Text>
+        </View>
+      )}
 
       {notConnected && (
         <Card style={styles.message}>
@@ -104,7 +112,10 @@ export default function ReportScreen() {
             onPress={() => router.push('/settings/integrations')}
             style={styles.linkButton}
           >
-            <Text style={[type.body, { color: palette.spotify }]}>spotify&apos;ı bağla</Text>
+            {/* Marka yeşili METİN olarak kullanılamıyor: #1DB954 kart zemininde
+                2,2:1 veriyor (AA 4,5:1). Bağlantı metni okunur olmak zorunda,
+                o yüzden kendi yeşilimiz (`success`, 5,75:1). */}
+            <Text style={[type.body, { color: palette.success }]}>spotify&apos;ı bağla</Text>
           </Pressable>
         </Card>
       )}
@@ -144,9 +155,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: space.xl,
   },
-  iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
-  icon: { fontSize: 22, lineHeight: 26 },
+  iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  loading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: space.xl,
+  },
   message: { marginHorizontal: space.xl, gap: space.md },
   messageText: { paddingHorizontal: space.xl },
-  linkButton: { paddingVertical: space.xs },
+  // 44pt: dokunma hedefi parmak için yeterli olmalı (R-03).
+  linkButton: { minHeight: 44, justifyContent: 'center' },
 });

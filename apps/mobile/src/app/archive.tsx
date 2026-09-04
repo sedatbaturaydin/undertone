@@ -22,6 +22,7 @@ import {
 
 import { useGradientOrigin } from '@/components/Gradient';
 import { Card } from '@/components/ui/Card';
+import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -94,54 +95,75 @@ export default function ArchiveScreen() {
             onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
-            <Text style={[styles.icon, { color: palette.text }]}>←</Text>
+            <Icon name="back" color={palette.text} />
           </Pressable>
           <Overline>Arşiv</Overline>
           {/* Sağda boş kutu: overline ortada kalsın. */}
           <View style={styles.iconButton} />
         </View>
 
-        {history.isLoading && <ActivityIndicator color={palette.textMuted} />}
+        {history.isLoading && (
+          <View style={styles.state}>
+            <ActivityIndicator color={palette.textMuted} />
+            {/* Göstergenin yanına metin: tek başına dönen bir daire ekran
+                okuyucuya donmuş bir sayfa gibi geliyor. */}
+            <Text style={[type.small, { color: palette.textMuted }]}>arşiv yükleniyor</Text>
+          </View>
+        )}
+        {history.isError && (
+          <Text style={[type.body, { color: palette.danger }]}>
+            Arşiv yüklenemedi. Bağlantını kontrol edip tekrar dene.
+          </Text>
+        )}
+        {/* Boş durum SEBEBİ ve SIRADAKİ EYLEMİ yazıyor, "veri yok" demiyor. */}
         {history.data?.length === 0 && (
-          <Text style={[type.body, { color: palette.textMuted }]}>Henüz üretim yok.</Text>
+          <Text style={[type.body, { color: palette.textMuted }]}>
+            Henüz üretim yok. Ana ekranda nasıl bir şey dinlemek istediğini yaz, ilk listen buraya
+            düşecek.
+          </Text>
         )}
         {deleteError !== null && (
           <Text style={[type.small, { color: palette.danger }]}>{deleteError}</Text>
         )}
 
-        {history.data?.map((gen) => (
-          <Card key={gen.id} style={styles.card}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push(`/result/${gen.id}`)}
-              style={styles.cardBody}
-            >
-              <View
-                style={[
-                  styles.swatch,
-                  { backgroundColor: palette.swatch[swatchIndexFor(gen.id, SWATCH_COUNT)] },
-                ]}
-              />
-              <View style={styles.cardText}>
-                <Text numberOfLines={2} style={[type.body, { color: palette.text }]}>
-                  {gen.prompt}
-                </Text>
-                <Text style={[type.small, { color: palette.textFaint }]}>
-                  {`${gen.playlist?.items.length ?? 0} şarkı · ${relativeTime(gen.created_at)}`}
-                </Text>
-              </View>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Playlist'i sil"
-              disabled={removeGeneration.isPending}
-              onPress={() => confirmDelete(() => removeGeneration.mutate(gen.id))}
-              style={styles.deleteButton}
-            >
-              <Text style={[type.small, { color: palette.danger }]}>Sil</Text>
-            </Pressable>
-          </Card>
-        ))}
+        {/* Liste kendi kabında: kartlar arası boşluk (sm), başlıkla liste arası
+            boşluktan (lg) daha küçük. Tek bir gap değeri sayfayı düz bir şerit
+            gibi okutuyordu (`DESIGN.md` §1, RİTİM 2). */}
+        <View style={styles.list}>
+          {history.data?.map((gen) => (
+            <Card key={gen.id} style={styles.card}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push(`/result/${gen.id}`)}
+                style={styles.cardBody}
+              >
+                <View
+                  style={[
+                    styles.swatch,
+                    { backgroundColor: palette.swatch[swatchIndexFor(gen.id, SWATCH_COUNT)] },
+                  ]}
+                />
+                <View style={styles.cardText}>
+                  <Text numberOfLines={2} style={[type.body, { color: palette.text }]}>
+                    {gen.prompt}
+                  </Text>
+                  <Text style={[type.small, { color: palette.textFaint }]}>
+                    {`${gen.playlist?.items.length ?? 0} şarkı · ${relativeTime(gen.created_at)}`}
+                  </Text>
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Playlist'i sil"
+                disabled={removeGeneration.isPending}
+                onPress={() => confirmDelete(() => removeGeneration.mutate(gen.id))}
+                style={styles.deleteButton}
+              >
+                <Text style={[type.small, { color: palette.danger }]}>sil</Text>
+              </Pressable>
+            </Card>
+          ))}
+        </View>
       </ScrollView>
     </View>
   );
@@ -155,14 +177,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xl,
     paddingTop: space.sm,
     paddingBottom: space.xxl,
-    gap: space.md,
+    gap: space.lg,
   },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
-  icon: { fontSize: 22, lineHeight: 26 },
+  iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  state: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  list: { gap: space.sm },
   card: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md },
   cardBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
   cardText: { flex: 1, gap: space.xs },
-  swatch: { width: SWATCH_SIZE, height: SWATCH_SIZE, borderRadius: radius.md },
-  deleteButton: { paddingHorizontal: space.sm, paddingVertical: space.sm },
+  swatch: { width: SWATCH_SIZE, height: SWATCH_SIZE, borderRadius: radius.xs },
+  // 44pt: yıkıcı bir eylemin dokunma hedefi parmak için yeterli olmalı (R-03).
+  deleteButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.sm,
+  },
 });
