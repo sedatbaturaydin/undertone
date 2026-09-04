@@ -17,6 +17,7 @@ import { GeneratingScreen } from '@/components/GeneratingScreen';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
+import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -40,6 +41,9 @@ const SUGGESTIONS = [
 ];
 
 const PLACEHOLDER = 'Bugün nasıl bir şey dinlemek istiyorsun?\nBirkaç kelime yeter.';
+
+/** `Icon`in varsayılanıyla aynı; durum rozetinin çapası bu kutu (bkz. `iconBox`). */
+const ICON_SIZE = 20;
 
 function appendSuggestion(current: string, suggestion: string): string {
   const trimmed = current.trim();
@@ -143,19 +147,25 @@ export default function HomeScreen() {
                 söylüyor -- ekran okuyucu için tek bilgi kaynağı o. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Ayarlar — Spotify ${statusLabel(status)}`}
+              accessibilityLabel={`Ayarlar (Spotify ${statusLabel(status)})`}
               onPress={() => router.push('/settings/integrations')}
               hitSlop={8}
               style={styles.iconButton}
             >
-              <Text style={[styles.gear, { color: palette.textMuted }]}>⚙</Text>
-              <View
-                style={[styles.badge, { backgroundColor: dotColor, borderColor: palette.bg }]}
-              />
+              {/* Rozet İKONUN kutusuna göre konumlanıyor, 44pt'lik dokunma
+                  kutusuna göre değil: dokunma hedefi büyütüldüğünde (2026-09-04)
+                  nokta ikondan kopup köşede yüzen bir leke gibi görünmüştü. */}
+              <View style={styles.iconBox}>
+                <Icon name="settings" color={palette.textMuted} />
+                <View
+                  style={[styles.badge, { backgroundColor: dotColor, borderColor: palette.bg }]}
+                />
+              </View>
             </Pressable>
-            {/* Arşiv de ikon: iki metin bağlantısı yerine iki ikon, başlık satırını
-                sakinleştiriyor. Glif emoji DEĞİL (▤, Geometric Shapes) -- renkli bir
-                emoji bu tipografik dilin içinde yabancı durur ve tema rengini almaz. */}
+            {/* Arşiv ve rapor da ikon: metin bağlantıları başlık satırını
+                kalabalıklaştırıyordu. İkisi de METİN GLİFİ DEĞİL artık, kendi
+                çizdiğimiz SVG (`DESIGN.md` §6): arşiv = üst üste kılıflar,
+                rapor = bir dilimi dolu disk. */}
             <Pressable
               accessibilityRole="link"
               accessibilityLabel="Arşiv"
@@ -163,11 +173,8 @@ export default function HomeScreen() {
               hitSlop={8}
               style={styles.iconButton}
             >
-              <Text style={[styles.shelf, { color: palette.textMuted }]}>▤</Text>
+              <Icon name="archive" color={palette.textMuted} />
             </Pressable>
-            {/* Rapor: üçüncü ikon, aynı gerekçe. Glif yine emoji DEĞİL (◷,
-                Geometric Shapes) -- renkli bir emoji bu tipografik dilde
-                yabancı durur ve tema rengini almaz. */}
             <Pressable
               accessibilityRole="link"
               accessibilityLabel="Dinleme raporu"
@@ -175,18 +182,19 @@ export default function HomeScreen() {
               hitSlop={8}
               style={styles.iconButton}
             >
-              <Text style={[styles.shelf, { color: palette.textMuted }]}>◷</Text>
+              <Icon name="report" color={palette.textMuted} />
             </Pressable>
           </View>
         </View>
 
-        <Text style={[type.display, styles.heading, { color: palette.text }]}>
-          ne hissediyorsun?
-        </Text>
-
-        {credits.data ? (
-          <Overline tone="muted">{`${credits.data.total} kredi`}</Overline>
-        ) : null}
+        {/* Başlık bloğu: bakiye satırı başlığa AİT, o yüzden aralarındaki boşluk
+            bölümler arası boşluktan küçük (`DESIGN.md` §1, RİTİM 2). */}
+        <View style={styles.headingBlock}>
+          <Text style={[type.display, { color: palette.text }]}>ne hissediyorsun?</Text>
+          {credits.data ? (
+            <Overline tone="muted">{`${credits.data.total} kredi`}</Overline>
+          ) : null}
+        </View>
 
         {/* Odak KARTIN kenarında gösteriliyor. Tarayıcı `TextInput`i <textarea>
             olarak çiziyor ve kendi odak halkasını basıyor; o halka temanın
@@ -206,11 +214,10 @@ export default function HomeScreen() {
         </Card>
 
         <View style={styles.chips}>
-          {SUGGESTIONS.map((suggestion, index) => (
+          {SUGGESTIONS.map((suggestion) => (
             <Chip
               key={suggestion}
               label={suggestion}
-              index={index}
               onPress={() => setPrompt((current) => appendSuggestion(current, suggestion))}
             />
           ))}
@@ -219,7 +226,7 @@ export default function HomeScreen() {
         {create.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
             {creditsErrorDetail
-              ? `Kredin bitti — ${nextRefreshLabel(creditsErrorDetail.next_refresh_at) ?? 'yenileme tarihinde'} yenilenecek`
+              ? `Kredin bitti. ${nextRefreshLabel(creditsErrorDetail.next_refresh_at) ?? 'Yenileme tarihinde'} yenilenecek.`
               : `Üretim başarısız: ${String(create.error)}`}
           </Text>
         )}
@@ -236,7 +243,7 @@ export default function HomeScreen() {
           />
           {outOfCredits && refreshLabel ? (
             <Text style={[type.small, { color: palette.textMuted }]}>
-              {`Kredin bitti — ${refreshLabel} tarihinde 10 kredi yenilenecek`}
+              {`Kredin bitti. ${refreshLabel} tarihinde 10 kredi yenilenecek.`}
             </Text>
           ) : (
             <Text style={[type.micro, styles.note, { color: palette.textFaint }]}>
@@ -260,24 +267,39 @@ const styles = StyleSheet.create({
   },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   topRight: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
-  heading: { marginTop: space.xl },
-  // `outlineWidth: 0` yalnızca web'de anlamlı (RN Web <textarea> çiziyor ve
-  // tarayıcı kendi odak halkasını basıyor); native'de yok sayılıyor, bu yüzden
-  // Platform dallanmasına gerek yok. `outlineStyle: 'none'` RN tiplerinde yok.
-  input: { minHeight: 96, textAlignVertical: 'top', outlineWidth: 0 },
+  headingBlock: { marginTop: space.xxl, gap: space.sm },
+  // Tarayıcının odak halkası kapatılıyor; yerine KARTIN kenarı koyulaşıyor
+  // (yukarıdaki `focused`), yani klavyeyle gezen kör kalmıyor (R-32).
+  //
+  // `outlineWidth: 0` TEK BAŞINA YETMİYORDU: Chrome'un `outline-style: auto`
+  // halkası genişlikten bağımsız çiziliyor ve beyaz kartın içinde keskin köşeli
+  // bir dikdörtgen olarak görünüyordu (2026-09-04'te tarayıcıda ölçüldü).
+  // `outlineStyle` RN tiplerinde var ama YALNIZCA 'solid' | 'dotted' | 'dashed'
+  // kabul ediyor, 'none' yok. Halkayı kapatmanın tipli yolu bu yüzden RENK:
+  // saydam bir halka çizilir, yani hiçbir şey görünmez.
+  input: {
+    minHeight: 96,
+    textAlignVertical: 'top',
+    outlineWidth: 0,
+    outlineColor: 'transparent',
+  },
   brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  iconButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
-  gear: { fontSize: 19, lineHeight: 23 },
-  shelf: { fontSize: 18, lineHeight: 23 },
+  // 44pt: WCAG/HIG asgari dokunma hedefi. `hitSlop` native'de bunu zaten
+  // büyütüyordu ama web'de güvenilir değil ve ikon 20pt olduğu için kutuyu
+  // büyütmek görünümü değiştirmiyor (R-03).
+  iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   // Rozet ikonun sağ üstünde; zemin renginde ince bir halka onu dişli
   // çizgilerinden ayırıyor.
+  // İkonun kendi ölçüsü; rozetin çapası bu kutu.
+  iconBox: { width: ICON_SIZE, height: ICON_SIZE, alignItems: 'center', justifyContent: 'center' },
   badge: {
     position: 'absolute',
-    top: 3,
-    right: 1,
+    top: -2,
+    right: -3,
     width: 8,
     height: 8,
     borderRadius: 4,
+    // Zemin renginde ince bir halka noktayı ikonun çizgilerinden ayırıyor.
     borderWidth: 1.5,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },

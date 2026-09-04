@@ -35,6 +35,10 @@ export default function LoginScreen() {
 
   const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn');
   const [serverError, setServerError] = useState<string | null>(null);
+  // Odaklanmış alanın adı. Tarayıcının kendi halkası kapatıldığı için (aşağıda,
+  // `outlineColor`) yerine TEMAYA ait bir gösterge gerekiyor: klavyeyle gezen
+  // kullanıcı nerede olduğunu görmeli (R-32).
+  const [focused, setFocused] = useState<keyof FormValues | null>(null);
 
   const {
     control,
@@ -59,10 +63,20 @@ export default function LoginScreen() {
     }
   };
 
-  const inputStyle = [
+  const inputStyle = (field: keyof FormValues) => [
     type.bodyL,
     styles.input,
-    { color: palette.text, borderColor: palette.border, backgroundColor: palette.surface },
+    {
+      color: palette.text,
+      // `borderStrong`, `border` DEĞİL: bir girdi alanının kenarı o alanın nerede
+      // olduğunu söyleyen tek şey, yani zemine karşı 3:1 tutmak zorunda
+      // (WCAG 1.4.11). Kart ayırıcısı tonu bunun için fazla soluk.
+      // Odakta `text`: aynı kenar koyulaşıyor. Kalınlık DEĞİŞMİYOR (1 kalıyor):
+      // 1px'lik bir kalınlaşma içeriği bir piksel kaydırıyor ve odak göstergesi
+      // sayfayı zıplatmamalı. Renk değişimi tek başına 4,5 kat kontrast atlıyor.
+      borderColor: focused === field ? palette.text : palette.borderStrong,
+      backgroundColor: palette.surface,
+    },
   ];
 
   return (
@@ -92,7 +106,8 @@ export default function LoginScreen() {
           }}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
-              style={inputStyle}
+              style={inputStyle('email')}
+              onFocus={() => setFocused('email')}
               placeholder="E-posta"
               placeholderTextColor={palette.textFaint}
               autoCapitalize="none"
@@ -100,7 +115,10 @@ export default function LoginScreen() {
               keyboardType="email-address"
               value={value}
               onChangeText={onChange}
-              onBlur={onBlur}
+              onBlur={() => {
+                setFocused(null);
+                onBlur();
+              }}
             />
           )}
         />
@@ -117,7 +135,8 @@ export default function LoginScreen() {
           }}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
-              style={inputStyle}
+              style={inputStyle('password')}
+              onFocus={() => setFocused('password')}
               placeholder="Şifre"
               placeholderTextColor={palette.textFaint}
               autoCapitalize="none"
@@ -125,7 +144,10 @@ export default function LoginScreen() {
               secureTextEntry
               value={value}
               onChangeText={onChange}
-              onBlur={onBlur}
+              onBlur={() => {
+                setFocused(null);
+                onBlur();
+              }}
             />
           )}
         />
@@ -165,7 +187,13 @@ const styles = StyleSheet.create({
   centered: { textAlign: 'center' },
   mascot: { alignItems: 'center' },
   subtitle: { textAlign: 'center', marginBottom: space.md },
+  // Tarayıcının odak halkası kapalı; yerine kenar koyulaşıyor (bkz. `inputStyle`).
+  // `outlineWidth: 0` tek başına yetmiyor: Chrome'un `auto` halkası genişlikten
+  // bağımsız çiziliyor (2026-09-04'te tarayıcıda ölçüldü). `outlineStyle: 'none'`
+  // RN tiplerinde yok, o yüzden halka saydam renkle kapatılıyor.
   input: {
+    outlineWidth: 0,
+    outlineColor: 'transparent',
     borderWidth: 1,
     borderRadius: radius.md,
     padding: space.lg,

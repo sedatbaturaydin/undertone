@@ -35,10 +35,13 @@ export function Badge({ label, tone = 'warn' }: { label: string; tone?: BadgeTon
 }
 
 const styles = StyleSheet.create({
+  // `sm` yarıçap, pill DEĞİL (`DESIGN.md` §3): pill "buna basılır" demek ve rozet
+  // basılabilir değil. Rozeti balona çevirmek de onu metin boyutunda bir nesne
+  // olmaktan çıkarıyordu.
   pill: {
     alignSelf: 'flex-start',
     paddingVertical: space.xs + 2,
     paddingHorizontal: space.md,
-    borderRadius: radius.pill,
+    borderRadius: radius.sm,
   },
 });

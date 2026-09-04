@@ -40,6 +40,17 @@ Salt boya işi değil, üç sebeple:
 
 ## 3. Tema katmanı
 
+> ### ⚠️ §3 GEÇERSİZ (2026-09-04)
+>
+> Palet, yarıçap ve gradyan kararları `2026-09-04-arayuz-pastel-design.md` ile
+> değişti: iki çekirdek renk + bir vurgu (lila, elma yeşili, kil), renk kâğıdın
+> kendisinde, yarıçap bir hiyerarşi aracı, koyu temada yüzeyler opak, metin
+> tonları en kötü zemine karşı AA geçiyor. Aşağıdaki §3.2 tablosu ve §3.3
+> yıkama tanımı **tarihsel kayıt**; güncel değerler `theme/tokens.ts`te ve
+> yönü `DESIGN.md`de. §3.1'in değişmezi (bileşenler hex görmez) ve §3.4
+> tipografisi geçerliliğini koruyor.
+
+
 ### 3.1 Yapı
 
 ```

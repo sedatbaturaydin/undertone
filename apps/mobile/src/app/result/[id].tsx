@@ -30,6 +30,7 @@ import { useGradientOrigin } from '@/components/Gradient';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Icon } from '@/components/ui/Icon';
 import { TrackRow } from '@/components/ui/TrackRow';
 import { api, ApiError, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -253,6 +254,11 @@ export default function ResultScreen() {
     return (
       <View style={[styles.center, { backgroundColor: palette.bg }]}>
         <ActivityIndicator color={palette.textMuted} />
+        {/* Göstergenin yanına NE yüklendiği: tek başına dönen bir daire ekran
+            okuyucuya donmuş bir sayfa gibi geliyor. */}
+        <Text style={[type.small, styles.centered, { color: palette.textMuted }]}>
+          playlist yükleniyor
+        </Text>
       </View>
     );
   }
@@ -261,7 +267,12 @@ export default function ResultScreen() {
     return (
       <View style={[styles.center, { backgroundColor: palette.bg }]}>
         <Text style={[type.body, styles.centered, { color: palette.danger }]}>
-          {`Playlist yüklenemedi: ${String(error ?? 'bilinmiyor')}`}
+          Playlist yüklenemedi. Bağlantını kontrol edip tekrar dene.
+        </Text>
+        {/* Teknik ayrıntı ayrı satırda ve sessiz: kullanıcıya sıradaki eylemi
+            söyleyen cümle önce gelmeli, hata metni onu bastırmamalı. */}
+        <Text style={[type.micro, styles.centered, { color: palette.textFaint }]}>
+          {String(error ?? 'sebep bilinmiyor')}
         </Text>
       </View>
     );
@@ -302,7 +313,7 @@ export default function ResultScreen() {
             onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
-            <Text style={[styles.icon, { color: palette.text }]}>←</Text>
+            <Icon name="back" color={palette.text} />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -311,7 +322,7 @@ export default function ResultScreen() {
             onPress={() => setMenuOpen((open) => !open)}
             style={styles.iconButton}
           >
-            <Text style={[styles.icon, { color: palette.text }]}>⋯</Text>
+            <Icon name="more" color={palette.text} />
           </Pressable>
         </View>
 
@@ -335,16 +346,17 @@ export default function ResultScreen() {
           <Text style={[type.small, { color: palette.danger }]}>Silinemedi, tekrar dene.</Text>
         )}
 
-        <Text style={[type.titleBold, { color: palette.text }]}>{playlist.title}</Text>
-        <Text style={[type.small, { color: palette.textMuted }]}>{meta}</Text>
+        {/* Başlık bloğu: başlık, meta ve rozetler BİRLİKTE. Eskiden hepsi
+            container'ın tek `gap`iyle ayrılmış kardeşlerdi ve sayfa aynı ağırlıkta
+            sekiz satır gibi okunuyordu (`DESIGN.md` §1, RİTİM 2). */}
+        <View style={styles.headerBlock}>
+          <Text style={[type.titleBold, { color: palette.text }]}>{playlist.title}</Text>
+          <Text style={[type.small, { color: palette.textMuted }]}>{meta}</Text>
 
-        {data.is_stub && (
-          <Badge label={"Taslak sonuç — gerçek öneri motoru Faz 5'te."} />
-        )}
+          {data.is_stub && <Badge label={"Taslak sonuç: gerçek öneri motoru Faz 5'te."} />}
 
-        {data.retry_variant && (
-          <Badge tone="quiet" label={RETRY_BADGE[data.retry_variant]} />
-        )}
+          {data.retry_variant && <Badge tone="quiet" label={RETRY_BADGE[data.retry_variant]} />}
+        </View>
 
         <View style={styles.actions}>
           <Button
@@ -389,14 +401,26 @@ export default function ResultScreen() {
                 playlistFeedback.mutate({ value });
               }}
             >
-              <Text
+              {/* Seçili hâl RENKLE ANLATILMIYOR: seçili düğmenin zemini doluyor
+                  (ve kalp içi doluyor). Yalnızca ton farkı, rengi ayırt
+                  edemeyen kullanıcı için sinyal değil; `accessibilityState`
+                  ekran okuyucuya zaten söylüyor. */}
+              <View
                 style={[
-                  styles.verdictIcon,
-                  { color: verdict === value ? palette.text : palette.textFaint },
+                  styles.verdictButton,
+                  verdict === value && {
+                    backgroundColor: palette.chipBg,
+                    borderColor: palette.borderStrong,
+                  },
                 ]}
               >
-                {value === 'up' ? '♥' : '✕'}
-              </Text>
+                <Icon
+                  name={value === 'up' ? 'heart' : 'cross'}
+                  size={19}
+                  filled={verdict === value}
+                  color={verdict === value ? palette.text : palette.textFaint}
+                />
+              </View>
             </Pressable>
           ))}
           {/* Seçilen sebep yalnızca GÖSTERİLİYOR (parça menüsüyle aynı karar).
@@ -432,7 +456,7 @@ export default function ResultScreen() {
         {regenerate.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
             {regenerateCreditsError
-              ? `Kredin bitti — ${nextRefreshLabel(regenerateCreditsError.next_refresh_at) ?? 'yenileme tarihinde'} yenilenecek`
+              ? `Kredin bitti. ${nextRefreshLabel(regenerateCreditsError.next_refresh_at) ?? 'Yenileme tarihinde'} yenilenecek.`
               : `Yeniden üretilemedi: ${String(regenerate.error)}`}
           </Text>
         )}
@@ -442,6 +466,11 @@ export default function ResultScreen() {
         ) : (
           <Badge tone="quiet" label={'Spotify’da bir kopyası var'} />
         )}
+
+        {/* İnce çizgi: yukarısı ekranın kontrolleri, aşağısı İÇERİK. Bölümler
+            arası tek bir `gap` yerine gerçek bir ayırıcı, sayfanın ritmini
+            kuran şey (`DESIGN.md` §1). */}
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
         <View style={styles.list}>
           {playlist.items.map((item) => (
@@ -506,7 +535,13 @@ export default function ResultScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: space.xl },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: space.xl,
+    gap: space.md,
+  },
   centered: { textAlign: 'center' },
   container: {
     paddingHorizontal: space.xl,
@@ -515,12 +550,23 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  iconButton: { minWidth: 40, minHeight: 40, justifyContent: 'center' },
-  icon: { fontSize: 22, lineHeight: 26 },
+  iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   menu: { padding: space.md, borderRadius: radius.md, alignSelf: 'flex-end' },
-  actions: { flexDirection: 'row', gap: space.md, marginTop: space.sm },
+  headerBlock: { gap: space.sm, marginTop: space.sm },
+  actions: { flexDirection: 'row', gap: space.md, marginTop: space.lg },
   action: { flex: 1 },
-  list: { marginTop: space.md },
-  verdict: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  verdictIcon: { fontSize: 20, lineHeight: 24 },
+  divider: { height: 1, marginTop: space.xl },
+  list: { marginTop: space.sm },
+  verdict: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.md },
+  // 44pt kare: seçili hâlde zemini dolan bir düğme, satır içi bir glif değil.
+  // 44, asgari dokunma hedefi (R-03); `hitSlop` web'de güvenilir değil.
+  verdictButton: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

@@ -1,32 +1,36 @@
 /**
- * Öneri chip'i (spec: arayuz-yenileme §5, §4.1).
+ * Öneri chip'i (spec: arayuz-yenileme §5, §4.1; yön: `DESIGN.md` §2).
  *
- * `index` paletten pastel seçer — sıra bilinçli: aynı ekranda yan yana duran
- * chip'ler farklı renk alsın diye çağıran sırayı veriyor, ada göre hash DEĞİL.
+ * **TEK TON.** Eskiden her chip `chipBg[n]`'den farklı bir pastel alıyordu.
+ * Renk bu uygulamada kimlik anlatıyor (sanatçı karesi), chip'ler ise bir kimlik
+ * taşımıyor: o yüzden farklı renkler bilgi değil gürültüydü ve aktif paleti altı
+ * hue'ya çıkarıyordu. Chip'i chip yapan şey rengi değil, pill şekli ve boyutu.
  */
 
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
-import { CHIP_COUNT, radius, space } from '@/theme/tokens';
+import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
 interface ChipProps {
   label: string;
-  index: number;
   onPress: () => void;
 }
 
-export function Chip({ label, index, onPress }: ChipProps) {
+export function Chip({ label, onPress }: ChipProps) {
   const { palette } = useTheme();
-  const background = palette.chipBg[index % CHIP_COUNT];
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${label} ifadesini isteğe ekle`}
       onPress={onPress}
-      style={[styles.chip, { backgroundColor: background }]}
+      style={({ pressed }) => [
+        styles.chip,
+        { backgroundColor: palette.chipBg },
+        pressed && styles.pressed,
+      ]}
     >
       <Text style={[type.small, { color: palette.chipText }]}>{label}</Text>
     </Pressable>
@@ -35,8 +39,12 @@ export function Chip({ label, index, onPress }: ChipProps) {
 
 const styles = StyleSheet.create({
   chip: {
+    // 36pt: pill şekli korunuyor ama dokunma hedefi parmak için yeterli.
+    minHeight: 36,
+    justifyContent: 'center',
     paddingVertical: space.sm,
-    paddingHorizontal: space.md,
+    paddingHorizontal: space.md + 2,
     borderRadius: radius.pill,
   },
+  pressed: { opacity: 0.75 },
 });
