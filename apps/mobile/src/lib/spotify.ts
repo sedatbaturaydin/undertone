@@ -1,6 +1,10 @@
 import * as AuthSession from 'expo-auth-session';
 
 import { api } from './api';
+// Modül düzeyi `t`: bu dosya bir bileşen değil, aktif dili `i18n` tekilinden
+// okuyor. Bu iki metin bir `Error`ın içinde yaşıyor ve kullanıcıya ancak
+// gösterildiği anda çevrilmiş hâliyle geliyor.
+import { t } from './i18n';
 import type { SpotifyStatus } from './types';
 
 // Backend allowlist'iyle birebir eşleşmeli (apps/api/.env SPOTIFY_REDIRECT_URIS).
@@ -10,7 +14,7 @@ const CALLBACK_PATH = 'spotify-callback';
 /** Kullanıcı Spotify onay ekranını kapattığında atılır; hata olarak gösterilmemeli. */
 export class SpotifyCancelledError extends Error {
   constructor() {
-    super('Spotify bağlantısı iptal edildi');
+    super(t('spotify.cancelled'));
   }
 }
 
@@ -43,7 +47,7 @@ export async function connectSpotify(): Promise<SpotifyStatus> {
     throw new SpotifyCancelledError();
   }
   if (!request.codeVerifier) {
-    throw new Error('PKCE verifier üretilemedi');
+    throw new Error(t('spotify.verifierFailed'));
   }
 
   const status = await api.spotifyCallback({

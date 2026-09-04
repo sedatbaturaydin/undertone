@@ -19,7 +19,7 @@ import type {
 
 export type Slide =
   | { kind: 'phrases'; phrases: ReportPhrase[] }
-  | { kind: 'tags'; key: 'genre' | 'mood'; title: string; tags: ReportTag[] }
+  | { kind: 'tags'; key: 'genre' | 'mood'; tags: ReportTag[] }
   | { kind: 'artists'; artists: ReportArtist[] }
   | { kind: 'tracks'; tracks: ReportTrack[] }
   | {
@@ -95,10 +95,12 @@ export function buildSlides(report: ListeningReport | undefined): Slide[] {
     slides.push({ kind: 'phrases', phrases: report.phrases });
   }
   if (facts.genre_tags.length) {
-    slides.push({ kind: 'tags', key: 'genre', title: 'Bu dönemde çok', tags: facts.genre_tags });
+    // Başlık metni BURADA DEĞİL: `key` hangi slayt olduğunu zaten söylüyor ve
+    // bu dosya saf veri, dil bilmiyor (çeviriyi `SlideBody` yapıyor).
+    slides.push({ kind: 'tags', key: 'genre', tags: facts.genre_tags });
   }
   if (facts.mood_tags.length) {
-    slides.push({ kind: 'tags', key: 'mood', title: 'Ruh hâli', tags: facts.mood_tags });
+    slides.push({ kind: 'tags', key: 'mood', tags: facts.mood_tags });
   }
   if (facts.top_artists.length) {
     slides.push({ kind: 'artists', artists: facts.top_artists });

@@ -13,7 +13,8 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useGradientOrigin } from '@/components/Gradient';
 import { Mascot } from '@/components/Mascot';
 import { Button } from '@/components/ui/Button';
-import { translateAuthError, useAuth } from '@/lib/auth';
+import { authErrorKey, useAuth } from '@/lib/auth';
+import { useT, type TxKey } from '@/lib/i18n';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -33,8 +34,11 @@ export default function LoginScreen() {
   const signUp = useAuth((s) => s.signUp);
   const { palette } = useTheme();
 
+  const { t } = useT();
   const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn');
-  const [serverError, setServerError] = useState<string | null>(null);
+  // Metin değil ANAHTAR tutuluyor: çeviri render sırasında yapılıyor, yani
+  // kullanıcı bu arada dili değiştirirse hata bayat dilde kalmıyor.
+  const [serverError, setServerError] = useState<TxKey | null>(null);
   // Odaklanmış alanın adı. Tarayıcının kendi halkası kapatıldığı için (aşağıda,
   // `outlineColor`) yerine TEMAYA ait bir gösterge gerekiyor: klavyeyle gezen
   // kullanıcı nerede olduğunu görmeli (R-32).
@@ -59,7 +63,7 @@ export default function LoginScreen() {
         await signUp(email.trim(), password);
       }
     } catch (error) {
-      setServerError(translateAuthError(error));
+      setServerError(authErrorKey(error));
     }
   };
 
@@ -88,12 +92,12 @@ export default function LoginScreen() {
         </View>
         <Text style={[type.display, styles.centered, { color: palette.text }]}>undertone</Text>
         <Text style={[type.body, styles.subtitle, { color: palette.textMuted }]}>
-          Dinlediklerini ve o anki ruh hâlini birleştiren kişisel playlistler.
+          {t('login.subtitle')}
         </Text>
 
         {!isSupabaseConfigured && (
           <Text style={[type.small, styles.centered, { color: palette.danger }]}>
-            Supabase yapılandırılmamış. apps/mobile/.env dosyasını oluştur.
+            {t('login.supabaseMissing')}
           </Text>
         )}
 
@@ -101,14 +105,14 @@ export default function LoginScreen() {
           control={control}
           name="email"
           rules={{
-            required: 'E-posta gerekli',
-            pattern: { value: EMAIL_PATTERN, message: 'Geçerli bir e-posta gir' },
+            required: t('login.emailRequired'),
+            pattern: { value: EMAIL_PATTERN, message: t('login.emailInvalid') },
           }}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
               style={inputStyle('email')}
               onFocus={() => setFocused('email')}
-              placeholder="E-posta"
+              placeholder={t('login.email')}
               placeholderTextColor={palette.textFaint}
               autoCapitalize="none"
               autoComplete="email"
@@ -130,14 +134,14 @@ export default function LoginScreen() {
           control={control}
           name="password"
           rules={{
-            required: 'Şifre gerekli',
-            minLength: { value: 8, message: 'Şifre en az 8 karakter olmalı' },
+            required: t('login.passwordRequired'),
+            minLength: { value: 8, message: t('login.passwordShort') },
           }}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
               style={inputStyle('password')}
               onFocus={() => setFocused('password')}
-              placeholder="Şifre"
+              placeholder={t('login.password')}
               placeholderTextColor={palette.textFaint}
               autoCapitalize="none"
               autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
@@ -157,12 +161,12 @@ export default function LoginScreen() {
 
         {serverError !== null && (
           <Text style={[type.small, styles.centered, { color: palette.danger }]}>
-            {serverError}
+            {t(serverError)}
           </Text>
         )}
 
         <Button
-          label={mode === 'signIn' ? 'giriş yap' : 'hesap oluştur'}
+          label={mode === 'signIn' ? t('login.signIn') : t('login.signUp')}
           loading={isSubmitting}
           onPress={handleSubmit(onSubmit)}
           style={styles.submit}
@@ -170,7 +174,7 @@ export default function LoginScreen() {
 
         <Button
           variant="outline"
-          label={mode === 'signIn' ? 'hesabın yok mu? kayıt ol' : 'hesabın var mı? giriş yap'}
+          label={mode === 'signIn' ? t('login.toSignUp') : t('login.toSignIn')}
           onPress={() => {
             setServerError(null);
             setMode(mode === 'signIn' ? 'signUp' : 'signIn');

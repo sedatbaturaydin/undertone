@@ -9,6 +9,7 @@
 
 import { Pressable, StyleSheet, Text } from 'react-native';
 
+import { useT } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -20,11 +21,12 @@ interface ChipProps {
 
 export function Chip({ label, onPress }: ChipProps) {
   const { palette } = useTheme();
+  const { t } = useT();
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${label} ifadesini isteğe ekle`}
+      accessibilityLabel={t('a11y.suggestionChip', { phrase: label })}
       onPress={onPress}
       style={({ pressed }) => [
         styles.chip,

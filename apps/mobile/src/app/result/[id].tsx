@@ -34,8 +34,9 @@ import { Icon } from '@/components/ui/Icon';
 import { TrackRow } from '@/components/ui/TrackRow';
 import { api, ApiError, insufficientCredits } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { PLAYLIST_REASONS, REASON_LABEL } from '@/lib/feedback';
-import { nextRefreshLabel, totalDuration } from '@/lib/format';
+import { PLAYLIST_REASONS, REASON_LABEL_KEY } from '@/lib/feedback';
+import { useT, type TFunction, type TxKey } from '@/lib/i18n';
+import { useLabels } from '@/lib/labels';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import type {
@@ -53,20 +54,22 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
-// archive.tsx'tekiyle aynı metin ve akış; route dosyaları arası import
-// expo-router'da kirli bir desen olduğu için kopya bilinçli.
-const DELETE_CONFIRM_MESSAGE =
-  "Bu playlist uygulamadan silinecek. Spotify'a aktardıysan oradaki kopyası durur.";
-
-function confirmDelete(onConfirm: () => void) {
+/**
+ * Silme onayı. Metinler PARAMETRE: `archive.tsx` aynı akışı taşıyor ve iki
+ * dosyanın aynı sözlük anahtarlarını kullanması, metni iki yerde tutmaktan
+ * daha az kırılgan (route dosyaları arası import expo-router'da kirli bir desen,
+ * o yüzden fonksiyonun kendisi hâlâ kopya).
+ */
+function confirmDelete(t: TFunction, onConfirm: () => void) {
+  const body = t('result.deleteConfirmBody');
   if (Platform.OS === 'web') {
     // RN Web'de Alert.alert butonları desteklemiyor; window.confirm tek seçenek.
-    if (window.confirm(DELETE_CONFIRM_MESSAGE)) onConfirm();
+    if (window.confirm(body)) onConfirm();
     return;
   }
-  Alert.alert('Playlist silinsin mi?', DELETE_CONFIRM_MESSAGE, [
-    { text: 'Vazgeç', style: 'cancel' },
-    { text: 'Sil', style: 'destructive', onPress: onConfirm },
+  Alert.alert(t('result.deleteConfirmTitle'), body, [
+    { text: t('common.cancel'), style: 'cancel' },
+    { text: t('result.deleteConfirmYes'), style: 'destructive', onPress: onConfirm },
   ]);
 }
 
@@ -75,22 +78,22 @@ function confirmDelete(onConfirm: () => void) {
  * kaynak silinince `retry_of` null'a düşer ama liste hâlâ bir yeniden üretimdir
  * ve rozetin kaybolması kullanıcıya listeyi neden aldığını unutturur.
  */
-const RETRY_BADGE: Record<RetryVariant, string> = {
-  familiar: 'daha tanıdık olarak yeniden üretildi',
-  discovery: 'daha keşif odaklı olarak yeniden üretildi',
-  energetic: 'daha enerjik olarak yeniden üretildi',
-  darker: 'daha karanlık olarak yeniden üretildi',
+const RETRY_BADGE_KEY: Record<RetryVariant, TxKey> = {
+  familiar: 'result.retryBadge.familiar',
+  discovery: 'result.retryBadge.discovery',
+  energetic: 'result.retryBadge.energetic',
+  darker: 'result.retryBadge.darker',
 };
 
-function exportErrorMessage(error: Error): string {
+function exportErrorKey(error: Error): TxKey {
   if (error instanceof ApiError) {
     // 403 kalıcı bir erişim reddi (Spotify uç kısıtı); "tekrar dene" dememek kasıtlı.
-    if (error.status === 403) return 'Spotify bu işleme izin vermiyor. Tekrar denemek işe yaramaz.';
-    if (error.status === 409) return 'Spotify hesabını Ayarlar > Entegrasyonlar’dan bağla.';
-    if (error.status === 422) return 'Bu playlist’teki hiçbir parça Spotify’da bulunamadı.';
-    if (error.status === 502) return 'Spotify şu anda yanıt vermiyor, sonra tekrar dene.';
+    if (error.status === 403) return 'result.exportErrors.forbidden';
+    if (error.status === 409) return 'result.exportErrors.notConnected';
+    if (error.status === 422) return 'result.exportErrors.noMatches';
+    if (error.status === 502) return 'result.exportErrors.unavailable';
   }
-  return 'Aktarma başarısız oldu.';
+  return 'result.exportErrors.generic';
 }
 
 export default function ResultScreen() {
@@ -99,6 +102,8 @@ export default function ResultScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { palette } = useTheme();
+  const { t } = useT();
+  const labels = useLabels();
   const userId = useAuth((s) => s.session?.user?.id ?? null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
@@ -257,7 +262,7 @@ export default function ResultScreen() {
         {/* Göstergenin yanına NE yüklendiği: tek başına dönen bir daire ekran
             okuyucuya donmuş bir sayfa gibi geliyor. */}
         <Text style={[type.small, styles.centered, { color: palette.textMuted }]}>
-          playlist yükleniyor
+          {t('result.loading')}
         </Text>
       </View>
     );
@@ -267,12 +272,12 @@ export default function ResultScreen() {
     return (
       <View style={[styles.center, { backgroundColor: palette.bg }]}>
         <Text style={[type.body, styles.centered, { color: palette.danger }]}>
-          Playlist yüklenemedi. Bağlantını kontrol edip tekrar dene.
+          {t('result.loadFailed')}
         </Text>
         {/* Teknik ayrıntı ayrı satırda ve sessiz: kullanıcıya sıradaki eylemi
             söyleyen cümle önce gelmeli, hata metni onu bastırmamalı. */}
         <Text style={[type.micro, styles.centered, { color: palette.textFaint }]}>
-          {String(error ?? 'sebep bilinmiyor')}
+          {String(error ?? t('common.unknown'))}
         </Text>
       </View>
     );
@@ -296,10 +301,10 @@ export default function ResultScreen() {
 
   const connected = spotify.data?.connected === true;
   const busy = exportMutation.isPending;
-  const total = totalDuration(playlist.items);
+  const total = labels.totalDuration(playlist.items);
   // Süre bilgisi yoksa (eski playlist'ler, duration_ms = null) ORTA PARÇA DÜŞER;
   // "0 dk" yazmak uydurma bir değer olurdu (spec §4.3).
-  const meta = [`${playlist.items.length} şarkı`, total, 'isteğinden üretildi']
+  const meta = [labels.songs(playlist.items.length), total, t('result.fromYourRequest')]
     .filter((part): part is string => part !== null)
     .join(' · ');
 
@@ -309,7 +314,7 @@ export default function ResultScreen() {
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Geri"
+            accessibilityLabel={t('a11y.back')}
             onPress={() => goBackOr(router)}
             style={styles.iconButton}
           >
@@ -317,7 +322,7 @@ export default function ResultScreen() {
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Playlist menüsü"
+            accessibilityLabel={t('a11y.playlistMenu')}
             accessibilityState={{ expanded: menuOpen }}
             onPress={() => setMenuOpen((open) => !open)}
             style={styles.iconButton}
@@ -333,17 +338,17 @@ export default function ResultScreen() {
               disabled={removeMutation.isPending}
               onPress={() => {
                 setMenuOpen(false);
-                confirmDelete(() => removeMutation.mutate());
+                confirmDelete(t, () => removeMutation.mutate());
               }}
             >
               <Text style={[type.body, { color: palette.danger }]}>
-                {removeMutation.isPending ? 'siliniyor…' : "playlist'i sil"}
+                {removeMutation.isPending ? t('result.deleting') : t('result.delete')}
               </Text>
             </Pressable>
           </Card>
         )}
         {removeMutation.isError && (
-          <Text style={[type.small, { color: palette.danger }]}>Silinemedi, tekrar dene.</Text>
+          <Text style={[type.small, { color: palette.danger }]}>{t('result.deleteFailed')}</Text>
         )}
 
         {/* Başlık bloğu: başlık, meta ve rozetler BİRLİKTE. Eskiden hepsi
@@ -353,9 +358,11 @@ export default function ResultScreen() {
           <Text style={[type.titleBold, { color: palette.text }]}>{playlist.title}</Text>
           <Text style={[type.small, { color: palette.textMuted }]}>{meta}</Text>
 
-          {data.is_stub && <Badge label={"Taslak sonuç: gerçek öneri motoru Faz 5'te."} />}
+          {data.is_stub && <Badge label={t('result.stub')} />}
 
-          {data.retry_variant && <Badge tone="quiet" label={RETRY_BADGE[data.retry_variant]} />}
+          {data.retry_variant && (
+            <Badge tone="quiet" label={t(RETRY_BADGE_KEY[data.retry_variant])} />
+          )}
         </View>
 
         <View style={styles.actions}>
@@ -364,19 +371,23 @@ export default function ResultScreen() {
             variant="spotify"
             disabled={!connected || !playlistId}
             loading={busy}
-            label={playlist.provider_playlist_id ? 'Spotify’da güncelle' : 'Spotify’a gönder'}
+            label={
+              playlist.provider_playlist_id
+                ? t('result.updateOnSpotify')
+                : t('result.sendToSpotify')
+            }
             onPress={() => exportMutation.mutate()}
           />
           <Button
             style={styles.action}
             variant="outline"
-            label="yeniden üret"
+            label={t('result.regenerate')}
             onPress={() => setRegenerateOpen(true)}
           />
         </View>
 
         <View style={styles.verdict}>
-          <Text style={[type.small, { color: palette.textMuted }]}>bu liste nasıldı?</Text>
+          <Text style={[type.small, { color: palette.textMuted }]}>{t('result.howWasIt')}</Text>
           {/* İkinci dokunuş `null` gönderiyor: toggle burada, çünkü seçili değeri
               bilen taraf bu. Sunucuda toggle olsaydı PUT idempotent olmazdı. */}
           {(['up', 'down'] as const).map((value) => (
@@ -384,7 +395,7 @@ export default function ResultScreen() {
               key={value}
               accessibilityRole="button"
               accessibilityState={{ selected: verdict === value }}
-              accessibilityLabel={value === 'up' ? 'Beğendim' : 'Beğenmedim'}
+              accessibilityLabel={value === 'up' ? t('a11y.liked') : t('a11y.disliked')}
               hitSlop={8}
               onPress={() => {
                 // Seçiliye dokunmak KALDIRIYOR; parça menüsündeki sözleşmenin
@@ -428,43 +439,43 @@ export default function ResultScreen() {
               `textFaint` AA'nın altında kalıyor. */}
           {verdict === 'down' && playlistReason && (
             <Text style={[type.micro, { color: palette.textMuted }]}>
-              {REASON_LABEL[playlistReason]}
+              {t(REASON_LABEL_KEY[playlistReason])}
             </Text>
           )}
         </View>
         {playlistFeedback.isError && (
           <Text style={[type.micro, { color: palette.danger }]}>
-            Geri bildirim kaydedilemedi, tekrar dene.
+            {t('result.feedbackFailed')}
           </Text>
         )}
         {trackFeedback.isError && (
           <Text style={[type.micro, { color: palette.danger }]}>
-            Parça geri bildirimi kaydedilemedi, tekrar dene.
+            {t('result.trackFeedbackFailed')}
           </Text>
         )}
 
         {!connected && (
           <Text style={[type.micro, { color: palette.textFaint }]}>
-            {'Spotify’a aktarmak için hesabını Ayarlar > Entegrasyonlar’dan bağla.'}
+            {t('result.connectHint')}
           </Text>
         )}
         {exportMutation.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
-            {exportErrorMessage(exportMutation.error)}
+            {t(exportErrorKey(exportMutation.error))}
           </Text>
         )}
         {regenerate.isError && (
           <Text style={[type.small, { color: palette.danger }]}>
             {regenerateCreditsError
-              ? `Kredin bitti. ${nextRefreshLabel(regenerateCreditsError.next_refresh_at) ?? 'Yenileme tarihinde'} yenilenecek.`
-              : `Yeniden üretilemedi: ${String(regenerate.error)}`}
+              ? labels.outOfCredits(regenerateCreditsError.next_refresh_at)
+              : t('result.regenerateFailed')}
           </Text>
         )}
 
         {playlist.provider_playlist_id === null ? (
-          <Badge label={'Bu liste henüz Spotify’da yok'} />
+          <Badge label={t('result.notOnSpotify')} />
         ) : (
-          <Badge tone="quiet" label={'Spotify’da bir kopyası var'} />
+          <Badge tone="quiet" label={t('result.copyOnSpotify')} />
         )}
 
         {/* İnce çizgi: yukarısı ekranın kontrolleri, aşağısı İÇERİK. Bölümler
@@ -501,7 +512,7 @@ export default function ResultScreen() {
       {playlistReasonOpen && (
         <ReasonSheet
           visible
-          subject="bu liste"
+          subject={t('result.thisPlaylist')}
           reasons={PLAYLIST_REASONS}
           onSelect={(reason) => {
             setPlaylistReasonOpen(false);

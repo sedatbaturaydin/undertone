@@ -30,6 +30,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Overline } from '@/components/ui/Overline';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useT } from '@/lib/i18n';
 import { goBackOr } from '@/lib/navigation';
 import { userKey } from '@/lib/query';
 import { buildSlides } from '@/lib/report-slides';
@@ -46,6 +47,7 @@ export default function ReportScreen() {
   const userId = session?.user?.id ?? null;
   const router = useRouter();
   const { palette } = useTheme();
+  const { t } = useT();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
   const report = useQuery({
@@ -78,7 +80,7 @@ export default function ReportScreen() {
       <View style={styles.topRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Geri"
+          accessibilityLabel={t('a11y.back')}
           onPress={() => goBackOr(router)}
           style={styles.iconButton}
         >
@@ -88,7 +90,7 @@ export default function ReportScreen() {
             Dönemin adı (`periodName`) yalnızca özet slaytının içinde duruyor:
             orası paylaşılan kare ve ada asıl orada ihtiyaç var. Buradaki
             başlığın işi kullanıcıya hangi pencereye baktığını söylemek. */}
-        <Overline>Son dört hafta</Overline>
+        <Overline>{t('report.period')}</Overline>
         {/* Sağda boş kutu: overline ortada kalsın. */}
         <View style={styles.iconButton} />
       </View>
@@ -98,14 +100,14 @@ export default function ReportScreen() {
       {report.isLoading && (
         <View style={styles.loading}>
           <ActivityIndicator color={palette.textMuted} />
-          <Text style={[type.small, { color: palette.textMuted }]}>rapor hazırlanıyor</Text>
+          <Text style={[type.small, { color: palette.textMuted }]}>{t('report.loading')}</Text>
         </View>
       )}
 
       {notConnected && (
         <Card style={styles.message}>
           <Text style={[type.body, { color: palette.text }]}>
-            rapor için spotify bağlantısı gerekiyor.
+            {t('report.needSpotify')}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -115,20 +117,20 @@ export default function ReportScreen() {
             {/* Marka yeşili METİN olarak kullanılamıyor: #1DB954 kart zemininde
                 2,2:1 veriyor (AA 4,5:1). Bağlantı metni okunur olmak zorunda,
                 o yüzden kendi yeşilimiz (`success`, 5,75:1). */}
-            <Text style={[type.body, { color: palette.success }]}>spotify&apos;ı bağla</Text>
+            <Text style={[type.body, { color: palette.success }]}>{t('report.connectSpotify')}</Text>
           </Pressable>
         </Card>
       )}
 
       {report.isError && !notConnected && (
         <Text style={[type.body, styles.messageText, { color: palette.danger }]}>
-          rapor alınamadı, sonra tekrar dene.
+          {t('report.failed')}
         </Text>
       )}
 
       {report.data?.has_data === false && (
         <Text style={[type.body, styles.messageText, { color: palette.textMuted }]}>
-          henüz yeterli dinleme verisi yok. birkaç gün dinledikten sonra buraya dön.
+          {t('report.noData')}
         </Text>
       )}
 

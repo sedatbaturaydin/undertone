@@ -7,6 +7,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Gradient } from '@/components/Gradient';
 import { initAuth, useAuth } from '@/lib/auth';
+import { LocaleProvider } from '@/lib/i18n';
 import { queryClient } from '@/lib/query';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { useAppFonts } from '@/theme/typography';
@@ -16,11 +17,15 @@ export default function RootLayout() {
     // ThemeProvider en dışta: splash göstergesi de temanın zeminini kullanıyor,
     // aksi halde koyu temada açılışta beyaz bir kare parlıyor.
     <ThemeProvider>
-      <SafeAreaProvider>
-        <QueryClientProvider client={queryClient}>
-          <AppShell />
-        </QueryClientProvider>
-      </SafeAreaProvider>
+      {/* Dil sağlayıcısı temanın İÇİNDE: açılış göstergesi tema zeminini
+          kullanıyor ve henüz metin yazmıyor, yani sıra bu. */}
+      <LocaleProvider>
+        <SafeAreaProvider>
+          <QueryClientProvider client={queryClient}>
+            <AppShell />
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      </LocaleProvider>
     </ThemeProvider>
   );
 }

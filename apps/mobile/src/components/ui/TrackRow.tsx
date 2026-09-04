@@ -11,6 +11,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { formatDuration, swatchIndexFor } from '@/lib/format';
 import type { FeedbackValue } from '@/lib/types';
+import { useT } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SWATCH_COUNT, radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -43,6 +44,7 @@ export function TrackRow({
   feedback,
 }: TrackRowProps) {
   const { palette } = useTheme();
+  const { t } = useT();
   const swatch = palette.swatch[swatchIndexFor(artistName, SWATCH_COUNT)];
   const duration = formatDuration(durationMs);
 
@@ -82,7 +84,7 @@ export function TrackRow({
       {onMenu !== undefined && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${trackName} için geri bildirim`}
+          accessibilityLabel={t('a11y.trackFeedback', { track: trackName })}
           onPress={onMenu}
           hitSlop={8}
           style={styles.menuButton}

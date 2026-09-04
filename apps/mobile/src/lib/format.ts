@@ -1,37 +1,40 @@
 /**
  * Arayüzün saf biçimlendirme yardımcıları (spec: arayuz-yenileme §5, §7).
  *
- * Bu dosya KASITLA saf: React, tema ya da platform importu yok. Mobilde test paketi
- * Faz 6'da kurulacak; o zaman test edilebilecek mantık burada toplanıyor.
+ * Bu dosya KASITLA saf: React, tema, platform ya da çeviri importu yok. Mobilde
+ * test paketi Faz 6'da kurulacak; o zaman test edilebilecek mantık burada
+ * toplanıyor.
+ *
+ * **Yerelleştirme sonrası ayrım (2026-09-05):** burada MANTIK var, SÖZ yok.
+ * "2 gün önce" gibi metinler artık sözlüklerde; bu dosya `{ unit: 'days',
+ * count: 2 }` döndürüyor ve sözü `lib/labels.ts` kuruyor. Gerekçe: bir tarihin
+ * hangi birime yuvarlandığı dilden bağımsız, nasıl söylendiği ise değil
+ * (İngilizce'de "1 day" / "2 days", Türkçe'de ikisi de "gün").
+ *
+ * `AppLocale` yalnızca TİP olarak import ediliyor; derlemede siliniyor, yani
+ * dosyanın saflığı bozulmuyor.
  */
 
-/**
- * Türkçe büyük harf çevirisi.
- *
- * CSS `text-transform: uppercase` ve `String.toUpperCase()` İngilizce kuralını
- * uyguluyor: "üretiliyor" → "ÜRETILIYOR" (noktasız I). Spec §3.4 overline'ları
- * "ÜRETİLİYOR" ve "RUH HÂLİ EŞLEŞTİRİLİYOR" olarak yazıyor, yani noktalı İ şart.
- *
- * `toLocaleUpperCase('tr')` doğru sonucu verir ama Hermes'in Intl kapsamı platforma
- * göre değişiyor ve eksik olduğunda sessizce İngilizce'ye düşüyor. Tek istisna olan
- * `i → İ` eşlemesi elle yapılıp gerisi standart çeviriye bırakılıyor: `ı → I` zaten
- * doğru, `â → Â` de öyle.
- */
-export function upperTr(value: string): string {
-  return value.replace(/i/g, 'İ').toUpperCase();
-}
+import type { AppLocale } from './i18n';
 
 /**
- * Türkçe küçük harf. `toLowerCase()` noktalı "İ"yi "i̇" (i + birleşen nokta)
- * yapıyor ve "I"yı "i"ye çeviriyor — ikisi de yanlış. Önce noktalı İ elle "i"ye,
- * noktasız I "ı"ya çevriliyor.
+ * Arayüzün kendi metinlerini küçük harfe indirir.
  *
- * Arayüzün KENDİ metinleri küçük harfe iniyor (marka adı, başlıklar, düğmeler);
- * şarkı/sanatçı adları, kullanıcının prompt'u ve LLM'in yazdığı playlist
- * başlıkları bu fonksiyondan GEÇMEZ — özel adı küçültmek üslup değil hata olur.
+ * Türkçe'de `toLowerCase()` noktalı "İ"yi "i̇" (i + birleşen nokta) yapıyor ve
+ * "I"yı "i"ye çeviriyor; ikisi de yanlış. Önce noktalı İ elle "i"ye, noktasız I
+ * "ı"ya çevriliyor. İngilizce'de bu eşlemeler YANLIŞ olurdu ("I" → "ı"), o
+ * yüzden dil parametresi zorunlu.
+ *
+ * `toLocaleLowerCase('tr')` doğru sonucu verir ama Hermes'in Intl kapsamı
+ * platforma göre değişiyor ve eksik olduğunda sessizce İngilizce'ye düşüyor.
+ *
+ * Yalnızca UYGULAMANIN metinleri buradan geçer; şarkı/sanatçı adları,
+ * kullanıcının prompt'u ve LLM'in yazdığı başlıklar GEÇMEZ — özel adı küçültmek
+ * üslup değil hata olur.
  */
-export function lowerTr(value: string): string {
-  return value.replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase();
+export function lowerFor(locale: AppLocale, value: string): string {
+  if (locale === 'tr') return value.replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase();
+  return value.toLowerCase();
 }
 
 /** Bir öğenin süre alanı; `PlaylistItem`'ın ilgilendiğimiz tek parçası. */
@@ -42,10 +45,16 @@ export interface HasDuration {
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+const DAYS_PER_MONTH = 30;
+const MONTHS_PER_YEAR = 12;
 
 /**
  * `224_000` → `"3:44"`. Süre yoksa `null` — çağıran o parçayı hiç göstermez
  * (spec §4.3: "süre bilgisi yoksa orta parça düşer").
+ *
+ * Dilden bağımsız: `3:44` her iki dilde de aynı yazılıyor, o yüzden bu
+ * fonksiyon metin döndürmeye devam ediyor.
  *
  * Negatif ve NaN de `null`: sağlayıcıdan bozuk değer gelirse "-1:-4" yazmak
  * uydurma bir süre göstermekten daha kötü.
@@ -60,14 +69,16 @@ export function formatDuration(ms: number | null | undefined): string | null {
 }
 
 /**
- * Playlist toplam süresi: `"1 sa 34 dk"`, bir saatin altında `"34 dk"`.
+ * Playlist toplam süresi, SAYI olarak: `{ hours: 1, minutes: 34 }`.
  *
  * Süresi olan öğelerin toplamı alınır; hiçbirinde süre yoksa `null`. Kısmi veri
- * durumunda (bazı öğeler `null`) toplam yine gösterilir: eksik parçalar toplamı
+ * durumunda (bazı öğeler `null`) toplam yine döndürülür: eksik parçalar toplamı
  * olduğundan kısa yapar ama "toplam yok" demekten daha bilgilendirici — 0009
  * öncesi kayıtlarda ya hep ya hiç durumu geçerli.
  */
-export function totalDuration(items: readonly HasDuration[]): string | null {
+export function totalDurationParts(
+  items: readonly HasDuration[],
+): { hours: number; minutes: number } | null {
   let sum = 0;
   let counted = 0;
   for (const item of items) {
@@ -79,10 +90,10 @@ export function totalDuration(items: readonly HasDuration[]): string | null {
   if (counted === 0) return null;
 
   const totalMinutes = Math.round(sum / (MS_PER_SECOND * SECONDS_PER_MINUTE));
-  const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
-  const minutes = totalMinutes % MINUTES_PER_HOUR;
-  if (hours === 0) return `${minutes} dk`;
-  return `${hours} sa ${minutes} dk`;
+  return {
+    hours: Math.floor(totalMinutes / MINUTES_PER_HOUR),
+    minutes: totalMinutes % MINUTES_PER_HOUR,
+  };
 }
 
 /**
@@ -103,53 +114,72 @@ export function swatchIndexFor(name: string, paletteSize: number): number {
   return hash % paletteSize;
 }
 
+/** `relativeParts`ın döndürdüğü birim; `time.*` sözlük anahtarlarıyla birebir. */
+export type RelativeUnit = 'justNow' | 'minutes' | 'hours' | 'days' | 'months' | 'years';
+
 /**
- * "2 gün önce" — arşiv kartının zaman etiketi.
+ * "2 gün önce" etiketinin SAYISAL hâli: `{ unit: 'days', count: 2 }`.
  *
- * `Intl.RelativeTimeFormat` yerine elle: RN Hermes'te Intl kapsamı platforma göre
- * değişiyor ve eksik olduğunda sessizce İngilizce'ye düşüyor.
+ * `Intl.RelativeTimeFormat` yerine elle: RN Hermes'te Intl kapsamı platforma
+ * göre değişiyor ve eksik olduğunda sessizce İngilizce'ye düşüyor — yani tam da
+ * yerelleştirmenin çözmesi gereken sorunu geri getiriyor.
+ *
+ * Geçersiz tarih `null`: çağıran o satırı hiç yazmaz.
  */
-export function relativeTime(isoDate: string, now: Date = new Date()): string {
+export function relativeParts(
+  isoDate: string,
+  now: Date = new Date(),
+): { unit: RelativeUnit; count: number } | null {
   const then = new Date(isoDate).getTime();
-  if (!Number.isFinite(then)) return '';
+  if (!Number.isFinite(then)) return null;
 
-  const diffSeconds = Math.max(0, Math.floor((now.getTime() - then) / MS_PER_SECOND));
-  if (diffSeconds < 60) return 'az önce';
+  const seconds = Math.max(0, Math.floor((now.getTime() - then) / MS_PER_SECOND));
+  if (seconds < SECONDS_PER_MINUTE) return { unit: 'justNow', count: 0 };
 
-  const minutes = Math.floor(diffSeconds / SECONDS_PER_MINUTE);
-  if (minutes < 60) return `${minutes} dk önce`;
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE);
+  if (minutes < MINUTES_PER_HOUR) return { unit: 'minutes', count: minutes };
 
   const hours = Math.floor(minutes / MINUTES_PER_HOUR);
-  if (hours < 24) return `${hours} saat önce`;
+  if (hours < HOURS_PER_DAY) return { unit: 'hours', count: hours };
 
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} gün önce`;
+  const days = Math.floor(hours / HOURS_PER_DAY);
+  if (days < DAYS_PER_MONTH) return { unit: 'days', count: days };
 
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months} ay önce`;
+  const months = Math.floor(days / DAYS_PER_MONTH);
+  if (months < MONTHS_PER_YEAR) return { unit: 'months', count: months };
 
-  return `${Math.floor(months / 12)} yıl önce`;
+  return { unit: 'years', count: Math.floor(months / MONTHS_PER_YEAR) };
 }
 
-const MONTHS_TR = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
-];
-
 /**
- * `"2026-09-01T00:00:00+03:00"` → `"1 Eylül"`.
+ * `"2026-09-01T00:00:00+03:00"` → `{ day: 1, monthIndex: 8, year: 2026 }`.
  *
- * `Intl.DateTimeFormat` yerine elle, `relativeTime` ile aynı gerekçe: Hermes'in
- * Intl kapsamı platforma göre değişiyor ve eksik olduğunda sessizce İngilizce'ye
- * düşüyor — "1 September" yazan bir Türkçe arayüz.
- *
- * Tarih backend'de UTC+03'e göre üretiliyor; burada yerel saate çevirmiyoruz,
- * çünkü cihaz başka bir dilimdeyse "1 Eylül" yine doğru gün olmalı.
+ * Dizgenin ÖNEKİ okunuyor, `Date`e çevrilmiyor: tarih backend'de UTC+03'e göre
+ * üretiliyor ve cihaz başka bir dilimdeyse "1 Eylül" yine doğru gün olmalı.
+ * Ay adı ve sıra (Türkçe "1 Eylül", İngilizce "September 1") sözlüklerde.
  */
-export function nextRefreshLabel(iso: string): string | null {
+export function dateParts(iso: string): { day: number; monthIndex: number; year: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!match) return null;
   const month = Number(match[2]);
-  if (month < 1 || month > 12) return null;
-  return `${Number(match[3])} ${MONTHS_TR[month - 1]}`;
+  if (month < 1 || month > MONTHS_PER_YEAR) return null;
+  return { day: Number(match[3]), monthIndex: month - 1, year: Number(match[1]) };
+}
+
+/**
+ * `dateParts` + cihazın YEREL saati: "son senkron" bir an, kullanıcının saatiyle
+ * okunması gerekiyor (kredi yenileme tarihinin tersine, o bir takvim günü).
+ */
+export function dateTimeParts(
+  iso: string,
+): { day: number; monthIndex: number; year: number; hours: number; minutes: number } | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return {
+    day: date.getDate(),
+    monthIndex: date.getMonth(),
+    year: date.getFullYear(),
+    hours: date.getHours(),
+    minutes: date.getMinutes(),
+  };
 }

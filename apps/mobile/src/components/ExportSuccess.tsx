@@ -14,16 +14,18 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-na
 import { useGradientOrigin } from '@/components/Gradient';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
+import { useT, type TxKey } from '@/lib/i18n';
+import { useLabels } from '@/lib/labels';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PlaylistExportResult, SkipReason } from '@/lib/types';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
 
-const SKIP_REASONS: Record<SkipReason, string> = {
-  no_match: 'katalogda bulunamadı',
-  low_confidence: 'eşleşme güvenilir değil',
-  deadline: 'süre doldu, denenmedi',
-  provider_error: 'Spotify yanıt vermedi',
+const SKIP_REASON_KEY: Record<SkipReason, TxKey> = {
+  no_match: 'export.skipReasons.noMatch',
+  low_confidence: 'export.skipReasons.lowConfidence',
+  deadline: 'export.skipReasons.deadline',
+  provider_error: 'export.skipReasons.providerError',
 };
 
 interface ExportSuccessProps {
@@ -35,6 +37,8 @@ interface ExportSuccessProps {
 export function ExportSuccess({ result, playlistTitle, onBackToArchive }: ExportSuccessProps) {
   useGradientOrigin('bottom');
   const { palette } = useTheme();
+  const { t } = useT();
+  const labels = useLabels();
   const [showSkipped, setShowSkipped] = useState(false);
 
   const skippedCount = result.skipped.length;
@@ -47,10 +51,13 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
             <Icon name="check" size={30} color={palette.success} />
           </View>
           <Text style={[type.display, styles.centered, { color: palette.text }]}>
-            {'Spotify’a gönderildi'}
+            {t('export.title')}
           </Text>
           <Text style={[type.body, styles.centered, { color: palette.textMuted }]}>
-            {`${result.exported.length} şarkı “${playlistTitle}” listesine yazıldı. Buradan yaptığın her yenileme oradaki listeyi de değiştirir.`}
+            {t('export.body', {
+              songs: labels.songs(result.exported.length),
+              playlist: playlistTitle,
+            })}
           </Text>
         </View>
 
@@ -65,7 +72,7 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
               style={styles.panelHead}
             >
               <Text style={[type.small, styles.panelTitle, { color: palette.text }]}>
-                {`${skippedCount} şarkı Spotify’da bulunamadı`}
+                {t('export.skipped', { count: skippedCount })}
               </Text>
               <Icon
                 name={showSkipped ? 'chevronUp' : 'chevronDown'}
@@ -79,7 +86,7 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
                   key={skipped.position}
                   style={[type.micro, { color: palette.textFaint }]}
                 >
-                  {`${skipped.track_name}: ${SKIP_REASONS[skipped.reason]}`}
+                  {`${skipped.track_name}: ${t(SKIP_REASON_KEY[skipped.reason])}`}
                 </Text>
               ))}
           </View>
@@ -89,15 +96,15 @@ export function ExportSuccess({ result, playlistTitle, onBackToArchive }: Export
             profilde yayınlanma tercihi — gizli playlist oluşturmanın API yolu yok.
             Sessiz kalmak kullanıcıyı yanıltırdı. */}
         <Text style={[type.micro, styles.centered, { color: palette.textFaint }]}>
-          {'Spotify playlist’i herkese açık oluşturuyor. Gizlemek için Spotify uygulamasında playlist’e uzun bas → “Gizli yap”.'}
+          {t('export.publicWarning')}
         </Text>
 
         <View style={styles.actions}>
           <Button
-            label={'Spotify’da aç'}
+            label={t('export.open')}
             onPress={() => void Linking.openURL(result.provider_playlist_url)}
           />
-          <Button label="arşive dön" variant="outline" onPress={onBackToArchive} />
+          <Button label={t('export.backToArchive')} variant="outline" onPress={onBackToArchive} />
         </View>
       </ScrollView>
     </View>

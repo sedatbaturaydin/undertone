@@ -13,6 +13,7 @@ import { useGradientOrigin } from '@/components/Gradient';
 import { Mascot } from '@/components/Mascot';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
+import { useT, type TxKey } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -35,19 +36,19 @@ import { type } from '@/theme/typography';
  * yüzünden uzadı, yani model kaynaklı ve önceden bilinemiyor. Alternatifi sahte
  * bir ilerleme sayacı olurdu; spec §4.2 onu bilinçli olarak reddediyor.
  */
-const STAGES: readonly { after: number; label: string }[] = [
-  { after: 0, label: 'isteğin okunuyor' },
-  { after: 2, label: 'sanatçılar seçiliyor' },
-  { after: 12, label: 'şarkılar toplanıyor' },
-  { after: 17, label: 'liste sıralanıyor' },
+const STAGES: readonly { after: number; key: TxKey }[] = [
+  { after: 0, key: 'generating.stages.reading' },
+  { after: 2, key: 'generating.stages.artists' },
+  { after: 12, key: 'generating.stages.tracks' },
+  { after: 17, key: 'generating.stages.ordering' },
 ];
 
-function stageLabel(elapsedSeconds: number): string {
-  let label = STAGES[0].label;
+function stageKey(elapsedSeconds: number): TxKey {
+  let key = STAGES[0].key;
   for (const stage of STAGES) {
-    if (elapsedSeconds >= stage.after) label = stage.label;
+    if (elapsedSeconds >= stage.after) key = stage.key;
   }
-  return label;
+  return key;
 }
 
 interface GeneratingScreenProps {
@@ -64,6 +65,7 @@ interface GeneratingScreenProps {
 export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) {
   useGradientOrigin('center');
   const { palette } = useTheme();
+  const { t } = useT();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -90,7 +92,7 @@ export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) 
             göz kırpıyor. Yüz LCD'de
             olduğu için ifade değişimi cihaz için de doğal. */}
         <Mascot size={104} variant="detailed" mood={blink ? 'blink' : 'listening'} />
-        <Overline>Üretiliyor</Overline>
+        <Overline>{t('generating.overline')}</Overline>
 
         <Text style={[type.quote, styles.quote, { color: palette.text }]}>
           {`“${prompt}”`}
@@ -98,15 +100,15 @@ export function GeneratingScreen({ prompt, trackCount }: GeneratingScreenProps) 
 
         {trackCount !== null && (
           <Text style={[type.small, styles.centered, { color: palette.textMuted }]}>
-            {`Dinleme geçmişindeki ${trackCount} şarkı bu ruh hâliyle karşılaştırılıyor`}
+            {t('generating.comparing', { count: trackCount })}
           </Text>
         )}
       </View>
 
       <View style={styles.footer}>
-        <Overline>Ruh hâli eşleştiriliyor</Overline>
+        <Overline>{t('generating.matching')}</Overline>
         <ProgressBar />
-        <Text style={[type.micro, { color: palette.textFaint }]}>{stageLabel(elapsed)}</Text>
+        <Text style={[type.micro, { color: palette.textFaint }]}>{t(stageKey(elapsed))}</Text>
       </View>
     </View>
   );

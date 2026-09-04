@@ -15,6 +15,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
 import type { ReasonOption } from '@/lib/feedback';
+import { useT } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 import { type } from '@/theme/typography';
@@ -37,6 +38,7 @@ export function ReasonSheet<R extends string>({
   onClose,
 }: ReasonSheetProps<R>) {
   const { palette } = useTheme();
+  const { t } = useT();
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -49,7 +51,7 @@ export function ReasonSheet<R extends string>({
               {subject}
             </Text>
             <Text style={[type.small, styles.subtitle, { color: palette.textMuted }]}>
-              neden beğenmedin?
+              {t('feedback.whyNot')}
             </Text>
 
             {reasons.map((reason) => (
@@ -59,7 +61,7 @@ export function ReasonSheet<R extends string>({
                 style={styles.option}
                 onPress={() => onSelect(reason.value)}
               >
-                <Text style={[type.body, { color: palette.textMuted }]}>{reason.label}</Text>
+                <Text style={[type.body, { color: palette.textMuted }]}>{t(reason.labelKey)}</Text>
               </Pressable>
             ))}
 
@@ -67,7 +69,7 @@ export function ReasonSheet<R extends string>({
                 seçerdi ve veri kirlenirdi (spec §5). */}
             <Pressable accessibilityRole="button" style={styles.option} onPress={() => onSelect(null)}>
               <Text style={[type.small, { color: palette.textFaint }]}>
-                sebep belirtmeden geç
+                {t('feedback.skipReason')}
               </Text>
             </Pressable>
           </Card>

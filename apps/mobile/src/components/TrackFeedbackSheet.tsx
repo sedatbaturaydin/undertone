@@ -18,7 +18,8 @@ import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
-import { ITEM_REASONS, REASON_LABEL } from '@/lib/feedback';
+import { ITEM_REASONS, REASON_LABEL_KEY } from '@/lib/feedback';
+import { useT, type TxKey } from '@/lib/i18n';
 import type { FeedbackValue, ItemDownReason } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -35,10 +36,10 @@ interface TrackFeedbackSheetProps {
   onClose: () => void;
 }
 
-const OPTIONS: { value: FeedbackValue; label: string }[] = [
-  { value: 'up', label: 'beğendim' },
-  { value: 'down', label: 'beğenmedim' },
-  { value: 'less_artist', label: 'bu sanatçıdan daha az öner' },
+const OPTIONS: { value: FeedbackValue; labelKey: TxKey }[] = [
+  { value: 'up', labelKey: 'feedback.up' },
+  { value: 'down', labelKey: 'feedback.down' },
+  { value: 'less_artist', labelKey: 'feedback.lessArtist' },
 ];
 
 // Kod listesi ve etiketler `lib/feedback.ts`te: playlist satırı da aynı listeyi
@@ -55,6 +56,7 @@ export function TrackFeedbackSheet({
   onClose,
 }: TrackFeedbackSheetProps) {
   const { palette } = useTheme();
+  const { t } = useT();
   // Sebep adımı bileşenin kendi durumu: dışarısı tek bir PUT görüyor.
   const [askReason, setAskReason] = useState(false);
 
@@ -111,7 +113,9 @@ export function TrackFeedbackSheet({
                     style={styles.option}
                     onPress={() => choose('down', reason.value)}
                   >
-                    <Text style={[type.body, { color: palette.textMuted }]}>{reason.label}</Text>
+                    <Text style={[type.body, { color: palette.textMuted }]}>
+                      {t(reason.labelKey)}
+                    </Text>
                   </Pressable>
                 ))}
                 {/* Sebep OPSİYONEL: zorunlu olsaydı kullanıcı ya vazgeçer ya
@@ -122,7 +126,7 @@ export function TrackFeedbackSheet({
                   onPress={() => choose('down', null)}
                 >
                   <Text style={[type.small, { color: palette.textFaint }]}>
-                    sebep belirtmeden geç
+                    {t('feedback.skipReason')}
                   </Text>
                 </Pressable>
               </>
@@ -158,8 +162,8 @@ export function TrackFeedbackSheet({
                         style={[type.body, { color: selected ? palette.text : palette.textMuted }]}
                       >
                         {selected && option.value === 'down' && currentReason
-                          ? `${option.label} · ${REASON_LABEL[currentReason]}`
-                          : option.label}
+                          ? `${t(option.labelKey)} · ${t(REASON_LABEL_KEY[currentReason])}`
+                          : t(option.labelKey)}
                       </Text>
                       {selected && <Text style={[type.body, { color: palette.text }]}>✓</Text>}
                     </Pressable>
@@ -167,7 +171,9 @@ export function TrackFeedbackSheet({
                 })}
 
                 <Pressable accessibilityRole="button" style={styles.option} onPress={close}>
-                  <Text style={[type.small, { color: palette.textFaint }]}>vazgeç</Text>
+                  <Text style={[type.small, { color: palette.textFaint }]}>
+                    {t('common.cancel')}
+                  </Text>
                 </Pressable>
               </>
             )}

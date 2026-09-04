@@ -43,6 +43,7 @@ import {
 } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
+import { useT, type TxKey } from '@/lib/i18n';
 import type { RetryVariant } from '@/lib/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
@@ -61,11 +62,11 @@ interface RegenerateSheetProps {
  * Etiketler küçük harf arayüz sesiyle; açıklamalar seçeneğin NE YAPTIĞINI
  * söylüyor, sıfatı tekrarlamıyor ("daha tanıdık — daha tanıdık" bilgi taşımaz).
  */
-const OPTIONS: { value: RetryVariant; label: string; hint: string }[] = [
-  { value: 'familiar', label: 'daha tanıdık', hint: 'bildiğin sulara yakın' },
-  { value: 'discovery', label: 'daha keşif odaklı', hint: 'hiç duymadıkların' },
-  { value: 'energetic', label: 'daha enerjik', hint: 'temposu yüksek' },
-  { value: 'darker', label: 'daha karanlık', hint: 'daha loş bir ton' },
+const OPTIONS: { value: RetryVariant; labelKey: TxKey; hintKey: TxKey }[] = [
+  { value: 'familiar', labelKey: 'regenerate.options.familiar.label', hintKey: 'regenerate.options.familiar.hint' },
+  { value: 'discovery', labelKey: 'regenerate.options.discovery.label', hintKey: 'regenerate.options.discovery.hint' },
+  { value: 'energetic', labelKey: 'regenerate.options.energetic.label', hintKey: 'regenerate.options.energetic.hint' },
+  { value: 'darker', labelKey: 'regenerate.options.darker.label', hintKey: 'regenerate.options.darker.hint' },
 ];
 
 /**
@@ -77,6 +78,7 @@ export const NOTE_MAX = 200;
 
 export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetProps) {
   const { palette } = useTheme();
+  const { t } = useT();
   const [note, setNote] = useState('');
 
   const trimmed = note.trim();
@@ -106,26 +108,26 @@ export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetP
           style={styles.sheetWrap}
         >
           <Card elevated sheet>
-            <Text style={[type.body, { color: palette.text }]}>nasıl yeniden üretelim?</Text>
+            <Text style={[type.body, { color: palette.text }]}>{t('regenerate.title')}</Text>
             <Text style={[type.small, styles.subtitle, { color: palette.textMuted }]}>
-              aynı istek, farklı bir yorum — her seçenek 1 kredi
+              {t('regenerate.subtitle')}
             </Text>
 
             {OPTIONS.map((option) => (
               <Pressable
                 key={option.value}
                 accessibilityRole="button"
-                accessibilityLabel={`${option.label}, ${option.hint}`}
+                accessibilityLabel={`${t(option.labelKey)}, ${t(option.hintKey)}`}
                 style={styles.option}
                 onPress={() => onSelect({ variant: option.value })}
               >
                 <View style={styles.optionText}>
-                  <Text style={[type.body, { color: palette.text }]}>{option.label}</Text>
+                  <Text style={[type.body, { color: palette.text }]}>{t(option.labelKey)}</Text>
                   {/* `textMuted`: ipucu seçeneğin NE YAPTIĞINI söylüyor ve her
                       seçenek 1 krediye mal oluyor — okunamayan bir ipucu
                       kullanıcıyı yanlış seçime iter. `textFaint` 11px'te AA
                       eşiğinin altında kalıyor (bkz. Badge.tsx notu). */}
-                  <Text style={[type.micro, { color: palette.textMuted }]}>{option.hint}</Text>
+                  <Text style={[type.micro, { color: palette.textMuted }]}>{t(option.hintKey)}</Text>
                 </View>
               </Pressable>
             ))}
@@ -137,16 +139,16 @@ export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetP
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
             <Text style={[type.small, styles.noteLabel, { color: palette.textMuted }]}>
-              ya da kendin tarif et
+              {t('regenerate.noteLabel')}
             </Text>
             <TextInput
               value={note}
               onChangeText={setNote}
-              placeholder="örn. daha az gitar olsun"
+              placeholder={t('regenerate.notePlaceholder')}
               placeholderTextColor={palette.textFaint}
               maxLength={NOTE_MAX}
               multiline
-              accessibilityLabel="yeniden üretme notu"
+              accessibilityLabel={t('a11y.regenerateNote')}
               style={[
                 type.body,
                 styles.noteInput,
@@ -167,12 +169,12 @@ export function RegenerateSheet({ visible, onSelect, onClose }: RegenerateSheetP
               onPress={() => onSelect({ note: trimmed })}
             >
               <Text style={[type.body, { color: trimmed ? palette.bg : palette.textFaint }]}>
-                bu notla yeniden üret
+                {t('regenerate.noteCta')}
               </Text>
             </Pressable>
 
             <Pressable accessibilityRole="button" style={styles.option} onPress={close}>
-              <Text style={[type.small, { color: palette.textFaint }]}>vazgeç</Text>
+              <Text style={[type.small, { color: palette.textFaint }]}>{t('common.cancel')}</Text>
             </Pressable>
           </Card>
         </KeyboardAvoidingView>

@@ -19,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, View } from 'react-native';
 
 import { Overline } from '@/components/ui/Overline';
+import { useT } from '@/lib/i18n';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, space } from '@/theme/tokens';
 
@@ -33,6 +34,7 @@ interface SlideCardProps {
 
 export function SlideCard({ width, height, children }: SlideCardProps) {
   const { palette } = useTheme();
+  const { t } = useT();
 
   return (
     <View
@@ -48,7 +50,7 @@ export function SlideCard({ width, height, children }: SlideCardProps) {
         style={[StyleSheet.absoluteFill, styles.wash]}
       />
       <View style={styles.body}>{children}</View>
-      <Overline>undertone · son dört hafta</Overline>
+      <Overline>{t('report.cardFooter')}</Overline>
     </View>
   );
 }

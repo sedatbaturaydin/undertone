@@ -1,6 +1,7 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
+import type { TxKey } from './i18n';
 import { queryClient } from './query';
 import { supabase } from './supabase';
 
@@ -76,20 +77,29 @@ export function initAuth(): () => void {
   return () => data.subscription.unsubscribe();
 }
 
-const ERROR_MESSAGES: Record<string, string> = {
-  invalid_credentials: 'E-posta veya şifre hatalı.',
-  email_not_confirmed: 'E-posta adresin henüz doğrulanmamış.',
-  user_already_exists: 'Bu e-posta ile bir hesap zaten var. Giriş yapmayı dene.',
-  email_exists: 'Bu e-posta ile bir hesap zaten var. Giriş yapmayı dene.',
-  weak_password: 'Şifre çok zayıf. En az 8 karakter kullan.',
-  over_request_rate_limit: 'Çok fazla deneme yaptın. Biraz bekleyip tekrar dene.',
-  validation_failed: 'Girdiğin bilgileri kontrol et.',
+/** Supabase hata kodundan çeviri ANAHTARINA; metnin kendisi sözlüklerde. */
+const ERROR_KEYS: Record<string, TxKey> = {
+  invalid_credentials: 'authErrors.invalidCredentials',
+  email_not_confirmed: 'authErrors.emailNotConfirmed',
+  user_already_exists: 'authErrors.userExists',
+  email_exists: 'authErrors.userExists',
+  weak_password: 'authErrors.weakPassword',
+  over_request_rate_limit: 'authErrors.rateLimit',
+  validation_failed: 'authErrors.validationFailed',
 };
 
-/** Supabase hata kodlarını kullanıcıya gösterilecek Türkçe mesaja çevirir. */
-export function translateAuthError(error: unknown): string {
+/**
+ * Supabase hata kodunu bir çeviri ANAHTARINA çevirir; metni ekran `t()` ile
+ * kuruyor.
+ *
+ * Anahtar döndürmek metin döndürmekten daha doğru: hata `useState`te duruyor ve
+ * kullanıcı bu arada dili değiştirirse ekranda bayat dilde bir cümle kalırdı.
+ *
+ * Tanınmayan kod için Supabase'in HAM mesajı YAZILMIYOR (eskiden "Bir hata
+ * oluştu: <message>" yazıyordu): o metin İngilizce ve teknik, yani ne çevrilmiş
+ * ne de kullanıcıya yararlı.
+ */
+export function authErrorKey(error: unknown): TxKey {
   const code = (error as AuthError | null)?.code;
-  if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
-  const message = (error as Error | null)?.message;
-  return message ? `Bir hata oluştu: ${message}` : 'Bilinmeyen bir hata oluştu.';
+  return (code && ERROR_KEYS[code]) || 'authErrors.unknown';
 }
