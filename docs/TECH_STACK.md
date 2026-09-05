@@ -670,7 +670,7 @@ class PromptIntent(BaseModel):
 
 ### Kritik kısıt
 
-Spotify 27 Kasım 2024'te yeni uygulamalar için `Related Artists`, `Recommendations`, `Audio Features` ve `Audio Analysis` erişimini kapattı. 2026 Development Mode kuralları da kullanıcı sayısını ve desteklenen endpoint kapsamını daha fazla sınırlamaktadır. Bu nedenle MVP'nin temel işlevi bu endpointlerden hiçbirine bağlı olmayacaktır.
+Spotify 27 Kasım 2024'te yeni uygulamalar için `Related Artists`, `Recommendations`, `Audio Features` ve `Audio Analysis` erişimini kapattı. 2026 Development Mode kuralları da kullanıcı sayısını ve desteklenen endpoint kapsamını daha fazla sınırlamaktadır: **allowlist artık 5 kullanıcı** (2026-09-05'te konsolda görüldü). Faz 0-3 belgelerindeki "≤25" varsayımı bu tarihte GEÇERSİZ; kapasite ve maliyet notları o sayıya dayanıyorsa yeniden okunmalı. Bu nedenle MVP'nin temel işlevi bu endpointlerden hiçbirine bağlı olmayacaktır.
 
 Spotify adapter'ının sorumluluğu:
 
