@@ -8,12 +8,15 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.i18n import parse_accept_language, translate
 from app.db.session import get_engine
 from app.services.metadata.worker import build_worker
 
@@ -96,6 +99,24 @@ app.add_middleware(
 )
 
 app.include_router(api_router, prefix=settings.api_v1_prefix)
+
+
+@app.exception_handler(AppError)
+async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+    """`AppError`ın anahtarını isteğin diline çevirir (spec: yerellestirme §7).
+
+    Dilin okunduğu TEK yer bu: rotalar ve yardımcılar anahtar fırlatıyor, çeviri
+    burada yapılıyor. Alternatif her fırlatma yerine bir `locale` parametresi
+    taşımaktı; bir yeri unutmak sessizce Türkçe bırakırdı.
+
+    Gövde şekli FastAPI'nin kendi `HTTPException` yanıtıyla AYNI (`{"detail":
+    ...}`): istemci tarafında ayrıştırma değişmiyor.
+    """
+    locale = parse_accept_language(request.headers.get("accept-language"))
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": translate(locale, exc.msg, **exc.params)},
+    )
 
 
 @app.get("/health", tags=["meta"])

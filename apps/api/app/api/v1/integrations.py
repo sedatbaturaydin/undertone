@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
@@ -26,6 +26,8 @@ from app.api.dependencies import (
     StreamingConnectionRepoDep,
     TokenCipherDep,
 )
+from app.core.errors import AppError
+from app.core.i18n import Msg
 from app.schemas.integration import (
     ProviderConnection,
     SpotifyCallbackRequest,
@@ -60,8 +62,7 @@ PROVIDER = "spotify"
 # aynı: kullanıcının ekranda gördüğü sanatçılar ile kuyruğa alınanlar örtüşsün.
 OVERVIEW_RANGE = TimeRange.medium_term
 
-_NOT_CONFIGURED = "Spotify entegrasyonu yapılandırılmamış"
-_NO_CIPHER = "Token şifreleme anahtarı yapılandırılmamış"
+
 
 
 async def _fetch_identity(access_token: str, prefer_ipv4: bool) -> SpotifyUser:
@@ -75,7 +76,7 @@ async def _probe_capabilities(access_token: str, prefer_ipv4: bool) -> dict[str,
 @router.get("/connect", response_model=SpotifyConnectConfig)
 def connect(user: CurrentUser, settings: SettingsDep) -> SpotifyConnectConfig:
     if not settings.has_spotify:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
+        raise AppError(status.HTTP_503_SERVICE_UNAVAILABLE, Msg.SPOTIFY_NOT_CONFIGURED)
     assert settings.spotify_client_id is not None
     return SpotifyConnectConfig(
         client_id=settings.spotify_client_id,
@@ -95,13 +96,13 @@ async def callback(
     connections: StreamingConnectionRepoDep,
 ) -> SpotifyStatus:
     if oauth is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
+        raise AppError(status.HTTP_503_SERVICE_UNAVAILABLE, Msg.SPOTIFY_NOT_CONFIGURED)
     if cipher is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NO_CIPHER)
+        raise AppError(status.HTTP_503_SERVICE_UNAVAILABLE, Msg.SPOTIFY_NO_CIPHER)
     if payload.redirect_uri not in settings.spotify_redirect_uris:
         # Spotify kendi allowlist'ini zaten uyguluyor; bu ikinci savunma hattı,
         # yapılandırma yanlışlıkla genişlerse code'un başka istemciye gitmesini önler.
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Tanınmayan redirect_uri")
+        raise AppError(status.HTTP_400_BAD_REQUEST, Msg.SPOTIFY_BAD_REDIRECT)
 
     try:
         tokens = await oauth.exchange_code(
@@ -111,20 +112,20 @@ async def callback(
         )
         identity = await _fetch_identity(tokens.access_token, settings.prefer_ipv4_egress)
     except SpotifyAuthError as exc:
-        raise HTTPException(
+        raise AppError(
             status.HTTP_400_BAD_REQUEST,
-            detail="Spotify yetkilendirme kodu geçersiz veya süresi dolmuş",
+            Msg.SPOTIFY_BAD_CODE,
         ) from exc
     except SpotifyUnavailable as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify şu anda yanıt vermiyor"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_UNAVAILABLE
         ) from exc
 
     if tokens.refresh_token is None:
         # Authorization code akışında Spotify her zaman refresh token verir; gelmediyse
         # akış yanlış kurulmuş demektir ve yarım bağlantı saklamanın anlamı yok.
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify refresh token döndürmedi"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_NO_REFRESH_TOKEN
         )
 
     # Probe hatası bağlantıyı düşürmemeli (docs/MVP.md §8.10): capability bilgisi eksik
@@ -233,21 +234,21 @@ async def sync(
     force: bool = False,
 ) -> SyncResult:
     if tokens is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
+        raise AppError(status.HTTP_503_SERVICE_UNAVAILABLE, Msg.SPOTIFY_NOT_CONFIGURED)
 
     try:
         access_token = await tokens.get_access_token(user.id)
     except SpotifyNotConnected as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="Spotify hesabı bağlı değil"
+        raise AppError(
+            status.HTTP_409_CONFLICT, Msg.SPOTIFY_NOT_CONNECTED
         ) from exc
     except SpotifyReauthRequired as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="Spotify bağlantısı yeniden kurulmalı"
+        raise AppError(
+            status.HTTP_409_CONFLICT, Msg.SPOTIFY_RECONNECT
         ) from exc
     except SpotifyUnavailable as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify şu anda yanıt vermiyor"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_UNAVAILABLE
         ) from exc
 
     provider = _build_provider(access_token, settings.prefer_ipv4_egress)
@@ -257,8 +258,8 @@ async def sync(
             user.id, force=force
         )
     except ListeningSyncFailed as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify'dan dinleme verisi alınamadı"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_LISTENING_FETCH_FAILED
         ) from exc
 
     if outcome.synced:

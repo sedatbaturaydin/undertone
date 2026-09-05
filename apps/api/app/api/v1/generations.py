@@ -48,6 +48,7 @@ from app.api.dependencies import (
     FeedbackRepoDep,
     GenerationRepoDep,
     ListeningSnapshotRepoDep,
+    LocaleDep,
     PlaylistCuratorDep,
     PlaylistGeneratorDep,
     PromptInterpreterDep,
@@ -56,6 +57,8 @@ from app.api.dependencies import (
     SpotifyTokenManagerDep,
     WikidataLookupDep,
 )
+from app.core.errors import AppError
+from app.core.i18n import DEFAULT_LOCALE, Locale, Msg, translate
 from app.core.ratelimit import SlidingWindowLimiter
 from app.schemas.credits import Bucket
 from app.schemas.generation import (
@@ -292,6 +295,11 @@ async def _run_generation(
     feedback: FeedbackRepoDep,
     idempotency_key: str | None,
     familiarity_reader: FamiliarityReader | None = None,
+    # Yalnızca playlist AÇIKLAMASI için: o metin Spotify'a yazılıyor, yani
+    # uygulamadan dışarı çıkıyor ve kullanıcının dilinde olmak zorunda. Hata
+    # metinleri bu parametreye ihtiyaç duymuyor (anahtar olarak fırlatılıyor,
+    # çeviri `main.py`teki işleyicide).
+    locale: Locale = DEFAULT_LOCALE,
 ) -> Generation:
     """`POST /generations` ve `POST /generations/{id}/retry`'ın ORTAK gövdesi.
 
@@ -313,9 +321,9 @@ async def _run_generation(
     hiç doldurmadığı için ezme YAPI GEREĞİ imkânsız.
     """
     if not _limiter.allow(user.id):
-        raise HTTPException(
+        raise AppError(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Çok sık üretim isteği: bir dakika içinde en fazla 5 playlist üretebilirsin",
+            Msg.GENERATION_RATE_LIMITED,
         )
 
     # --- Idempotency-Key replay -----------------------------------------------
@@ -344,10 +352,9 @@ async def _run_generation(
                     # bu beklenen, teşhis edilebilir bir durum. İstemciye açıkça
                     # söylüyoruz: bu anahtarla devam edemez, yeni bir anahtar
                     # gerekir.
-                    raise HTTPException(
+                    raise AppError(
                         status.HTTP_409_CONFLICT,
-                        detail="Bu Idempotency-Key'in bağlı olduğu üretim artık mevcut değil "
-                        "(silinmiş); yeni bir istek için farklı bir Idempotency-Key kullan",
+                        Msg.GENERATION_IDEMPOTENCY_GONE,
                     )
                 return original
             # Anahtarın koruyacağı ödenmiş bir sonuç KALMADI -- kredi geri
@@ -377,22 +384,22 @@ async def _run_generation(
     # yazmaz, ve "kredin yok" yerine "Spotify'ı bağla" gibi zaten hiç
     # çalışamayacak bir istek için doğru hata öne çıkar.
     if tokens is None:
-        raise HTTPException(
+        raise AppError(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Spotify yapılandırılmamış: playlist üretimi kullanılamıyor",
+            Msg.SPOTIFY_NOT_CONFIGURED,
         )
 
     try:
         access_token = await tokens.get_access_token(user.id)
     except SpotifyNotConnected as exc:
-        raise HTTPException(
+        raise AppError(
             status.HTTP_409_CONFLICT,
-            detail="Playlist üretmek için Spotify hesabını bağlaman gerekiyor",
+            Msg.GENERATION_NEEDS_SPOTIFY,
         ) from exc
     except SpotifyReauthRequired as exc:
-        raise HTTPException(
+        raise AppError(
             status.HTTP_409_CONFLICT,
-            detail="Spotify izni sona ermiş: hesabı yeniden bağla",
+            Msg.SPOTIFY_RECONNECT,
         ) from exc
 
     stored = [
@@ -410,9 +417,9 @@ async def _run_generation(
     # modelin 30 parçayı hiçbir şey bilmeden uydurmasına yol açıyordu — çıktı sessizce
     # "doğru" görünüyor. Guard burada, ortak: hangi motor seçilirse seçilsin aynı 409.
     if not stored:
-        raise HTTPException(
+        raise AppError(
             status.HTTP_409_CONFLICT,
-            detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+            Msg.GENERATION_NO_LISTENING_DATA,
         )
 
     # --- Kredi bloğu: motor seçiminden ÖNCE -------------------------------------
@@ -452,10 +459,9 @@ async def _run_generation(
         # bu ancak `generation_for_idempotency_key` ile `spend` arasında bir yarış
         # ya da tutarsız bir istemci ile mümkün). 409 -- bu anahtar zaten farklı bir
         # kaynağa (üretime) bağlı, bu bir Conflict, gövde hatası (400) değil.
-        raise HTTPException(
+        raise AppError(
             status.HTTP_409_CONFLICT,
-            detail="Bu Idempotency-Key zaten başka bir üretim için kullanılmış; "
-            "yeni bir istek için farklı bir anahtar kullan",
+            Msg.GENERATION_IDEMPOTENCY_CONFLICT,
         ) from exc
 
     # "Bu sanatçıdan daha az öner" denenler. Üretim başına tek indeksli sorgu;
@@ -545,9 +551,9 @@ async def _run_generation(
                     )
             except PlaylistGenerationFailed as exc:
                 # Boş playlist döndürmek sessiz başarısızlık olurdu; hata görünür olmalı.
-                raise HTTPException(
+                raise AppError(
                     status.HTTP_502_BAD_GATEWAY,
-                    detail="Playlist üretilemedi, tekrar dener misin?",
+                    Msg.GENERATION_FAILED,
                 ) from exc
         else:
             # Etiket zenginleştirme yalnızca skorlama yoluna özgü: LLM yolu sanatçı
@@ -586,9 +592,9 @@ async def _run_generation(
                     provider=PROVIDER,
                 )
             except NoListeningData as exc:
-                raise HTTPException(
+                raise AppError(
                     status.HTTP_409_CONFLICT,
-                    detail="Dinleme verisi yok: önce Spotify verilerini senkronla",
+                    Msg.GENERATION_NO_LISTENING_DATA,
                 ) from exc
 
         # Hattın topladığı teşhis verisinin tek tüketicisi burası: bütçe tükenmesi, kaynak
@@ -612,7 +618,9 @@ async def _run_generation(
                 # UUID zorunlu: generated_playlists.id bir UUID kolonu. uuid5 deterministik.
                 id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"playlist:{generation_id}")),
                 title=prompt[:60],
-                description=f'"{prompt[:80]}" isteğinden üretildi.',
+                description=translate(
+                    locale, Msg.SPOTIFY_PLAYLIST_DESCRIPTION, prompt=prompt[:80]
+                ),
                 items=result.playlist_items,
             ),
             parsed_intent=intent,
@@ -730,6 +738,7 @@ async def create_generation(
     matches: CatalogMatchRepoDep,
     credits: CreditServiceDep,
     feedback: FeedbackRepoDep,
+    locale: LocaleDep,
     # `min_length=1`: boş `Idempotency-Key:` başlığı normal bir değer gibi
     # bağlanırdı -- her zaman boş gönderen bir istemci sonsuza kadar aynı
     # üretimi "replay" ederdi (kontrolör bulgusu B). `max_length=128`: sütunun
@@ -760,6 +769,7 @@ async def create_generation(
         credits=credits,
         feedback=feedback,
         idempotency_key=idempotency_key,
+        locale=locale,
         # Yalnızca BU uçtan geçiyor: yeniden üretimde kolu kullanıcının düğmesi
         # seçiyor, promptu yeniden okumak o kararı ezerdi (`_run_generation` notu).
         familiarity_reader=familiarity_reader,
@@ -790,6 +800,7 @@ async def retry_generation(
     matches: CatalogMatchRepoDep,
     credits: CreditServiceDep,
     feedback: FeedbackRepoDep,
+    locale: LocaleDep,
 ) -> Generation:
     """Aynı promptu bir varyantla yeniden üretir (MVP §4.5, spec 2026-08-29).
 
@@ -806,7 +817,7 @@ async def retry_generation(
     if source is None:
         # Kayıt yok ile başkasının kaydı AYNI 404: varlık sızdırılmaz
         # (GET/DELETE ile aynı ilke).
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.GENERATION_NOT_FOUND)
 
     # `GenerationRetry` tam olarak birinin dolu olmasını garanti ediyor.
     steering = (
@@ -849,6 +860,7 @@ async def retry_generation(
         credits=credits,
         feedback=feedback,
         idempotency_key=None,
+        locale=locale,
     )
 
 
@@ -863,7 +875,7 @@ async def get_generation(
 ) -> Generation:
     generation = await generations.get(user.id, generation_id)
     if generation is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.GENERATION_NOT_FOUND)
     return generation
 
 
@@ -876,4 +888,4 @@ async def delete_generation(
     Kayıt yok ile başkasının kaydı aynı 404: varlık sızdırılmaz (GET ile aynı ilke).
     """
     if not await generations.delete(user.id, generation_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Üretim bulunamadı")
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.GENERATION_NOT_FOUND)

@@ -32,11 +32,19 @@ export type LocaleMode = 'system' | AppLocale;
 
 const STORAGE_KEY = 'undertone.locale';
 
+/** Ürün Türkçe yazıldı; başlıksız ya da henüz çözülmemiş her durum Türkçe. */
+const DEFAULT_LOCALE: AppLocale = 'tr';
+
 export const i18n = new I18n({ tr, en });
-// Varsayılan Türkçe: ürün Türkçe yazıldı ve eksik bir anahtar İngilizce'ye değil
-// Türkçe'ye düşsün (tam sözlük o).
+// Eksik bir anahtar İngilizce'ye değil Türkçe'ye düşsün (tam sözlük o).
 i18n.defaultLocale = 'tr';
 i18n.enableFallback = true;
+// Tekilin dili MODÜL AÇILIŞINDA da doğru olmalı, yalnızca sağlayıcının
+// effect'inde değil: React'te ÇOCUKLARIN effect'i ebeveynden ÖNCE koşuyor, yani
+// bir ekranın mount sorgusu `LocaleProvider`ın effect'inden önce istek atabilir.
+// Kütüphanenin varsayılanı 'en'; bu satır olmasaydı o ilk istekler yanlış
+// `Accept-Language` taşırdı (bkz. `lib/api.ts`).
+i18n.locale = DEFAULT_LOCALE;
 
 /** Çoğul biçim nesnesini yaprak sayan kategoriler (i18n-js sözleşmesi). */
 type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';
@@ -138,11 +146,11 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * Tekil yine de güncel tutuluyor, ama EFFECT'te: React dışındaki çağıranlar
-   * (`lib/spotify.ts`in hata metinleri, `labels.ts`in `tagLabel`i) modül düzeyi
-   * `t`yi kullanıyor ve onun bir dil kaynağına ihtiyacı var. Bu çağrılar
-   * kullanıcı eylemiyle, mount'tan çok sonra oluyor; effect'in bir kare geç
-   * kalması onları etkilemiyor.
+   * Tekil EFFECT'te güncelleniyor: React dışındaki iki çağıranın bir dil
+   * kaynağına ihtiyacı var — `lib/spotify.ts`in hata metinleri ve `lib/api.ts`in
+   * `Accept-Language` başlığı. İkisi de kullanıcı eylemiyle, mount'tan çok sonra
+   * çalışıyor; açılıştaki bir karelik gecikme onları etkilemiyor ve modül
+   * açılışındaki `i18n.locale = DEFAULT_LOCALE` o kareyi de doğru bırakıyor.
    */
   useEffect(() => {
     i18n.locale = locale;

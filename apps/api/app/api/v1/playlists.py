@@ -11,16 +11,19 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import (
     CatalogMatchRepoDep,
     CurrentUser,
+    LocaleDep,
     PlaylistRepoDep,
     SettingsDep,
     SpotifyTokenManagerDep,
     StreamingConnectionRepoDep,
 )
+from app.core.errors import AppError
+from app.core.i18n import Msg
 from app.schemas.generation import Playlist
 from app.schemas.playlist import (
     ExportedTrack,
@@ -46,9 +49,7 @@ router = APIRouter(prefix="/playlists", tags=["playlists"])
 
 PROVIDER = "spotify"
 
-_NOT_CONFIGURED = "Spotify entegrasyonu yapılandırılmamış"
-_NOT_CONNECTED = "Spotify hesabı bağlı değil"
-_RECONNECT = "Spotify bağlantısı yeniden kurulmalı"
+
 
 # Testlerin ağı sahtelemesi için; üretimde her zaman None.
 SPOTIFY_TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -61,7 +62,7 @@ async def get_playlist(
     playlist = await playlists.get(user.id, playlist_id)
     if playlist is None:
         # Başkasının playlist'i için de 404: 403 varlığını sızdırır.
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Playlist bulunamadı")
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.PLAYLIST_NOT_FOUND)
     return playlist
 
 
@@ -75,27 +76,30 @@ async def export_to_spotify(
     connections: StreamingConnectionRepoDep,
     playlists: PlaylistRepoDep,
     matches: CatalogMatchRepoDep,
+    # Yalnızca YEDEK açıklama için: saklanan açıklama üretim anında zaten
+    # kullanıcının dilinde yazıldı (bkz. `build_description` notu).
+    locale: LocaleDep,
 ) -> PlaylistExportResult:
     if tokens is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED)
+        raise AppError(status.HTTP_503_SERVICE_UNAVAILABLE, Msg.SPOTIFY_NOT_CONFIGURED)
 
     connection = await connections.get(user.id, PROVIDER)
     if connection is None or not connection.is_active:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=_NOT_CONNECTED)
+        raise AppError(status.HTTP_409_CONFLICT, Msg.SPOTIFY_NOT_CONNECTED)
 
     required_scope = "playlist-modify-public" if payload.public else "playlist-modify-private"
     if connection.scopes and required_scope not in connection.scopes:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=_RECONNECT)
+        raise AppError(status.HTTP_409_CONFLICT, Msg.SPOTIFY_RECONNECT)
 
     try:
         access_token = await tokens.get_access_token(user.id)
     except SpotifyNotConnected as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=_NOT_CONNECTED) from exc
+        raise AppError(status.HTTP_409_CONFLICT, Msg.SPOTIFY_NOT_CONNECTED) from exc
     except SpotifyReauthRequired as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=_RECONNECT) from exc
+        raise AppError(status.HTTP_409_CONFLICT, Msg.SPOTIFY_RECONNECT) from exc
     except SpotifyUnavailable as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify şu anda yanıt vermiyor"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_UNAVAILABLE
         ) from exc
 
     service = PlaylistExportService(
@@ -116,25 +120,27 @@ async def export_to_spotify(
     )
 
     try:
-        outcome = await service.run(user.id, playlist_id, public=payload.public)
+        outcome = await service.run(
+            user.id, playlist_id, public=payload.public, locale=locale
+        )
     except PlaylistNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Playlist bulunamadı") from exc
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.PLAYLIST_NOT_FOUND) from exc
     except NoTracksResolved as exc:
-        raise HTTPException(
+        raise AppError(
             # `HTTP_422_UNPROCESSABLE_ENTITY` bu Starlette sürümünde deprecated.
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Playlist'teki hiçbir parça Spotify katalogunda bulunamadı",
+            Msg.EXPORT_NO_MATCHES,
         ) from exc
     except SpotifyForbidden as exc:
         # `SpotifyUnavailable`'dan ÖNCE: alt tipi ve kalıcı bir erişim reddi. "Sonra
         # tekrar dene" demek kullanıcıyı boşuna uğraştırır (2D canlı denemesinin dersi).
-        raise HTTPException(
+        raise AppError(
             status.HTTP_403_FORBIDDEN,
-            detail="Spotify bu işleme izin vermiyor; uygulamanın API erişimi kısıtlanmış olabilir",
+            Msg.EXPORT_FORBIDDEN,
         ) from exc
     except SpotifyUnavailable as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Spotify şu anda yanıt vermiyor"
+        raise AppError(
+            status.HTTP_502_BAD_GATEWAY, Msg.SPOTIFY_UNAVAILABLE
         ) from exc
 
     return _to_result(outcome)

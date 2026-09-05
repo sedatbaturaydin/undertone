@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from app.core.i18n import DEFAULT_LOCALE, Locale, Msg, translate
 from app.repositories.protocols import PlaylistRepository
 from app.schemas.generation import Playlist
 from app.services.catalog.errors import TargetPlaylistMissing
@@ -26,7 +27,9 @@ logger = logging.getLogger(__name__)
 DESCRIPTION_LIMIT = 300
 
 ATTRIBUTION = "Undertone · "
-FALLBACK_DESCRIPTION = "Undertone tarafından üretildi."
+# Yedek açıklama artık sözlükte (`Msg.SPOTIFY_PLAYLIST_FALLBACK`): bu metin
+# Spotify'a yazılıyor, yani uygulamadan DIŞARI çıkıyor ve kullanıcının dilinde
+# olmak zorunda (spec 2026-09-05-yerellestirme §7).
 
 
 @dataclass(frozen=True)
@@ -54,14 +57,19 @@ class ExportOutcome:
     skipped: list[SkippedTrackResult]
 
 
-def build_description(playlist: Playlist) -> str:
+def build_description(playlist: Playlist, locale: Locale = DEFAULT_LOCALE) -> str:
     """Atıf öneki + playlist açıklaması, Spotify tavanına kırpılmış.
 
     Prompt metni ayrıca taşınmıyor: üretici zaten prompt'u açıklamaya koyuyor ve iki
     kaynak ayrışırdı.
+
+    `locale` YALNIZCA yedek metin için: saklanan açıklama üretim anında zaten
+    kullanıcının dilinde yazıldı (bkz. `_run_generation`), yani onu burada
+    yeniden çevirmek yanlış olurdu. Boş açıklama ise eski kayıtlarda görülüyor
+    ve o cümle burada, dışa aktarma anında kuruluyor.
     """
     if not playlist.description.strip():
-        return FALLBACK_DESCRIPTION
+        return translate(locale, Msg.SPOTIFY_PLAYLIST_FALLBACK)
     return f"{ATTRIBUTION}{playlist.description}"[:DESCRIPTION_LIMIT]
 
 
@@ -76,7 +84,14 @@ class PlaylistExportService:
         self._exporter = exporter
         self._playlists = playlists
 
-    async def run(self, user_id: str, playlist_id: str, *, public: bool = False) -> ExportOutcome:
+    async def run(
+        self,
+        user_id: str,
+        playlist_id: str,
+        *,
+        public: bool = False,
+        locale: Locale = DEFAULT_LOCALE,
+    ) -> ExportOutcome:
         playlist = await self._playlists.get(user_id, playlist_id)
         if playlist is None:
             raise PlaylistNotFound(playlist_id)
@@ -90,7 +105,9 @@ class PlaylistExportService:
             await self._playlists.save_resolutions(playlist_id, new_resolutions)
 
         track_ids = [t.provider_track_id for t in exported]
-        provider_playlist_id, created = await self._write(playlist, playlist_id, track_ids, public)
+        provider_playlist_id, created = await self._write(
+            playlist, playlist_id, track_ids, public, locale
+        )
 
         return ExportOutcome(
             provider_playlist_id=provider_playlist_id,
@@ -154,9 +171,14 @@ class PlaylistExportService:
         return exported, skipped, new_resolutions
 
     async def _write(
-        self, playlist: Playlist, playlist_id: str, track_ids: list[str], public: bool
+        self,
+        playlist: Playlist,
+        playlist_id: str,
+        track_ids: list[str],
+        public: bool,
+        locale: Locale,
     ) -> tuple[str, bool]:
-        description = build_description(playlist)
+        description = build_description(playlist, locale)
 
         if playlist.provider_playlist_id is None:
             provider_playlist_id = await self._exporter.create_playlist(
