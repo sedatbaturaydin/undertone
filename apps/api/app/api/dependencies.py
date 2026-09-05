@@ -7,11 +7,12 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Header
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher, build_token_cipher
+from app.core.i18n import Locale, parse_accept_language
 from app.core.security import AuthError, decode_supabase_jwt
 from app.db.session import get_sessionmaker
 from app.repositories.memory import (
@@ -493,3 +494,17 @@ async def get_credit_service(settings: SettingsDep) -> AsyncIterator[CreditServi
 
 
 CreditServiceDep = Annotated[CreditService, Depends(get_credit_service)]
+
+
+def get_locale(accept_language: Annotated[str | None, Header()] = None) -> Locale:
+    """İsteğin dili (spec: 2026-09-05-yerellestirme §7).
+
+    Hata metinleri buna İHTİYAÇ DUYMUYOR: onlar anahtar olarak fırlatılıyor ve
+    `app/main.py`teki işleyici başlığı kendisi okuyor. Bu bağımlılık, dilin
+    gövde içinde gerektiği tek yer için var: Spotify'a yazılan playlist
+    açıklaması, yani uygulamadan DIŞARI çıkan metin.
+    """
+    return parse_accept_language(accept_language)
+
+
+LocaleDep = Annotated[Locale, Depends(get_locale)]

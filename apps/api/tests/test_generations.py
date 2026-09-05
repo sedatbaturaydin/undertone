@@ -25,6 +25,7 @@ from app.api.dependencies import (
 )
 from app.api.v1 import generations as generations_module
 from app.core.config import Settings, get_settings
+from app.core.i18n import Msg, translate
 from app.main import app
 from app.schemas.listening import Snapshot, SnapshotItem, SnapshotType
 from app.services.generation.budget import source_budget
@@ -259,7 +260,10 @@ def test_create_generation_reauth_required_returns_409(
         app.dependency_overrides.pop(get_spotify_token_manager, None)
 
     assert response.status_code == 409
-    assert "yeniden bağla" in response.json()["detail"]
+    # Anahtara karşı iddia: bu mesaj 2026-09-05'te `integrations` ucundakiyle
+    # BİRLEŞTİRİLDİ (aynı koşul, aynı cümle) ve alt dizge iddiası benzer ama
+    # yanlış bir mesajla sessizce geçerdi.
+    assert response.json()["detail"] == translate("tr", Msg.SPOTIFY_RECONNECT)
 
 
 def test_create_generation_without_listening_data_returns_409(

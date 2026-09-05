@@ -11,9 +11,11 @@ Sahiplik her üç uçta da playlist okumasıyla doğrulanıyor: `PlaylistReposit
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import CurrentUser, FeedbackRepoDep, PlaylistRepoDep
+from app.core.errors import AppError
+from app.core.i18n import Msg
 from app.repositories.protocols import PlaylistRepository
 from app.schemas.feedback import (
     ItemFeedbackWrite,
@@ -25,13 +27,13 @@ from app.services.feedback.service import FeedbackService, UnknownPosition
 
 router = APIRouter(prefix="/playlists", tags=["feedback"])
 
-_NOT_FOUND = "Playlist bulunamadı"
+
 
 
 async def _owned(playlists: PlaylistRepository, user_id: str, playlist_id: str) -> Playlist:
     playlist = await playlists.get(user_id, playlist_id)
     if playlist is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.PLAYLIST_NOT_FOUND)
     return playlist
 
 
@@ -79,4 +81,4 @@ async def set_item_feedback(
             user.id, playlist, position, payload.value, payload.reason
         )
     except UnknownPosition as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Parça bulunamadı") from exc
+        raise AppError(status.HTTP_404_NOT_FOUND, Msg.TRACK_NOT_FOUND) from exc

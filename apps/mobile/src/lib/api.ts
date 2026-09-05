@@ -1,4 +1,5 @@
 import { API_V1 } from './config';
+import { i18n } from './i18n';
 import { supabase } from './supabase';
 import type {
   CreditBalance,
@@ -40,11 +41,20 @@ async function accessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
+/**
+ * `Accept-Language` HER istekte gidiyor (spec: 2026-09-05-yerellestirme §7).
+ *
+ * Sunucunun kullanıcıya dönen metinleri (hata `detail`i ve Spotify'a yazılan
+ * playlist açıklaması) bu başlığa bakıyor. Dil `i18n` tekilinden okunuyor:
+ * bu bir bileşen değil ve API çağrıları kullanıcı eylemiyle, tekil bir kere
+ * kurulduktan sonra oluyor (bkz. `lib/i18n.tsx`).
+ */
 function send(path: string, token: string | null, init?: RequestInit): Promise<Response> {
   return fetch(`${API_V1}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      'Accept-Language': i18n.locale,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },

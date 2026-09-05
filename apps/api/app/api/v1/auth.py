@@ -1,8 +1,10 @@
 import logging
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import AdminClientDep, CurrentUser, UserRepoDep
+from app.core.errors import AppError
+from app.core.i18n import Msg
 from app.schemas.user import User
 
 logger = logging.getLogger(__name__)
@@ -32,9 +34,9 @@ async def delete_me(user: CurrentUser, users: UserRepoDep, admin: AdminClientDep
         # Loglamak şart: yanıtta gerekçe göstermiyoruz (kullanıcıya faydası yok ve
         # altyapı detayı sızdırır), o yüzden tek teşhis kaynağı bu satır.
         logger.exception("Supabase auth kaydı silinemedi: user_id=%s", user.id)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Uygulama verisi silindi ancak auth kaydı silinemedi",
+        raise AppError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            Msg.ACCOUNT_DELETE_PARTIAL,
         ) from exc
 
     return None

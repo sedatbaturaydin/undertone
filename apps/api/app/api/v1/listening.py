@@ -6,7 +6,7 @@ Sağlayıcıdan bağımsız: veritabanını okuyor, Spotify'a çıkmıyor. Bu y�
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.api.dependencies import (
     ArtistMetadataRepoDep,
@@ -17,6 +17,8 @@ from app.api.dependencies import (
     ReportWriterDep,
     StreamingConnectionRepoDep,
 )
+from app.core.errors import AppError
+from app.core.i18n import Msg
 from app.schemas.listening import (
     ListeningOverview,
     OverviewArtist,
@@ -103,7 +105,7 @@ async def read_report(
     """
     connection = await connections.get(user.id, PROVIDER)
     if connection is None or not connection.is_active:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="Spotify hesabı bağlı değil")
+        raise AppError(status.HTTP_409_CONFLICT, Msg.SPOTIFY_NOT_CONNECTED)
 
     return await build_report(
         user_id=user.id,

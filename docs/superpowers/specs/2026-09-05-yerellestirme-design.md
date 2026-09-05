@@ -130,16 +130,14 @@ Web modunda, gerçek oturumla, beş ekran (prompt, arşiv, sonuç, rapor, ayarla
 
 ## 6. Kapsam dışı (bilinçli)
 
-- **Backend Türkçe konuşmaya devam ediyor.** `HTTPException(detail=...)` metinleri
-  Türkçe. Arayüz artık bu metinleri BİRİNCİL mesaj olarak GÖSTERMİYOR: durum
-  koduna göre kendi çevrilmiş cümlesini yazıyor (`exportErrorKey`,
-  `authErrorKey`, "Bağlanamadı, tekrar dene."). Ham `detail` yalnızca sonuç
-  ekranının yükleme hatasında, küçük ve sessiz bir teşhis satırında görünüyor.
-  Tam çözüm `Accept-Language` + sunucu tarafı çeviri; ayrı bir tur.
-- **Spotify'a yazılan playlist açıklaması Türkçe** (`"<istek>" isteğinden
-  üretildi.`). Kullanıcının kendi Spotify hesabında görünüyor, yani gerçekten
-  çevrilmesi gereken bir metin, ama sunucu tarafında ve kullanıcının dilini
-  bilmesi gerekiyor. Backend turuyla birlikte.
+- ~~Backend Türkçe konuşuyor~~ ve ~~Spotify'a yazılan playlist açıklaması
+  Türkçe~~: **ikisi de aynı gün, §7'deki turda kapandı.** İkisi aynı yoldan
+  (`Accept-Language`) geçtiği için birlikte yapıldı.
+
+  Arayüz tarafında kalan karar geçerliliğini koruyor: sunucunun `detail`i
+  BİRİNCİL mesaj olarak gösterilmiyor, durum koduna göre uygulamanın kendi
+  cümlesi yazılıyor (`exportErrorKey`, `authErrorKey`). Ham `detail` yalnızca
+  sonuç ekranının yükleme hatasında, küçük ve sessiz bir teşhis satırında.
 - **Rapor ifadeleri ve etiketleri İngilizce kalıyor** (LLM üretiyor,
   `report/phrases.py` §Gerekçe: şemayı Türkçeleştirmek modele iki dil birden
   konuşturmak olurdu). Bu, İngilizce arayüzde bir kazanç, Türkçe arayüzde ise
@@ -152,3 +150,84 @@ Web modunda, gerçek oturumla, beş ekran (prompt, arşiv, sonuç, rapor, ayarla
   build'inin yeniden derlenmesi gerekiyor. Web modu dilin kendisini ve
   yerleşimi ölçüyor; cihazda ek olarak görülecek şey `getLocales()`in sistem
   dilini doğru okuması.
+
+## 7. Sunucu tarafı: `Accept-Language` (2026-09-05, ikinci tur)
+
+§6 iki şeyi kapsam dışı bırakmıştı: sunucunun Türkçe metinleri ve Spotify'a
+yazılan playlist açıklaması. İkisi de bu turda kapandı; ikisi aynı yoldan
+geçtiği için birlikte yapıldı.
+
+### 7.1 Metin değil ANAHTAR fırlatılıyor
+
+Rotalar ve yardımcılar artık `AppError(status, Msg.X)` fırlatıyor. Çeviri TEK
+bir yerde, `app/main.py`teki istisna işleyicisinde, `Accept-Language`
+okunduktan sonra yapılıyor.
+
+Alternatif her fırlatma yerine bir `locale` parametresi taşımaktı. Reddedildi:
+34 fırlatma yerinin yarısı yardımcı fonksiyonların içinde ve imzaları kirletmek
+bir yana, **bir yeri unutmak sessizce Türkçe bırakırdı**. Anahtar yaklaşımında
+unutmak mümkün değil, çünkü `AppError` metin kabul etmiyor.
+
+`AppError`, `HTTPException`dan türüyor ve `detail` olarak ANAHTARI taşıyor:
+işleyici bir sebeple devrede olmasa bile kullanıcı `playlist.notFound` görüyor,
+sessiz bir 500 değil.
+
+**402 (kredi yetersiz) bilinçle `HTTPException` olarak KALDI:** gövdesi prose
+değil, kod ve sayı taşıyor (`code`, `free_balance`, `next_refresh_at`) ve arayüz
+cümleyi zaten kendisi kuruyor. Çevrilecek bir metni yok.
+
+**401/503 kimlik doğrulama hataları da çevrilmiyor** (`AuthError`,
+`AuthUnavailableError`): "Token 'sub' claim'i içermiyor" gibi metinler
+geliştiriciye bakıyor, arayüz onları hiç göstermiyor (401 oturumu yeniliyor ya
+da girişe atıyor). Çevirmek gürültü olurdu.
+
+### 7.2 Sözlük ve koruma
+
+`app/core/i18n.py`: 24 anahtarlık bir `StrEnum` ve iki sözlük. Python'da mobil
+taraftaki `en: typeof tr` güvencesinin karşılığı yok (eksik anahtarlı bir
+`dict[Msg, str]` de geçerli bir tip), o yüzden korumayı test veriyor
+(`tests/test_i18n.py`): her `Msg` üyesi iki dilde de var, fazla anahtar yok ve
+`{prompt}` gibi biçimlendirme alanları diller arasında AYNI. Alanlar ayrışırsa
+kullanıcı yarım bir cümle görürdü.
+
+Eksik anahtar Türkçe'ye düşüyor, `KeyError` fırlatmıyor: bir çeviri boşluğu
+yüzünden isteği 500'e çevirmek, yanlış dilde bir cümle göstermekten kötü.
+
+### 7.3 `Accept-Language` ayrıştırması
+
+Tam RFC 9110 değil, ihtiyacımız kadarı: virgüllü liste, `q` ağırlığına göre
+sıralı, birincil alt etiketle eşleşme (`en-US` → `en`), `q=0` reddetme demek ve
+atlanıyor, `*` varsayılana düşüyor. Mobil istemci tek bir değer gönderiyor ama
+web modunda uygulama bir tarayıcıda çalışıyor ve tam liste geliyor, yani liste
+hâli gerçek bir girdi. 13 vakalık parametrik test.
+
+### 7.4 Uygulamadan dışarı çıkan metin
+
+Spotify'a yazılan playlist açıklaması artık kullanıcının dilinde. Bu, dilin
+GÖVDE içinde gerektiği tek yer, o yüzden tek bir bağımlılık var (`LocaleDep`) ve
+yalnızca iki uçta kullanılıyor: üretim (`description`) ve dışa aktarma (yedek
+açıklama).
+
+**Saklanan açıklama dışa aktarma anında YENİDEN ÇEVRİLMİYOR:** o metin üretim
+anında kullanıcının dilinde yazıldı ve daha sonra çevirmek, kullanıcının o gün
+seçtiği dili geriye dönük değiştirmek olurdu. Yalnızca boş açıklamanın yedeği
+(eski kayıtlar) dışa aktarma anında kuruluyor.
+
+### 7.5 Mobil taraf
+
+`lib/api.ts` her istekte `Accept-Language` gönderiyor. Dil `i18n` tekilinden
+okunuyor: bu bir bileşen değil ve API çağrıları kullanıcı eylemiyle, tekil bir
+kez kurulduktan sonra oluyor.
+
+### 7.6 Doğrulama
+
+- **Tüm paket geçiyor: 1175 test, 94 atlandı.** Ruff ve pyright taban
+  değerlerinde (9 ve 7 önceden var olan hata; yenisi yok).
+- **Uçtan uca test**: aynı uç `Accept-Language: en` ile "The Spotify integration
+  is not configured", başlıksız ise Türkçe dönüyor. Desteklenmeyen dil (`de`)
+  Türkçe'ye düşüyor.
+- **Bir mesaj BİRLEŞTİRİLDİ:** üretim yolundaki "Spotify izni sona ermiş: hesabı
+  yeniden bağla" ile entegrasyon yolundaki "Spotify bağlantısı yeniden kurulmalı"
+  aynı koşulun (`SpotifyReauthRequired`) iki farklı cümlesiydi; tek anahtara
+  indi. İlgili test alt dizge yerine anahtara karşı iddia ediyor artık: benzer
+  ama yanlış bir mesajla sessizce geçmesin.
