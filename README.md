@@ -85,8 +85,7 @@ undertone/
 │   └── mobile/          # Expo / React Native app
 ├── packages/
 │   └── domain-data/     # versioned music ontology, tag aliases, scoring config
-├── docs/                # product scope, engine notes, design specs and plans
-└── .github/workflows/   # CI
+└── docs/                # product scope, engine notes, design specs and plans
 ```
 
 ## Running it locally
