@@ -445,7 +445,8 @@ async def collect(
     # edilmedi — `reference_artist_ids` zaten sıralı geliyor (pipeline.py) ve id sırası
     # üretim boyunca sabit kalıyor, prompt sırası ise kaynağa (LLM/fallback) göre
     # değişken; hangi referansın kırpılacağının tekrarlanabilir olması önceliklendirildi.
-    reference_ids = list(reference_artist_ids or [])[: reference_catalog_share.capacity // per_artist_cost]
+    reference_limit = reference_catalog_share.capacity // per_artist_cost
+    reference_ids = list(reference_artist_ids or [])[:reference_limit]
     deep_artist_ids = _top_artist_ids(
         profile, catalog_share.capacity // per_artist_cost, exclude=set(reference_ids)
     )

@@ -293,6 +293,11 @@ class FakeArtistRepo:
         return {}
 
     # Protocol'ün hat tarafından kullanılmayan metotları; test için ölü uçlar.
+    async def raw_genres_by_provider_id(
+        self, provider: str, provider_artist_ids: list[str]
+    ) -> dict[str, list[str]]:
+        return {}
+
     async def known_provider_ids(
         self, provider: str, provider_artist_ids: list[str]
     ) -> set[str]:

@@ -73,8 +73,8 @@ class FakeCatalog:
     # artık her sanatçıya `production albums_per_artist = 3` ayarına denk gelmek için
     # 3 farklı albüm veriyoruz — böylece albüm kotası bu testlerin odaklandığı sanatçı
     # kotasını maskelemez (farklı albümlerden alınan parçalar sanatçı kotasını doldurur).
-    # Albüm başına TEK parça. Çok-parçalı-tek-albüm durumu `test_pool_expansion_accounts_for_album_quota`
-    # ile kapsanıyor.
+    # Albüm başına TEK parça. Çok-parçalı-tek-albüm durumu
+    # `test_pool_expansion_accounts_for_album_quota` ile kapsanıyor.
     async def get_artist_albums(self, artist_id: str, *, limit: int = 20) -> list[ProviderAlbum]:
         return [
             ProviderAlbum(provider_id=f"al-{artist_id}-{n}", name=f"Albüm {n}", album_type="album")
@@ -839,7 +839,16 @@ class _StubCurator:
         self.steering: Steering | None = None
         self.rows: list = []
 
-    async def curate(self, prompt: str, plan: str, rows: list, *, count: int, steering=DEFAULT, artist_guidance=None):
+    async def curate(
+        self,
+        prompt: str,
+        plan: str,
+        rows: list,
+        *,
+        count: int,
+        steering=DEFAULT,
+        artist_guidance=None,
+    ):
         from app.services.generation.llm_curator import CurationResult
 
         self.called = True

@@ -259,7 +259,11 @@ def test_dedup_by_provider_id() -> None:
 
     result = asyncio.run(
         collect(
-            DuplicatingCatalog(), PROFILE, INTENT, budget=CallBudget(60), allocations=default_alloc()
+            DuplicatingCatalog(),
+            PROFILE,
+            INTENT,
+            budget=CallBudget(60),
+            allocations=default_alloc(),
         )
     )
     ids = [t.provider_id for t in result.tracks]
@@ -315,7 +319,9 @@ def test_album_version_beats_compilation_version() -> None:
 
     profile = UserProfile(artist_affinity={"a1": 1.0})
     result = asyncio.run(
-        collect(VersionCatalog(), profile, INTENT, budget=CallBudget(60), allocations=default_alloc())
+        collect(
+            VersionCatalog(), profile, INTENT, budget=CallBudget(60), allocations=default_alloc()
+        )
     )
 
     ids = {t.provider_id for t in result.tracks}
@@ -347,7 +353,9 @@ def test_remaster_and_original_dedup_to_one() -> None:
             ]
 
     result = asyncio.run(
-        collect(RemasterCatalog(), PROFILE, INTENT, budget=CallBudget(60), allocations=default_alloc())
+        collect(
+            RemasterCatalog(), PROFILE, INTENT, budget=CallBudget(60), allocations=default_alloc()
+        )
     )
     ids = {t.provider_id for t in result.tracks}
 

@@ -34,7 +34,7 @@ def _interpolated_fractions(
     """Anchor tabloları arasında parçalı-doğrusal karışım; uçlarda kıskaçlanır."""
     points = sorted((float(key), value) for key, value in anchors.items())
     clamped = max(points[0][0], min(discovery_ratio, points[-1][0]))
-    for (d0, f0), (d1, f1) in zip(points, points[1:]):
+    for (d0, f0), (d1, f1) in zip(points, points[1:], strict=False):
         if d0 <= clamped <= d1:
             t = 0.0 if d1 == d0 else (clamped - d0) / (d1 - d0)
             return {key: f0[key] + t * (f1[key] - f0[key]) for key in f0}
@@ -51,7 +51,8 @@ def source_budget(
     sanatçıya yuvarlanır (sanatçı başına 1 albüm listesi + albums_per_artist
     parça çağrısı); artıklar komşuya akar — arama çağrısı en bölünebilir birim.
     """
-    reference_count = max(0, reference_count)  # Savunma: çağıran hatasıyla gelen negatif sayı tahsisi negatife düşürmesin.
+    # Savunma: çağıran hatasıyla gelen negatif sayı tahsisi negatife düşürmesin.
+    reference_count = max(0, reference_count)
     total = int(config["max_spotify_calls"])
     per_artist = 1 + int(config["albums_per_artist"])
     saved = min(int(config["saved_call_share"]), total)

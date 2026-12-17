@@ -48,7 +48,7 @@ def test_KALDIRMA_ile_sebep_REDDEDILIYOR() -> None:
 def test_playlist_ucu_wrong_track_KABUL_ETMIYOR() -> None:
     """Bir liste için "sanatçı doğru, şarkı yanlış" anlamsız (spec §3)."""
     with pytest.raises(ValidationError):
-        PlaylistFeedbackWrite(value="down", reason="wrong_track")
+        PlaylistFeedbackWrite.model_validate({"value": "down", "reason": "wrong_track"})
 
 
 def test_playlist_ucu_diger_dort_kodu_kabul_ediyor() -> None:

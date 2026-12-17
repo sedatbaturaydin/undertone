@@ -763,9 +763,9 @@ async def test_cached_artists_by_name_case_insensitive(artists) -> None:
 async def test_raw_genres_esleNMEMIS_tur_adlarini_donduruyor(artists) -> None:
     """`tags_by_provider_id` ontoloji etiketini veriyor (`grindcore` -> `metal`);
     rapor spesifik tür adını istiyor ve o yalnızca `raw_genres_json`da (spec §6)."""
-    resolved = make_resolved()
-    await artists.save_identity(make_ref(), resolved)
-    await artists.save_metadata(make_metadata(resolved.mbid))
+    mbid = str(uuid.uuid4())
+    await artists.save_identity(make_ref(), make_resolved(mbid=mbid))
+    await artists.save_metadata(make_metadata(mbid))
 
     result = await artists.raw_genres_by_provider_id("spotify", ["sp-1", "sp-yok"])
 

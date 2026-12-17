@@ -90,7 +90,8 @@ def prompt_fit(track: CandidateTrack, intent: PromptIntent) -> float:
     # Config çarpanı kalibrasyon düğmesi olarak ayrı durur.
     strength = max(intent.negative_semantics.values())
     multiplier = config["prompt"]["negative_semantic_multiplier"]
-    return max(0.0, positive - multiplier * strength * cosine(intent.negative_semantics, track.tags))
+    negative = cosine(intent.negative_semantics, track.tags)
+    return max(0.0, positive - multiplier * strength * negative)
 
 
 def novelty_fit(track: CandidateTrack, profile: UserProfile, intent: PromptIntent) -> float:
